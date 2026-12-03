@@ -1,0 +1,195 @@
+package com.yumo233.yumoai.command;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.core.YumoAiClient;
+import com.yumo233.yumoai.core.YumoAiRuntime;
+import com.yumo233.yumoai.ui.YumoAiUi;
+
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
+
+/**
+ * 客户端指令根 {@code /yumoai}。
+ *
+ * <p>全部是客户端指令（{@code RegisterClientCommandsEvent}），不需要作弊权限，
+ * 单人存档里也能直接敲。</p>
+ *
+ * <pre>
+ * /yumoai on | off | status
+ * /yumoai model &lt;名字&gt;
+ * /yumoai hud on | off
+ * /yumoai hud pos &lt;锚点&gt; &lt;x&gt; &lt;y&gt;
+ * /yumoai config
+ * </pre>
+ */
+public final class YumoAiCommands {
+
+    /** 模型名的候选表：models 目录里的 .gguf。 */
+    private static final SuggestionProvider<CommandSourceStack> MODEL_SUGGESTIONS =
+            (ctx, builder) -> SharedSuggestionProvider.suggest(YumoAiRuntime.listModels(), builder);
+
+    /** 锚点的候选表。 */
+    private static final SuggestionProvider<CommandSourceStack> ANCHOR_SUGGESTIONS =
+            (ctx, builder) -> SharedSuggestionProvider.suggest(List.of(
+                    "top-left", "top-right", "bottom-left", "bottom-right"), builder);
+
+    private YumoAiCommands() {
+    }
+
+    public static void register(RegisterClientCommandsEvent event) {
+        LiteralArgumentBuilder<CommandSourceStack> root = Commands.literal("yumoai")
+                .then(Commands.literal("on").executes(YumoAiCommands::start))
+                .then(Commands.literal("off").executes(YumoAiCommands::stop))
+                .then(Commands.literal("status").executes(YumoAiCommands::status))
+                .then(Commands.literal("model")
+                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                .suggests(MODEL_SUGGESTIONS)
+                                .executes(YumoAiCommands::model)))
+                .then(Commands.literal("hud")
+                        .then(Commands.literal("on").executes(ctx -> hudOnOff(ctx, true)))
+                        .then(Commands.literal("off").executes(ctx -> hudOnOff(ctx, false)))
+                        .then(Commands.literal("pos")
+                                .then(Commands.argument("anchor", StringArgumentType.word())
+                                        .suggests(ANCHOR_SUGGESTIONS)
+                                        .then(Commands.argument("x", IntegerArgumentType.integer(0, 2000))
+                                                .then(Commands.argument("y", IntegerArgumentType.integer(0, 2000))
+                                                        .executes(YumoAiCommands::hudPos))))))
+                .then(Commands.literal("config").executes(YumoAiCommands::config));
+
+        event.getDispatcher().register(root);
+    }
+
+    // ------------------------------------------------------------------ 引擎
+
+    private static int start(CommandContext<CommandSourceStack> ctx) {
+        if (YumoAi.isReady()) {
+            return tell(ctx, "引擎已经就绪了，端口 " + YumoAi.enginePort() + "。");
+        }
+        if (YumoAi.isStarting()) {
+            return tell(ctx, "引擎正在启动中，模型大的话要等一两分钟。");
+        }
+        YumoAi.startEngine();
+        return tell(ctx, "开始拉起引擎（端口 " + YumoAi.enginePort() + "），就绪后就能聊了。");
+    }
+
+    private static int stop(CommandContext<CommandSourceStack> ctx) {
+        YumoAiRuntime.State s = YumoAiRuntime.state();
+        if (s != YumoAiRuntime.State.READY && s != YumoAiRuntime.State.STARTING) {
+            return tell(ctx, "引擎本来就没在跑。");
+        }
+        YumoAi.stopEngine();
+        return tell(ctx, "引擎已停止。");
+    }
+
+    private static int status(CommandContext<CommandSourceStack> ctx) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("引擎：").append(YumoAi.engineStateText())
+          .append("（端口 ").append(YumoAi.enginePort()).append("）");
+        String err = YumoAi.engineError();
+        if (err != null && !err.isBlank()) {
+            sb.append("，问题：").append(err);
+        }
+        sb.append("｜模型：").append(YumoAiRuntime.resolveModelName());
+        sb.append("｜对话 ").append(YumoAi.historyTurns()).append(" 轮");
+        sb.append("｜HUD ").append(YumoAi.isHudVisible() ? "开" : "关");
+        return tell(ctx, sb.toString());
+    }
+
+    private static int model(CommandContext<CommandSourceStack> ctx) {
+        String raw = StringArgumentType.getString(ctx, "name").trim();
+        if (raw.isEmpty()) {
+            return tell(ctx, "得给我一个模型名，比如 /yumoai model Qwen2.5-7B.gguf。");
+        }
+        String name = raw;
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".gguf")) {
+            name = name + ".gguf";
+        }
+        // 大小写不同的情况兜底成目录里真实的那个文件名。
+        String resolved = name;
+        for (String candidate : YumoAiRuntime.listModels()) {
+            if (candidate.equalsIgnoreCase(name)) {
+                resolved = candidate;
+                break;
+            }
+        }
+        if (!YumoAiRuntime.listModels().contains(resolved)) {
+            return tell(ctx, "models 目录里没有“" + raw + "”。现有：" + modelListText());
+        }
+        YumoAiConfig.setEngineModelFile(resolved);
+        YumoAiClient.invalidateClient();
+        YumoAiRuntime.restart();
+        YumoAiRuntime.ensureStarted(
+                () -> { },
+                err -> { });
+        return tell(ctx, "换成 " + resolved + "，正在重启引擎…");
+    }
+
+    // ------------------------------------------------------------------ HUD
+
+    private static int hudOnOff(CommandContext<CommandSourceStack> ctx, boolean visible) {
+        YumoAiConfig.setHudEnabled(visible);
+        YumoAiUi.setHudVisible(visible);
+        YumoAiUi.applyHudConfig();
+        return tell(ctx, visible ? "HUD 已打开。" : "HUD 已隐藏。");
+    }
+
+    private static int hudPos(CommandContext<CommandSourceStack> ctx) {
+        String anchorText = StringArgumentType.getString(ctx, "anchor");
+        int x = IntegerArgumentType.getInteger(ctx, "x");
+        int y = IntegerArgumentType.getInteger(ctx, "y");
+        YumoAiConfig.HudAnchor anchor = parseAnchor(anchorText);
+        if (anchor == null) {
+            return tell(ctx, "锚点只能写 top-left / top-right / bottom-left / bottom-right。");
+        }
+        YumoAiConfig.setHudAnchor(anchor);
+        YumoAiConfig.setHudOffset(x, y);
+        YumoAiUi.setHudVisible(true);
+        YumoAiUi.applyHudConfig();
+        return tell(ctx, "HUD 挪到 " + anchor.label() + "，偏移 " + x + ", " + y + "。");
+    }
+
+    private static YumoAiConfig.HudAnchor parseAnchor(String text) {
+        if (text == null) {
+            return null;
+        }
+        String key = text.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        for (YumoAiConfig.HudAnchor anchor : YumoAiConfig.HudAnchor.values()) {
+            if (anchor.name().equals(key)) {
+                return anchor;
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ 设置页
+
+    private static int config(CommandContext<CommandSourceStack> ctx) {
+        YumoAiUi.openConfig();
+        return 1;
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private static String modelListText() {
+        List<String> models = new ArrayList<>(YumoAiRuntime.listModels());
+        return models.isEmpty() ? "（一个 .gguf 都没有）" : String.join("、", models);
+    }
+
+    private static int tell(CommandContext<CommandSourceStack> ctx, String message) {
+        ctx.getSource().sendSuccess(() -> Component.literal("[Yumo AI] " + message), false);
+        return 1;
+    }
+}

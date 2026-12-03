@@ -1,0 +1,223 @@
+/* Yumo AI —— chat-screen.html / chat-hud.html 共用样式。
+   颜色与字体走 Ore 主题 token（--ore-*），主题文件：/apricityui/theme/ore/ore.css。
+   AUI 没有 UA 默认样式，所以这里把需要的全都显式写出来。 */
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}
+
+/* ==================== 对话屏（ApricityScreen） ==================== */
+
+body.ya-screen {
+    box-sizing: border-box;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    color: var(--ore-ink);
+    font-family: OreRegular, "Microsoft YaHei";
+    font-size: 16px;
+}
+
+.ya-panel {
+    width: 720px;
+    height: 520px;
+    max-width: calc(100vw - 48px);
+    max-height: calc(100vh - 48px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: var(--ore-ink);
+    background: rgba(0, 0, 0, 0.55);
+    border: 3px solid var(--ore-edge);
+    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.10),
+                inset -2px -2px rgba(0, 0, 0, 0.35);
+}
+
+.ya-header {
+    flex: 0 0 auto;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px 8px 16px;
+    background: rgba(0, 0, 0, 0.25);
+    border-bottom: 2px solid var(--ore-edge);
+}
+
+.ya-title {
+    font-family: OreDisplay, "Microsoft YaHei";
+    font-size: 20px;
+    line-height: 1.2;
+    color: var(--ore-ink);
+    text-shadow: 2px 2px rgba(0, 0, 0, 0.5);
+}
+
+#ya-close {
+    width: auto;
+    min-width: 72px;
+    flex: 0 0 auto;
+}
+
+/* 消息区：固定最大高度，内容超出时内部滚动（Java 侧负责把 scrollTop 拉到最底）。 */
+#ya-log {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 352px;
+    /* 上限吃掉面板 520px 减去头部/状态行/输入行后的余量，避免输入行下方留空档 */
+    max-height: 365px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
+}
+
+/* 每条消息：<div class="ya-msg ya-user"> / <div class="ya-msg ya-ai"> / <div class="ya-msg ya-error"> */
+#ya-log .ya-msg {
+    flex: 0 0 auto;
+    max-width: 78%;
+    padding: 8px 12px;
+    border: 3px solid var(--ore-edge);
+    color: var(--ore-ink);
+    background: var(--ore-surface-deep);
+    font-size: 15px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-all;
+    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.08);
+}
+
+#ya-log .ya-msg.ya-user {
+    align-self: flex-end;
+    color: #ffffff;
+    background: var(--ore-green);
+    border-color: var(--ore-green-shadow);
+}
+
+#ya-log .ya-msg.ya-ai {
+    align-self: flex-start;
+    background: var(--ore-surface-deep);
+}
+
+/* 正在流式输出的那条：末尾带一个光标块，出完就摘掉。 */
+#ya-log .ya-msg.ya-live::after {
+    content: "▌";
+    color: var(--ore-gold);
+}
+
+#ya-log .ya-msg.ya-error {
+    align-self: flex-start;
+    color: #f6c9c5;
+    border-color: var(--ore-danger);
+}
+
+/* 空历史时的引导语 */
+#ya-log .ya-empty {
+    align-self: center;
+    color: var(--ore-ink-muted);
+    font-size: 14px;
+    line-height: 1.6;
+    text-align: center;
+}
+
+#ya-status {
+    flex: 0 0 auto;
+    padding: 5px 16px 7px;
+    color: var(--ore-ink-muted);
+    background: rgba(0, 0, 0, 0.22);
+    border-top: 2px solid rgba(0, 0, 0, 0.35);
+    font-size: 13px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ya-input-row {
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px 14px;
+}
+
+#ya-input {
+    font-size: 15px;
+}
+
+#ya-send {
+    width: auto;
+    flex: 0 0 auto;
+}
+
+/* ==================== HUD（Overlay，只读） ==================== */
+
+/* 根节点完全透明；不接收鼠标，免得挡住玩家操作。 */
+body.ya-hud {
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    pointer-events: none;
+    user-select: none;
+}
+
+/* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。 */
+.ya-hud-panel {
+    position: fixed;
+    left: 10px;
+    bottom: 10px;
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    padding: 10px 12px;
+    background: rgba(0, 0, 0, 0.45);
+    border: 3px solid var(--ore-edge);
+    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.10),
+                inset -2px -2px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+}
+
+/* 最近 6 行：13px * 1.45 * 6 + 5 * 2px 间距 ≈ 123px，留 126px。 */
+#ya-hud-log {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 2px;
+    height: 126px;
+    max-height: 126px;
+    overflow: hidden;
+    color: var(--ore-ink);
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+}
+
+/* Java 侧每行一个子元素即可（div/span/p 都吃这套样式）。 */
+#ya-hud-log > * {
+    flex: 0 0 auto;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-shadow: 2px 2px rgba(0, 0, 0, 0.65);
+}
+
+#ya-hud-hint {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 2px solid rgba(255, 255, 255, 0.12);
+    color: var(--ore-gold);
+    font-size: 13px;
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow: 2px 2px rgba(0, 0, 0, 0.65);
+}
