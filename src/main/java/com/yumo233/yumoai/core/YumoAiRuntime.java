@@ -1,0 +1,736 @@
+package com.yumo233.yumoai.core;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.config.YumoAiConfig;
+
+import net.minecraft.client.Minecraft;
+
+/**
+ * llama-server 引擎的起停、端口探测、健康轮询、协议自检、进程回收。
+ *
+ * <p>全部跑在后台 daemon 线程上，玩家点一下「开启」最多等 180 秒（大 gguf 首次加载），
+ * 期间界面照常能看历史、点关闭；就绪 / 失败都会通过回调回到客户端线程。</p>
+ *
+ * <p>运行时目录结构（{@link #home()}）：</p>
+ * <pre>
+ *   bin/llama-server.exe   ← 引擎本体 + 它依赖的 dll
+ *   models/xxx.gguf        ← 模型文件
+ *   logs/llama-server.log  ← 引擎日志（排障用）
+ * </pre>
+ */
+public final class YumoAiRuntime {
+
+    public enum State { NOT_STARTED, STARTING, READY, FAILED, STOPPED }
+
+    private static final Object LOCK = new Object();
+    private static final long HEALTH_TIMEOUT_SECONDS = 180L;
+
+    /** 引擎日志最多回看这么多行，拼给玩家看。 */
+    private static final int LOG_TAIL_LINES = 6;
+
+    private static volatile Path home;
+    private static volatile State state = State.NOT_STARTED;
+    private static volatile int port = -1;
+    private static volatile long startedAtMs;
+    private static volatile String lastError = "";
+    private static volatile Process process;
+    private static volatile HttpClient http;
+
+    /** 启动中排队的回调。 */
+    private static final List<Runnable> PENDING_READY = new CopyOnWriteArrayList<>();
+    private static final List<Consumer<String>> PENDING_FAIL = new CopyOnWriteArrayList<>();
+
+    private YumoAiRuntime() {
+    }
+
+    // ------------------------------------------------------------------ 目录
+
+    /** 运行时根目录：{@code YUMOAI_AI_HOME} 优先，否则 {@code <gameDir>/yumoai-ai/}。 */
+    public static Path home() {
+        Path h = home;
+        if (h != null) {
+            return h;
+        }
+        synchronized (LOCK) {
+            if (home == null) {
+                String env = System.getenv("YUMOAI_AI_HOME");
+                if (env != null && !env.isBlank()) {
+                    home = Paths.get(env.trim()).toAbsolutePath().normalize();
+                } else {
+                    home = gameDir().resolve("yumoai-ai");
+                }
+                try {
+                    Files.createDirectories(home);
+                } catch (IOException e) {
+                    YumoAiMod.LOGGER.warn("[yumoai-ai] 创建运行时目录失败：{}", e.toString());
+                }
+            }
+            return home;
+        }
+    }
+
+    /** 游戏根目录。 */
+    public static Path gameDir() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.gameDirectory != null) {
+            return mc.gameDirectory.toPath().toAbsolutePath().normalize();
+        }
+        return Paths.get(".").toAbsolutePath().normalize();
+    }
+
+    /** {@code models/} 目录。 */
+    public static Path modelsDir() {
+        return home().resolve("models");
+    }
+
+    /** 引擎可执行文件路径。 */
+    public static Path serverExe() {
+        return home().resolve("bin").resolve("llama-server.exe");
+    }
+
+    /**
+     * 这次实际要加载的模型文件。
+     *
+     * <p>{@code engine.modelFile} 非空就按名字找（大小写不敏感兜底）；
+     * 留空则取 {@code models/} 里按名字排序后的第一个 {@code .gguf}。</p>
+     *
+     * @return 模型文件路径；一个都找不到时返回 {@code models/} 目录本身
+     *         （调用方用 {@code Files.isRegularFile} 一判就知道有没有）
+     */
+    public static Path modelPath() {
+        String name = resolveModelName();
+        return name.isEmpty() ? modelsDir() : modelsDir().resolve(name);
+    }
+
+    /**
+     * 这次要用哪个模型文件名（只给文件名，不带目录）。
+     *
+     * @return 文件名；一个都没有时返回空串
+     */
+    public static String resolveModelName() {
+        String want = YumoAiConfig.engineModelFile();
+        List<String> all = listModels();
+        if (want != null && !want.isBlank()) {
+            for (String m : all) {
+                if (m.equalsIgnoreCase(want)) {
+                    return m;
+                }
+            }
+            // 不在列表里也照原样返回：可能还没扫到 / 是绝对路径写法，让上层报错说得清楚。
+            return want;
+        }
+        return all.isEmpty() ? "" : all.get(0);
+    }
+
+    /**
+     * 发给引擎的模型别名（{@code -a} 参数），SDK 的 {@code .model(...)} 用同一个。
+     *
+     * <p>从模型文件名推出来，比写死一个名字靠谱：模型换了名字对不上，
+     * llama-server 可能就会挑一个不认识的模型来回答。</p>
+     */
+    public static String modelAlias() {
+        String name = resolveModelName();
+        if (name.isEmpty()) {
+            return "local-model";
+        }
+        String base = name;
+        int slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+        if (slash >= 0) {
+            base = base.substring(slash + 1);
+        }
+        int dot = base.toLowerCase().lastIndexOf(".gguf");
+        if (dot > 0) {
+            base = base.substring(0, dot);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (char c : base.toCharArray()) {
+            if (Character.isLetterOrDigit(c) || c == '.' || c == '_' || c == '-') {
+                sb.append(c);
+            }
+            if (sb.length() >= 48) {
+                break;
+            }
+        }
+        String out = sb.toString();
+        return out.isEmpty() ? "local-model" : out;
+    }
+
+    /** 列出 {@code models/} 下所有 .gguf。 */
+    public static List<String> listModels() {
+        List<String> out = new ArrayList<>();
+        Path dir = modelsDir();
+        if (!Files.isDirectory(dir)) {
+            return out;
+        }
+        try (var stream = Files.list(dir)) {
+            stream.filter(Files::isRegularFile)
+                    .map(p -> p.getFileName().toString())
+                    .filter(n -> n.toLowerCase().endsWith(".gguf"))
+                    .sorted(Comparator.naturalOrder())
+                    .forEach(out::add);
+        } catch (IOException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 扫描 models/ 失败：{}", e.toString());
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ 状态
+
+    public static State state() {
+        return state;
+    }
+
+    /** 面向玩家的状态词：就绪 / 启动中 / 未启动 / 启动失败 / 已停止。 */
+    public static String stateText() {
+        return switch (state) {
+            case READY -> "就绪";
+            case STARTING -> "启动中";
+            case FAILED -> "启动失败";
+            case STOPPED -> "已停止";
+            case NOT_STARTED -> "未启动";
+        };
+    }
+
+    public static String lastError() {
+        return lastError;
+    }
+
+    public static int port() {
+        return port;
+    }
+
+    /** 引擎根地址（始终跟着实际端口走）。 */
+    public static String baseUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    /** 已运行秒数；没跑返回 -1。 */
+    public static long uptimeSeconds() {
+        long t = startedAtMs;
+        return t == 0L ? -1L : (System.currentTimeMillis() - t) / 1000L;
+    }
+
+    // ------------------------------------------------------------------ 启动
+
+    /**
+     * 确保引擎已就绪。已就绪立刻回调；正在启动则排队；没启动过则开线程拉起。
+     *
+     * @param ready 就绪回调（已切到客户端线程）
+     * @param fail  失败回调（已切到客户端线程），参数是中文人话
+     */
+    public static void ensureStarted(Runnable ready, Consumer<String> fail) {
+        State s = state;
+        if (s == State.READY) {
+            onClient(ready);
+            return;
+        }
+        if (s == State.STARTING) {
+            if (ready != null) {
+                PENDING_READY.add(ready);
+            }
+            if (fail != null) {
+                PENDING_FAIL.add(fail);
+            }
+            return;
+        }
+        synchronized (LOCK) {
+            if (state == State.STARTING) {
+                if (ready != null) {
+                    PENDING_READY.add(ready);
+                }
+                if (fail != null) {
+                    PENDING_FAIL.add(fail);
+                }
+                return;
+            }
+            if (state == State.READY) {
+                onClient(ready);
+                return;
+            }
+            if (ready != null) {
+                PENDING_READY.add(ready);
+            }
+            if (fail != null) {
+                PENDING_FAIL.add(fail);
+            }
+            state = State.STARTING;
+            lastError = "";
+            Thread t = new Thread(YumoAiRuntime::doStart, "yumoai-ai-runtime");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private static void doStart() {
+        Process proc = null;
+        Path logFile = home().resolve("logs").resolve("llama-server.log");
+        try {
+            Path exe = serverExe();
+            if (!Files.isRegularFile(exe)) {
+                fail("没找到本地模型引擎，AI 功能已停用。请把 llama-server.exe 放到 " + exe.toAbsolutePath()
+                        + "（同目录还需要它依赖的 dll），然后重新进游戏。");
+                return;
+            }
+            Path model = modelPath();
+            if (!Files.isRegularFile(model)) {
+                String want = YumoAiConfig.engineModelFile();
+                List<String> all = listModels();
+                String hint = want == null || want.isBlank()
+                        ? "models 目录里一个 .gguf 都没有"
+                        : "指定的模型“" + want + "”不在 models 目录里";
+                fail("没找到模型文件，AI 功能已停用。" + hint + "。请把 .gguf 放到 "
+                        + modelsDir().toAbsolutePath()
+                        + (all.isEmpty() ? "" : "，现在可选的有：" + String.join("、", all)));
+                return;
+            }
+
+            int chosen = pickPort();
+            port = chosen;
+
+            List<String> cmd = new ArrayList<>();
+            cmd.add(exe.toAbsolutePath().toString());
+            cmd.add("-m");
+            cmd.add(model.toAbsolutePath().toString());
+            cmd.add("--host");
+            cmd.add("127.0.0.1");
+            cmd.add("--port");
+            cmd.add(Integer.toString(chosen));
+            cmd.add("-c");
+            cmd.add(Integer.toString(YumoAiClient.CONTEXT_SIZE));
+            cmd.add("-ngl");
+            cmd.add("99");
+            cmd.add("-t");
+            cmd.add(Integer.toString(workerThreads()));
+            cmd.add("-a");
+            cmd.add(modelAlias());
+            cmd.add("--no-webui");
+            cmd.add("-fa");
+            cmd.add("--no-context-shift");
+            cmd.add("-rea");
+            cmd.add("off");
+
+            YumoAiMod.LOGGER.info("[yumoai-ai] 启动引擎：{}（工作目录 {}）", String.join(" ", cmd), exe.getParent());
+            Files.createDirectories(logFile.getParent());
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.directory(exe.getParent().toFile());
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(ProcessBuilder.Redirect.to(logFile.toFile()));
+            proc = pb.start();
+            process = proc;
+
+            String healthError = waitHealthy(proc, chosen, HEALTH_TIMEOUT_SECONDS);
+            if (healthError != null) {
+                fail(healthError + tail(logFile));
+                return;
+            }
+            String protoError = selfCheck(chosen);
+            if (protoError != null) {
+                fail(protoError);
+                return;
+            }
+            startedAtMs = System.currentTimeMillis();
+            state = State.READY;
+            YumoAiMod.LOGGER.info("[yumoai-ai] 引擎就绪，端口 {}", chosen);
+            flushReady();
+        } catch (IOException e) {
+            YumoAiMod.LOGGER.error("[yumoai-ai] 启动引擎异常", e);
+            fail("本地模型引擎启动失败：" + brief(e));
+        } catch (Throwable t) {
+            YumoAiMod.LOGGER.error("[yumoai-ai] 启动引擎异常", t);
+            fail("本地模型引擎启动失败：" + brief(t));
+        } finally {
+            if (state != State.READY && proc != null) {
+                killTree(proc);
+            }
+        }
+    }
+
+    /** 轮询 /health，成功返回 null，失败返回中文原因。 */
+    private static String waitHealthy(Process proc, int chosen, long timeoutSeconds) {
+        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (!proc.isAlive()) {
+                return "本地模型引擎刚启动就退出了（端口 " + chosen + "），可能是参数不被这个版本支持。日志：";
+            }
+            try {
+                HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + chosen + "/health"))
+                        .timeout(Duration.ofSeconds(3))
+                        .GET()
+                        .build();
+                HttpResponse<String> resp = http().send(req, HttpResponse.BodyHandlers.ofString());
+                int code = resp.statusCode();
+                if (code >= 200 && code < 300) {
+                    return null;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "启动过程被中断了。";
+            } catch (Exception ignored) {
+                // 还没起来，继续等。
+            }
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "启动过程被中断了。";
+            }
+        }
+        return "本地模型启动超时（等了 " + timeoutSeconds + " 秒），看看日志。日志：";
+    }
+
+    /** 协议自检：POST /v1/messages，确认返回 type=message。成功返回 null。 */
+    private static String selfCheck(int chosen) {
+        try {
+            String body = "{\"model\":" + quote(modelAlias())
+                    + ",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+            HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + chosen + "/v1/messages"))
+                    .timeout(Duration.ofSeconds(60))
+                    .header("content-type", "application/json")
+                    .header("x-api-key", "local-key")
+                    .header("anthropic-version", "2023-06-01")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<String> resp = http().send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int code = resp.statusCode();
+            if (code == 404) {
+                return "引擎版本太旧，缺少 /v1/messages 接口，AI 功能已停用。请换一个支持 Anthropic Messages API 的 llama-server。";
+            }
+            if (code < 200 || code >= 300) {
+                return "引擎自检失败（HTTP " + code + "）：" + shorten(resp.body());
+            }
+            JsonObject obj = JsonParser.parseString(resp.body()).getAsJsonObject();
+            String type = obj.has("type") ? obj.get("type").getAsString() : "";
+            if (!"message".equals(type)) {
+                return "引擎返回的格式不认识（type=" + (type.isEmpty() ? "空" : type) + "），AI 功能已停用。";
+            }
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "引擎自检被中断了。";
+        } catch (Exception e) {
+            return "引擎自检失败：" + brief(e);
+        }
+    }
+
+    private static void flushReady() {
+        List<Runnable> ready = new ArrayList<>(PENDING_READY);
+        PENDING_READY.clear();
+        PENDING_FAIL.clear();
+        for (Runnable r : ready) {
+            onClient(r);
+        }
+    }
+
+    private static void fail(String friendly) {
+        lastError = friendly == null ? "未知错误" : friendly;
+        state = State.FAILED;
+        // 起失败了就别再留着这个端口：baseUrl() 会跟着端口走，留着会让人以为引擎还活着。
+        port = -1;
+        YumoAiMod.LOGGER.warn("[yumoai-ai] {}", lastError);
+        List<Consumer<String>> fails = new ArrayList<>(PENDING_FAIL);
+        PENDING_READY.clear();
+        PENDING_FAIL.clear();
+        for (Consumer<String> c : fails) {
+            onClient(() -> c.accept(lastError));
+        }
+    }
+
+    // ------------------------------------------------------------------ 关闭
+
+    /** 关掉引擎（连子进程）。{@code /yumoai off} 和退游戏都走这里。 */
+    public static void shutdown() {
+        Process p;
+        synchronized (LOCK) {
+            p = process;
+            process = null;
+        }
+        if (p == null) {
+            state = State.STOPPED;
+            return;
+        }
+        try {
+            p.destroy();
+            if (!p.waitFor(3, TimeUnit.SECONDS)) {
+                killTree(p);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            killTree(p);
+        }
+        state = State.STOPPED;
+        startedAtMs = 0L;
+        YumoAiMod.LOGGER.info("[yumoai-ai] 引擎已关闭");
+    }
+
+    /** 关掉再允许重新拉起（换模型用）。 */
+    public static void restart() {
+        shutdown();
+        state = State.NOT_STARTED;
+        lastError = "";
+    }
+
+    private static void killTree(Process p) {
+        long pid;
+        try {
+            pid = p.pid();
+        } catch (Throwable t) {
+            pid = -1L;
+        }
+        if (pid > 0) {
+            try {
+                Process killer = new ProcessBuilder("taskkill", "/PID", Long.toString(pid), "/T", "/F")
+                        .redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .start();
+                killer.waitFor(5, TimeUnit.SECONDS);
+                return;
+            } catch (Exception e) {
+                YumoAiMod.LOGGER.warn("[yumoai-ai] taskkill 失败：{}", e.toString());
+            }
+        }
+        try {
+            p.destroyForcibly();
+        } catch (Throwable ignored) {
+            // 已经没了就算了。
+        }
+    }
+
+    // ------------------------------------------------------------------ 页面资源
+
+    private static final String PAGES_RES_PREFIX = "yumoai-ai/pages/";
+    private static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "chat.css", "config.html", "config.css" };
+    private static final String VERSION_FILE = "version.txt";
+
+    /** 页面解压目标：{@code <gameDir>/apricity/yumoai/ai/}。 */
+    public static Path pagesDir() {
+        return gameDir().resolve("apricity").resolve("yumoai").resolve("ai");
+    }
+
+    /**
+     * 把 jar 里的页面资源同步到 {@code <gameDir>/apricity/yumoai/ai/}。
+     *
+     * @return 是否真的写了文件（写了就需要调 {@code ClientLoader.reloadResources()}）
+     */
+    public static boolean extractPages() {
+        Path dest = pagesDir();
+        try {
+            Files.createDirectories(dest);
+        } catch (IOException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 创建页面目录失败：{}", e.toString());
+            return false;
+        }
+
+        String jarVersion = readTextResource(PAGES_RES_PREFIX + VERSION_FILE);
+        String localVersion = readTextFile(dest.resolve(VERSION_FILE));
+
+        boolean needCopy = false;
+        if (jarVersion != null && !jarVersion.equals(localVersion)) {
+            needCopy = true;
+        }
+        for (String name : PAGE_FILES) {
+            if (!Files.isRegularFile(dest.resolve(name))) {
+                needCopy = true;
+                break;
+            }
+        }
+        if (!needCopy) {
+            return false;
+        }
+
+        int copied = 0;
+        for (String name : PAGE_FILES) {
+            copied += copyResource(PAGES_RES_PREFIX + name, dest.resolve(name));
+        }
+        if (jarVersion != null) {
+            copied += copyResource(PAGES_RES_PREFIX + VERSION_FILE, dest.resolve(VERSION_FILE));
+        } else {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] jar 内没有 {}，页面资源可能不完整（本分支未包含页面文件时属正常）",
+                    PAGES_RES_PREFIX + VERSION_FILE);
+        }
+        if (copied == 0) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] jar 内没有页面资源，AI 小窗的页面需要手动放到 {}", dest.toAbsolutePath());
+            return false;
+        }
+        YumoAiMod.LOGGER.info("[yumoai-ai] 已同步 {} 个页面文件到 {}", copied, dest.toAbsolutePath());
+        return true;
+    }
+
+    private static int copyResource(String resource, Path target) {
+        try (InputStream in = YumoAiRuntime.class.getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) {
+                return 0;
+            }
+            Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            return 1;
+        } catch (IOException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 解压 {} 失败：{}", resource, e.toString());
+            return 0;
+        }
+    }
+
+    private static String readTextResource(String resource) {
+        try (InputStream in = YumoAiRuntime.class.getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) {
+                return null;
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String readTextFile(Path file) {
+        try {
+            if (!Files.isRegularFile(file)) {
+                return null;
+            }
+            return Files.readString(file, StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private static HttpClient http() {
+        HttpClient c = http;
+        if (c == null) {
+            synchronized (LOCK) {
+                if (http == null) {
+                    http = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(2))
+                            .version(HttpClient.Version.HTTP_1_1)
+                            .build();
+                }
+                c = http;
+            }
+        }
+        return c;
+    }
+
+    /** 从首选端口往上试 4 个。 */
+    private static int pickPort() {
+        int base = YumoAiConfig.enginePort();
+        for (int i = 0; i < 4; i++) {
+            int p = base + i;
+            try (ServerSocket socket = new ServerSocket(p)) {
+                socket.setReuseAddress(true);
+                return p;
+            } catch (IOException ignored) {
+                // 被占了，试下一个。
+            }
+        }
+        YumoAiMod.LOGGER.warn("[yumoai-ai] 端口 {}~{} 都被占用，仍然用 {}", base, base + 3, base);
+        return base;
+    }
+
+    /** 物理核数估算：逻辑核数的一半，至少 1。 */
+    private static int workerThreads() {
+        int logical = Runtime.getRuntime().availableProcessors();
+        return Math.max(1, logical / 2);
+    }
+
+    /** 读日志最后几行，拼进报错里给人看。 */
+    public static String tail(Path logFile) {
+        try {
+            List<String> lines = Files.readAllLines(logFile, StandardCharsets.UTF_8);
+            int from = Math.max(0, lines.size() - LOG_TAIL_LINES);
+            StringBuilder sb = new StringBuilder();
+            for (String s : lines.subList(from, lines.size())) {
+                sb.append(s).append('\n');
+            }
+            return sb.length() == 0 ? "" : "\n日志最后几行：\n" + sb;
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    public static String brief(Throwable t) {
+        String m = t.getMessage();
+        if (m == null || m.isBlank()) {
+            return t.getClass().getSimpleName();
+        }
+        return shorten(m);
+    }
+
+    private static String shorten(String s) {
+        if (s == null) {
+            return "";
+        }
+        String one = s.replace('\n', ' ').replace('\r', ' ').trim();
+        return one.length() > 200 ? one.substring(0, 200) + "…" : one;
+    }
+
+    /** 转义成 JSON 字符串，用于拼 /v1/messages 的请求体。 */
+    public static String quote(String s) {
+        if (s == null) {
+            return "\"\"";
+        }
+        StringBuilder sb = new StringBuilder(s.length() + 2);
+        sb.append('"');
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> sb.append(c);
+            }
+        }
+        return sb.append('"').toString();
+    }
+
+    private static void onClient(Runnable r) {
+        if (r == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        mc.execute(r);
+    }
+
+    /** 把一行日志追加进引擎日志文件（引擎自己也会写，这是给配置页之类的记录留的入口）。 */
+    public static void appendLog(Path logFile, String line) {
+        try {
+            Files.writeString(logFile, line + System.lineSeparator(), StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException ignored) {
+            // 日志写不进就算了，别影响对话。
+        }
+    }
+
+    /** 引擎日志路径，给 /yumoai status 和排障用。 */
+    public static Path logFile() {
+        return home().resolve("logs").resolve("llama-server.log");
+    }
+}
