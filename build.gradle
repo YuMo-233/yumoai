@@ -152,6 +152,10 @@ configurations {
         // org.jetbrains:annotations 是纯编译期的注解库，运行期用不到；
         // 而且它没有 Automatic-Module-Name，jarJar 拒绝把它嵌进成品 jar。
         exclude group: 'org.jetbrains', module: 'annotations'
+        // slf4j-api 由 NeoForge 自带（2.0.9）。内嵌的 2.0.16 模块名同样叫 org.slf4j，
+        // ModLauncher 建模块层时会抛「reads more than one module named org.slf4j」，
+        // 所以这里必须排除，运行期用 NeoForge 那份。
+        exclude group: 'org.slf4j', module: 'slf4j-api'
     }
 }
 
