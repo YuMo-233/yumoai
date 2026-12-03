@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=browser">
+    <meta name="aui-mouse-events" content="intercept">
+    <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
+    <link rel="stylesheet" href="chat.css">
+    <link rel="stylesheet" href="config.css">
+    <title>Yumo AI 设置</title>
+</head>
+<body class="ore-theme ya-config-body">
+    <div class="ya-config-panel">
+        <div class="ya-config-header">
+            <div class="ya-config-title">Yumo AI 设置</div>
+            <button id="ya-config-close" class="button button-small button-tertiary">关闭</button>
+        </div>
+
+        <div class="ya-config-scroll">
+            <!-- 引擎 -->
+            <div class="ya-group">
+                <div class="ya-group-title">引擎</div>
+
+                <div class="ya-row">
+                    <div class="ya-label">状态</div>
+                    <div id="ya-engine-status" class="ya-value">—</div>
+                </div>
+
+                <div class="ya-row">
+                    <div class="ya-label">进游戏自动启动引擎</div>
+                    <button id="ya-autostart" class="button button-small">开</button>
+                </div>
+
+                <div class="ya-row">
+                    <div class="ya-label">端口</div>
+                    <input id="ya-port" class="form-input ya-number" type="text" placeholder="11434">
+                    <button id="ya-engine-start" class="button button-small">立即启动</button>
+                </div>
+
+                <div class="ya-row ya-row-block">
+                    <div class="ya-label">模型文件</div>
+                    <input id="ya-model" class="form-input" type="text" placeholder="留空 = models 目录里第一个 .gguf">
+                    <div id="ya-models" class="ya-models"></div>
+                </div>
+            </div>
+
+            <!-- HUD -->
+            <div class="ya-group">
+                <div class="ya-group-title">HUD</div>
+
+                <div class="ya-row">
+                    <div class="ya-label">显示 HUD</div>
+                    <button id="ya-hud-enabled" class="button button-small">开</button>
+                </div>
+
+                <div class="ya-row ya-row-block">
+                    <div class="ya-label">贴哪个角</div>
+                    <div class="ya-anchors">
+                        <button id="ya-anchor-top-left" class="button button-small">左上</button>
+                        <button id="ya-anchor-top-right" class="button button-small">右上</button>
+                        <button id="ya-anchor-bottom-left" class="button button-small">左下</button>
+                        <button id="ya-anchor-bottom-right" class="button button-small">右下</button>
+                    </div>
+                </div>
+
+                <div class="ya-row">
+                    <div class="ya-label">水平偏移</div>
+                    <input id="ya-offset-x" class="form-input ya-number" type="text" placeholder="10">
+                    <div class="ya-label">垂直偏移</div>
+                    <input id="ya-offset-y" class="form-input ya-number" type="text" placeholder="10">
+                </div>
+            </div>
+
+            <div class="ya-config-footer">
+                <div id="ya-config-status" class="ya-config-status"></div>
+                <button id="ya-save" class="button">保存</button>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,240 @@
+package com.yumo233.yumoai;
+
+import com.yumo233.yumoai.core.YumoAiClient;
+import com.yumo233.yumoai.core.YumoAiRuntime;
+import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.ui.YumoAiUi;
+
+import net.neoforged.fml.loading.FMLEnvironment;
+
+/**
+ * Yumo AI 对外唯一入口。
+ *
+ * <p>别的模组只要在 {@code build.gradle} 里加一行依赖，就能用这里的静态方法拿到
+ * 「本地大模型对话」能力，不用管引擎进程、不用管协议、不用管界面：</p>
+ *
+ * <pre>{@code
+ * implementation "com.yumo233:yumoai:1.0.0"
+ * }</pre>
+ *
+ * <h2>三条纪律</h2>
+ * <ul>
+ *   <li>所有 public 方法都能<b>在客户端线程直接调</b>，内部自己切线程。</li>
+ *   <li>回调一律回到客户端线程，可以直接改 UI。</li>
+ *   <li>本类的签名里只有 {@code String} / 基本类型 / 自己的接口。
+ *       界面库（ApricityUI）和协议库（anthropic-java）的类型一概不出现，
+ *       以后换实现不用改别人的代码。</li>
+ * </ul>
+ *
+ * <p>不装默认界面也能用：只用 {@link #chat} 的模组完全不必打开 HUD 或面板。</p>
+ */
+public final class YumoAi {
+
+    private YumoAi() {
+    }
+
+    // ================================================================== 引擎
+
+    /**
+     * 引擎是否已就绪（进程活着 + {@code /health} 通过 + 协议自检通过）。
+     *
+     * <p>没就绪时照样可以调 {@link #chat}，它会自己先把引擎拉起来。</p>
+     */
+    public static boolean isReady() {
+        return YumoAiRuntime.state() == YumoAiRuntime.State.READY;
+    }
+
+    /** 引擎是否正在启动（首次加载大模型可能要等一两分钟）。 */
+    public static boolean isStarting() {
+        return YumoAiRuntime.state() == YumoAiRuntime.State.STARTING;
+    }
+
+    /** 手拉起引擎；正常情况下不用调，第一次 {@link #chat} 或进游戏时会自动起。 */
+    public static void startEngine() {
+        YumoAiRuntime.ensureStarted(() -> { }, err -> YumoAiMod.LOGGER.warn("[yumoai-ai] 启动引擎失败：{}", err));
+    }
+
+    /** 关掉引擎（连同它拉起的子进程）。关了之后下次 {@link #chat} 会重新起。 */
+    public static void stopEngine() {
+        YumoAiClient.invalidateClient();
+        YumoAiRuntime.shutdown();
+    }
+
+    /** 状态词：就绪 / 启动中 / 启动失败 / 未启动。适合直接显示给玩家。 */
+    public static String engineStateText() {
+        return YumoAiRuntime.stateText();
+    }
+
+    /** 上一次启动失败的原因（中文人话）；没失败过是空串。 */
+    public static String engineError() {
+        return YumoAiRuntime.lastError();
+    }
+
+    /** 引擎当前占用端口；没起来是 -1。 */
+    public static int enginePort() {
+        return YumoAiRuntime.port();
+    }
+
+    // ================================================================== 对话
+
+    /**
+     * 发一句话，流式收回复。
+     *
+     * <p>立刻返回，不等模型。引擎没起来会先自动拉起（可能等几十秒到两分钟），
+     * 期间不会有任何回调，就绪后才开始出字。回调<b>全部在客户端线程</b>。</p>
+     *
+     * <p>成功的一轮（user + assistant）会写进全局共享历史，
+     * 默认聊天面板看到的就是同一段历史；失败 / 取消的轮次不进历史。</p>
+     *
+     * <p>同时只跑一轮：新一轮会把旧的顶掉（旧的那轮不再回调），别并发发。
+     * 消息是空的会立刻 {@link ChatCallbacks#onError(String)}，不会去碰引擎。</p>
+     *
+     * @param userMessage 玩家说的话，空白会被当成空消息直接回调 {@code onError}
+     * @param callbacks   回调；传 {@code null} 也可以（那就只看默认面板里的显示）
+     * @return 句柄，可以随时 {@link ChatHandle#cancel()} 掉
+     */
+    public static ChatHandle chat(String userMessage, ChatCallbacks callbacks) {
+        ChatCallbacks cb = callbacks == null ? new ChatCallbacks() { } : callbacks;
+        if (!isClient()) {
+            cb.onError("AI 对话只能在客户端用，服务端没有界面也没有引擎。");
+            return CancelledHandle.INSTANCE;
+        }
+
+        String text = userMessage == null ? "" : userMessage.trim();
+        if (text.isEmpty()) {
+            cb.onError("先说点什么吧。");
+            return CancelledHandle.INSTANCE;
+        }
+        YumoAiUi.noteUserSent(text);
+
+        return YumoAiClient.converse(text, new YumoAiClient.Listener() {
+            /** 已经转发出去的累计长度，用来把「累计快照」切成「增量」。 */
+            private String forwarded = "";
+
+            @Override
+            public void onDelta(String accumulated) {
+                YumoAiUi.noteDelta(accumulated);
+
+                // 内部给的是累计快照，对外的 ChatCallbacks#onDelta 约定是增量，这里切一刀。
+                String snapshot = accumulated == null ? "" : accumulated;
+                if (snapshot.startsWith(forwarded)) {
+                    if (snapshot.length() > forwarded.length()) {
+                        cb.onDelta(snapshot.substring(forwarded.length()));
+                    }
+                } else {
+                    // 快照不连续（理论上不该发生）：整段再给一次，宁可重复也别丢字。
+                    cb.onDelta(snapshot);
+                }
+                forwarded = snapshot;
+            }
+
+            @Override
+            public void onDone(String full, boolean truncated) {
+                YumoAiUi.noteFinished();
+                if (truncated) {
+                    cb.onTruncated(full);
+                }
+                cb.onDone(full);
+            }
+
+            @Override
+            public void onError(String friendly) {
+                YumoAiUi.noteFailed(friendly);
+                cb.onError(friendly);
+            }
+        });
+    }
+
+    /** 有没有一轮对话正在进行。 */
+    public static boolean isBusy() {
+        return YumoAiUi.isBusy();
+    }
+
+    /** 清空这一局的对话历史（面板里也会跟着清干净）。 */
+    public static void clearHistory() {
+        YumoAiSession.clear();
+        if (isClient()) {
+            YumoAiUi.noteHistoryCleared();
+        }
+    }
+
+    /** 当前历史里有几问几答（一问一答算一轮）。 */
+    public static int historyTurns() {
+        return YumoAiSession.history().turns();
+    }
+
+    /**
+     * 设置本模组用的系统提示词（人设）。后设置的覆盖先设置的。
+     *
+     * <p>传 {@code null} 或空白就恢复默认：「你是游戏内的聊天助手，用简体中文简短回答」。</p>
+     */
+    public static void setSystemPrompt(String prompt) {
+        YumoAiSession.setSystemPrompt(prompt);
+    }
+
+    /**
+     * 设置上下文注入钩子：每轮请求前被调用一次，返回值拼到系统提示词末尾。
+     *
+     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。</p>
+     */
+    public static void setContextProvider(ContextProvider provider) {
+        YumoAiSession.setContextProvider(provider);
+    }
+
+    // ================================================================== 界面
+
+    /** 打开默认聊天面板（和按 V 是同一个）。不需要默认界面的模组不用调。 */
+    public static void openChatScreen() {
+        if (isClient()) {
+            YumoAiUi.openChat();
+        }
+    }
+
+    /** 关掉聊天面板（如果开着）。 */
+    public static void closeChatScreen() {
+        if (isClient()) {
+            YumoAiUi.closeChat();
+        }
+    }
+
+    /**
+     * 显示 / 隐藏左下角只读 HUD。
+     *
+     * <p>只影响这一局的显示，不改配置文件；要长期生效请改 {@code hud.enabled}。</p>
+     */
+    public static void setHudVisible(boolean visible) {
+        if (isClient()) {
+            YumoAiUi.setHudVisible(visible);
+        }
+    }
+
+    /** HUD 现在是不是显示着。 */
+    public static boolean isHudVisible() {
+        return isClient() && YumoAiUi.isHudVisible();
+    }
+
+    // ================================================================== 内部
+
+    private static boolean isClient() {
+        return FMLEnvironment.dist.isClient();
+    }
+
+    /** 服务端 / 非客户端环境下 {@link #chat} 返回的空句柄。 */
+    private enum CancelledHandle implements ChatHandle {
+        INSTANCE;
+
+        @Override
+        public void cancel() {
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return true;
+        }
+
+        @Override
+        public boolean isDone() {
+            return true;
+        }
+    }
+}

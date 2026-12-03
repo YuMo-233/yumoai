@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=browser">
+    <meta name="aui-mouse-events" content="intercept">
+    <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
+    <link rel="stylesheet" href="chat.css">
+    <title>Yumo AI 对话</title>
+</head>
+<body class="ore-theme ya-screen">
+    <div class="ya-panel">
+        <div class="ya-header">
+            <div class="ya-title">Yumo AI</div>
+            <button id="ya-close" class="button button-small button-tertiary">关闭</button>
+        </div>
+        <div id="ya-log" class="ya-log"></div>
+        <div id="ya-status" class="ya-status">按 Enter 发送，Esc 关闭</div>
+        <div class="input-group ya-input-row">
+            <input id="ya-input" class="form-input" type="text" placeholder="输入想说的话，按 Enter 发送">
+            <button id="ya-send" class="button">发送</button>
+        </div>
+    </div>
+</body>
+</html>
