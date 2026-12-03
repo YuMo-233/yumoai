@@ -156,6 +156,9 @@ configurations {
         // ModLauncher 建模块层时会抛「reads more than one module named org.slf4j」，
         // 所以这里必须排除，运行期用 NeoForge 那份。
         exclude group: 'org.slf4j', module: 'slf4j-api'
+        // error_prone_annotations 也一样：NeoForge 自带 2.18.0，内嵌的 2.50.0 模块名同为
+        // com.google.errorprone.annotations，okio 作为自动模块会读到两个，模块层解析失败。
+        exclude group: 'com.google.errorprone', module: 'error_prone_annotations'
     }
 }
 

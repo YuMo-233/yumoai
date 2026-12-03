@@ -2,7 +2,7 @@
 
 yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项要在装了 ApricityUI 的客户端里进世界看。
 
-- 版本：`1.0.0`
+- 版本：`1.0.2`
 - 环境：Windows 10/11 + Git Bash + JDK 21（`gradle.properties` 里的 `org.gradle.java.home`）
 - Minecraft 1.21.1 / NeoForge 21.1.268 / ModDevGradle
 - 依赖：ApricityUI 1.3.2（必需，客户端）、anthropic-java 3.16.0（jarJar 内嵌）
@@ -12,22 +12,22 @@ yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项
 | # | 命令 | 期望 | 结果 |
 |---|---|---|---|
 | G1 | `./gradlew build --console=plain` | 输出含 `BUILD SUCCESSFUL` | ✅ 通过 |
-| G2 | `ls build/libs/yumoai-*.jar` | 文件存在 | ✅ `build/libs/yumoai-1.0.0.jar`（约 55 MB，含内嵌 SDK） |
-| G3 | `unzip -p build/libs/yumoai-1.0.0.jar META-INF/neoforge.mods.toml` | 含 `modId="yumoai"` 与 `authors="郁子酱社区 (YuMo233)"` | ✅ 通过（中文作者名按 UTF-8 写入，字节核对无误） |
-| G4 | `unzip -l build/libs/yumoai-1.0.0.jar \| grep -c "META-INF/jarjar/"` | ≥ 15 | ✅ 28 |
-| G5 | `unzip -l build/libs/yumoai-1.0.0.jar \| grep "chat-hud.html"` | 有输出 | ✅ `yumoai-ai/pages/chat-hud.html`（同目录还有 `chat-screen.html` / `chat.css` / `config.html` / `config.css` / `version.txt`） |
-| G6 | `./gradlew publishToMavenLocal --console=plain` | 输出含 `BUILD SUCCESSFUL`，且 `~/.m2/repository/com/yumo233/yumoai/1.0.0/` 下有 jar | ✅ 通过（目录内有 `yumoai-1.0.0.jar`、`.pom`、`.module`） |
-| G13 | `./gradlew runData --console=plain` | 输出含 `BUILD SUCCESSFUL` | ✅ 通过（1.0.1 补的门禁：内嵌 anthropic-java 传递依赖与 NeoForge 自带模块冲突时，这一步会先崩） |
+| G2 | `ls build/libs/yumoai-*.jar` | 文件存在 | ✅ `build/libs/yumoai-1.0.2.jar`（约 55 MB，含内嵌 SDK） |
+| G3 | `unzip -p build/libs/yumoai-1.0.2.jar META-INF/neoforge.mods.toml` | 含 `modId="yumoai"` 与 `authors="郁子酱社区 (YuMo233)"` | ✅ 通过（中文作者名按 UTF-8 写入，字节核对无误） |
+| G4 | `unzip -l build/libs/yumoai-1.0.2.jar \| grep -c "META-INF/jarjar/"` | ≥ 15 | ✅ 26 |
+| G5 | `unzip -l build/libs/yumoai-1.0.2.jar \| grep "chat-hud.html"` | 有输出 | ✅ `yumoai-ai/pages/chat-hud.html`（同目录还有 `chat-screen.html` / `chat.css` / `config.html` / `config.css` / `version.txt`） |
+| G6 | `./gradlew publishToMavenLocal --console=plain` | 输出含 `BUILD SUCCESSFUL`，且 `~/.m2/repository/com/yumo233/yumoai/1.0.2/` 下有 jar | ✅ 通过（目录内有 `yumoai-1.0.2.jar`、`.pom`、`.module`） |
+| G13 | `./gradlew runData --console=plain` | 输出含 `BUILD SUCCESSFUL` | ✅ 通过（1.0.1 排掉 slf4j-api、1.0.2 排掉 error_prone_annotations 两道门禁：内嵌依赖与 NeoForge 自带模块撞名时，这一步会先崩） |
 
 一次性复跑全部自动项：
 
 ```bash
 ./gradlew build publishToMavenLocal --console=plain
 ls build/libs/yumoai-*.jar
-unzip -p build/libs/yumoai-1.0.0.jar META-INF/neoforge.mods.toml | grep -E 'modId|authors'
-unzip -l build/libs/yumoai-1.0.0.jar | grep -c "META-INF/jarjar/"
-unzip -l build/libs/yumoai-1.0.0.jar | grep "chat-hud.html"
-ls ~/.m2/repository/com/yumo233/yumoai/1.0.0/
+unzip -p build/libs/yumoai-1.0.2.jar META-INF/neoforge.mods.toml | grep -E 'modId|authors'
+unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
+unzip -l build/libs/yumoai-1.0.2.jar | grep "chat-hud.html"
+ls ~/.m2/repository/com/yumo233/yumoai/1.0.2/
 ```
 
 ## 人工项
