@@ -17,6 +17,7 @@ yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项
 | G4 | `unzip -l build/libs/yumoai-1.0.0.jar \| grep -c "META-INF/jarjar/"` | ≥ 15 | ✅ 28 |
 | G5 | `unzip -l build/libs/yumoai-1.0.0.jar \| grep "chat-hud.html"` | 有输出 | ✅ `yumoai-ai/pages/chat-hud.html`（同目录还有 `chat-screen.html` / `chat.css` / `config.html` / `config.css` / `version.txt`） |
 | G6 | `./gradlew publishToMavenLocal --console=plain` | 输出含 `BUILD SUCCESSFUL`，且 `~/.m2/repository/com/yumo233/yumoai/1.0.0/` 下有 jar | ✅ 通过（目录内有 `yumoai-1.0.0.jar`、`.pom`、`.module`） |
+| G13 | `./gradlew runData --console=plain` | 输出含 `BUILD SUCCESSFUL` | ✅ 通过（1.0.1 补的门禁：内嵌 anthropic-java 传递依赖与 NeoForge 自带模块冲突时，这一步会先崩） |
 
 一次性复跑全部自动项：
 
