@@ -29,6 +29,9 @@ bin/
 ### VS Code ###
 .vscode/
 
+### Serena LSP ###
+.serena/
+
 ### Mac OS ###
 .DS_Store
 
