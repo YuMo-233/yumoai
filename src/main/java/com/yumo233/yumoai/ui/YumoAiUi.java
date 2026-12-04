@@ -290,19 +290,28 @@ public final class YumoAiUi {
         if (mc == null) {
             return;
         }
-        if (mc.screen instanceof ChatScreen) {
-            return;
-        }
-        chatScreen = new ChatScreen();
-        mc.setScreen(chatScreen);
+        runOnClientThread(mc, () -> {
+            Minecraft client = Minecraft.getInstance();
+            if (client == null || client.screen instanceof ChatScreen) {
+                return;
+            }
+            chatScreen = new ChatScreen();
+            client.setScreen(chatScreen);
+        });
     }
 
     /** 关掉聊天面板（如果开着）。 */
     public static void closeChat() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc != null && mc.screen instanceof ChatScreen screen) {
-            screen.onClose();
+        if (mc == null) {
+            return;
         }
+        runOnClientThread(mc, () -> {
+            Minecraft client = Minecraft.getInstance();
+            if (client != null && client.screen instanceof ChatScreen screen) {
+                screen.onClose();
+            }
+        });
     }
 
     /** 面板是不是开着。 */
@@ -317,12 +326,47 @@ public final class YumoAiUi {
         if (mc == null) {
             return;
         }
-        mc.setScreen(new YumoAiConfigScreen(parent));
+        runOnClientThread(mc, () -> {
+            Minecraft client = Minecraft.getInstance();
+            if (client == null) {
+                return;
+            }
+            try {
+                YumoAiConfigScreen screen = new YumoAiConfigScreen(parent);
+                client.setScreen(screen);
+            } catch (Throwable t) {
+                // 兜底：AUI 建页面失败时别把半初始化的界面留在 mc.screen 上 ——
+                // 那种界面 minecraft 字段是空的，下一帧叙述回调直接 NPE 崩客户端。
+                YumoAiMod.LOGGER.error("[yumoai-ai] 打开设置页失败", t);
+                if (client.screen instanceof YumoAiConfigScreen) {
+                    client.setScreen(parent);
+                }
+            }
+        });
     }
 
     /** 从指令里打开设置页：关掉直接回游戏，不需要回某个界面。 */
     public static void openConfig() {
         openConfigScreen(null);
+    }
+
+    /**
+     * 保证界面创建跑在客户端主线程（也就是渲染线程）上。
+     *
+     * <p>界面这一层会碰 {@code RenderSystem} 和 AUI 的文档 / 字体，一旦从别的线程
+     * 建界面，会抛 {@code IllegalStateException: Rendersystem called from wrong thread}，
+     * 界面停在半初始化状态，下一帧 {@code GameRenderer.render} 里的叙述回调拿到
+     * {@code minecraft == null} 直接把客户端崩掉。调用方可能是脚手架的命令通道、
+     * 别的模组的网络线程，或者别的模组的 tick，所以这里统一兜一层。</p>
+     *
+     * <p>已经在客户端主线程时直接执行，不额外多等一帧 —— V 键那条路行为不变。</p>
+     */
+    private static void runOnClientThread(Minecraft mc, Runnable action) {
+        if (mc.isSameThread()) {
+            action.run();
+        } else {
+            mc.execute(action);
+        }
     }
 
     // ================================================================== HUD 开关
