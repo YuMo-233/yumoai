@@ -10,11 +10,16 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.client.ClientNodeTable;
+import com.yumo233.yumoai.client.NodeSelector;
+import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.HardwarePreset;
 import com.yumo233.yumoai.core.HardwareProbe;
+import com.yumo233.yumoai.net.NodeEntry;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -71,7 +76,8 @@ public final class YumoAiCommands {
                                                 .then(Commands.argument("y", IntegerArgumentType.integer(0, 2000))
                                                         .executes(YumoAiCommands::hudPos))))))
                 .then(Commands.literal("config").executes(YumoAiCommands::config))
-                .then(Commands.literal("hardware").executes(YumoAiCommands::hardware));
+                .then(Commands.literal("hardware").executes(YumoAiCommands::hardware))
+                .then(Commands.literal("node").executes(YumoAiCommands::node));
 
         event.getDispatcher().register(root);
     }
@@ -215,6 +221,57 @@ public final class YumoAiCommands {
 
     private static String onOff(boolean value) {
         return value ? "开" : "关";
+    }
+
+    // ------------------------------------------------------------------ 节点
+
+    /**
+     * {@code /yumoai node}：把「我在共享什么」和「我现在借谁的算力」摊开。
+     *
+     * <p>密钥只打前 4 位，节点表里别人那条也只打码后的形状。</p>
+     */
+    private static int node(CommandContext<CommandSourceStack> ctx) {
+        boolean sharing = YumoAiConfig.shareEnabled();
+        tell(ctx, "本机共享：" + onOff(sharing)
+                + "｜端口 " + YumoAi.enginePort()
+                + "｜槽 " + (sharing ? YumoAiConfig.shareMaxSlots() : 1)
+                + "｜密钥 " + NodeKey.mask(YumoAiRuntime.nodeKey())
+                + "｜模型标识 " + YumoAiRuntime.modelIdentity());
+
+        NodeStatus cur = NodeSelector.get().current();
+        tell(ctx, cur.hudText() + (cur.available() ? "（" + cur.describe() + "）" : ""));
+
+        List<NodeEntry> entries = ClientNodeTable.get().entries();
+        if (entries.isEmpty()) {
+            tell(ctx, "服务器节点表：空（服务端没装 yumoai，或者没人共享）。");
+        } else {
+            String mine = YumoAiRuntime.modelIdentity();
+            tell(ctx, "服务器节点表 " + entries.size() + " 条：");
+            for (NodeEntry e : entries) {
+                StringBuilder line = new StringBuilder("· ").append(e.playerName());
+                line.append(e.playerId().equals(selfId()) ? "（我）" : "");
+                line.append("｜共享 ").append(onOff(e.sharing()));
+                line.append("｜槽 ").append(e.slots());
+                line.append("｜即可借用 ").append(e.borrowable() ? "是" : "否");
+                line.append("｜模型 ").append(NodeStatus.modelUsable(e.modelId())
+                        ? (e.modelId().equals(mine) ? "一致" : "不一致") : "未知");
+                tell(ctx, line.toString());
+            }
+        }
+
+        List<NodeStatus.ManualNode> manual = NodeStatus.parseManualNodes(YumoAiConfig.shareManualNodes());
+        if (manual.isEmpty()) {
+            tell(ctx, "手动节点：没配（share.manualNodes）。");
+        } else {
+            tell(ctx, "手动节点 " + manual.size() + " 条：" + String.join("、",
+                    manual.stream().map(NodeStatus.ManualNode::endpoint).toList()));
+        }
+        return 1;
+    }
+
+    private static java.util.UUID selfId() {
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+        return mc == null || mc.player == null ? null : mc.player.getUUID();
     }
 
     // ------------------------------------------------------------------ 设置页
