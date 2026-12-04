@@ -17,8 +17,11 @@ import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.YumoAiHistory;
+import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.client.NodeSelector;
+import com.yumo233.yumoai.client.NodeStatus;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -163,6 +166,13 @@ public final class YumoAiUi {
             removeHud();
         }
 
+        // 节点表的选点结果每 2 秒在后台探一次（HUD / 面板要显示「AI 跑在：谁」）。
+        if (mc.player != null) {
+            NodeSelector.get().refreshAsync(YumoAiClient::resolveNode);
+            // 引擎刚起来 / 关了共享，能力描述就变了，顺手告诉服务端一声。
+            com.yumo233.yumoai.client.ClientNodeTable.get().announceIfChanged();
+        }
+
         // 面板：延迟聚焦 / 延迟滚动
         if (focusPending) {
             focusPending = false;
@@ -190,11 +200,13 @@ public final class YumoAiUi {
         }
     }
 
-    /** 退世界：拆 HUD，历史清空（重开一局就是新对话）。 */
+    /** 退世界：拆 HUD，历史清空（重开一局就是新对话），节点表也一并丢掉。 */
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         removeHud();
         resetChatState();
         YumoAiSession.clear();
+        com.yumo233.yumoai.client.ClientNodeTable.get().clear();
+        com.yumo233.yumoai.client.NodeSelector.get().clearCurrent();
         chatScreen = null;
         boundChatDoc = null;
     }
@@ -257,6 +269,15 @@ public final class YumoAiUi {
         busy = false;
         statusText = "出错了，看下面那条红框。";
         logKey = "";
+        renderChatNow();
+    }
+
+    /** 借来的节点槽满了：界面上换成「节点忙，排队中」，请求本身还挂着。 */
+    public static void noteQueued(String text) {
+        if (!busy) {
+            return;
+        }
+        statusText = text == null || text.isBlank() ? "节点忙，排队中" : text;
         renderChatNow();
     }
 
@@ -565,13 +586,15 @@ public final class YumoAiUi {
     }
 
     private static String hudHint() {
-        if (YumoAiRuntime.state() != YumoAiRuntime.State.READY) {
+        NodeStatus node = NodeSelector.get().current();
+        String where = node.hudText();
+        if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && node.source() == NodeStatus.Source.NONE) {
             return "引擎：" + YumoAiRuntime.stateText();
         }
         if (busy) {
-            return "AI 正在想…";
+            return "AI 正在想…｜" + where;
         }
-        return "按 V 说话";
+        return where + "｜按 V 说话";
     }
 
     /** HUD 要显示的最近几条：历史 + 正在发的 + 正在出的 + 错误。 */

@@ -378,6 +378,226 @@ AdapterRAM=4293918720                    ← 32 位字段溢出，只能当 wmi-
 → `ChunkSerializer.packOffsets`，是开发档 C2ME 的既有问题、与本次改动无关，且没落进 `run/crash-reports/`
 （只写了 `run/debug/chunk-hwB-…-server.txt`）。
 
+## 多人共享推理门禁（Item #60）
+
+工单：`specs/yumoai-node-sharing.md`。报告：`REPORT-node-sharing.md`。
+一句话：一个玩家开着的 llama-server 能被同服别的玩家借走，服务端只维护一张节点表。
+
+复跑命令（Windows + Git Bash，工作目录为仓库根）：
+
+```bash
+# N1–N4、N5–N7 的纯逻辑部分（不需要 MC，也不需要真模型）
+./gradlew test --rerun-tasks
+
+# N8–N11：需要一台真 llama-server 当「别人的节点」
+cd D:/app/yumoai && nohup ./bin/llama-server.exe \
+  -m models/Qwen3.5-4B-Q4_K_M.gguf --host 0.0.0.0 --port 11437 \
+  --api-key testkey --jinja -c 4096 -ngl 99 -t 8 -a qwen3.5-4b \
+  --no-webui --parallel 1 -fa on --no-context-shift -rea off &
+YUMOAI_E2E_MODEL="D:/app/yumoai/models/Qwen3.5-4B-Q4_K_M.gguf" \
+  ./gradlew test --tests "com.yumo233.yumoai.client.ManualNodeE2ETest" --rerun-tasks
+
+# N12
+./gradlew build && ./gradlew runData
+unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
+```
+
+### N1 NodeRegistry
+
+`src/test/java/com/yumo233/yumoai/server/NodeRegistryTest.java`，8 例：
+announce/get/remove、重复上报同值不算变化、`snapshotFor` 排序（共享在前）、
+`allowBorrow=false` 时 host/port/apiKey 全被抹、`enabled=false` 时连 OP 也看不到、
+`shareVisibleToAll=false` 时只 OP 可见、changeListener 只在真变化时触发。
+
+### N2 NodeSelector
+
+`src/test/java/com/yumo233/yumoai/client/NodeSelectorTest.java`，12 例：
+本机 ready 永远赢、rtt 最低优先、模型不一致跳过、跳过自己、未共享不选、探不通不选、
+手动节点兜底、远端优先于手动、模型 `unknown` 时绝不借、`queueText` 的 5 秒/60 秒阈值、
+`ManualNode.parse` 正常/坏行/注释。
+
+### N3 ModelIdentity
+
+`src/test/java/com/yumo233/yumoai/core/ModelIdentityTest.java`，6 例：
+9 MiB 稀疏假模型（头尾各 4 MiB 写实）；同文件两次结果相同；格式 `文件名|字节数|16位hex`；
+改一字节结果变；**缓存命中时 `hashReads() == 0`**；坏缓存重算；文件不存在返回 `unknown`。
+
+### N4 payload roundtrip
+
+`src/test/java/com/yumo233/yumoai/net/PayloadCodecTest.java`，8 例：
+全字段含中文玩家名 `郁子酱` roundtrip、整表 roundtrip（含空表/null）、超长字符串截断到 256、
+截断后仍是合法字符、null 字段、>256 KiB 拒绝、端口/槽位钳制、流式 `writeEntry`/`readEntry` roundtrip。
+
+### N5 专用服务器 + 一个客户端
+
+`run/eula.txt` 置 `eula=true`，`run/server.properties` 用 `server-port=25577`（避开 25565 与 25599–25612）、
+`online-mode=false`、`level-type=flat`、`difficulty=peaceful`、`spawn-protection=0`。
+`./gradlew runServer` → `Done (1.024s)!`，然后 `./gradlew runClient` 点「多人游戏 → 直接连接 → 127.0.0.1:25577」。
+
+服务端日志原文（进服瞬间，引擎还没起来）：
+
+```
+[yumoai-ai] NodeAnnounce：玩家=Dev 共享=false 地址=-:0 槽=2 模型=unknown key=****
+```
+
+引擎起来后自动重报（`announceIfChanged` 只在 `selfEntry()` 变了才发）：
+
+```
+[yumoai-ai] NodeAnnounce：玩家=Dev 共享=true 地址=0.0.0.0:25612 槽=2 模型=Qwen3.5-4B-Q4_K_M.gguf|2740937888|e0e25a7e0ef435b0 key=201a****
+```
+
+客户端 `/yumoai node` 五行：
+
+```
+[Yumo AI] 本机共享：开｜端口 25612｜槽 2｜密钥 201a****｜模型标识 Qwen3.5-4B-…
+[Yumo AI] AI 跑在：本机（本机（127.0.0.1:25612））
+[Yumo AI] 服务器节点表 1 条：
+[Yumo AI] Dev（我）｜共享 开｜槽 2｜即可借用 是｜模型 一致
+[Yumo AI] 手动节点：没配（share.manualNodes）。
+```
+
+### N6 share.enabled 改 false
+
+改 `run/config/yumoai-client.toml` 的 `[share] enabled = false`，重启客户端重进服，
+服务端新行：
+
+```
+[yumoai-ai] NodeAnnounce：玩家=Dev 共享=false 地址=-:0 槽=2 模型=unknown key=****
+```
+
+`sharing=false` 且 endpoint 三项全空。选点侧「不会被别人选中」由
+`NodeFlowTest.sharingOffIsNotBorrowable` 与 `borrowDisabledHidesEndpoint` 覆盖（单测模拟第二个客户端）。
+
+### N7 下线移除
+
+`/api/game/leave` 后服务端日志：
+
+```
+[Server thread/INFO] [minecraft/MinecraftServer]: Dev left the game
+[yumoai-ai] 节点下线：380df991-f603-344c-a090-369bad2a924a
+```
+
+即时移除，不等 `net.tableRefreshSeconds`（5 秒）。
+
+另：`NodeFlowTest` 覆盖了「payload 里谎称别人的 UUID 也不采信（以连接上下文为准）」与
+「changeListener 在进服/退服各触发一次」。
+
+### N8 借手动节点聊天
+
+`run/config/yumoai-client.toml`：`[engine] autoStart = false`，
+`[share] manualNodes = ["127.0.0.1:11437|testkey|Qwen3.5-4B-Q4_K_M.gguf|2740937888|e0e25a7e0ef435b0"]`。
+模型标识用 `ModelIdentity` 现算（另用 python 独立算 SHA-256(头 4 MiB + 尾 4 MiB) 前 8 字节，结果一致）。
+
+客户端日志：
+
+```
+[yumoai-ai-chat] 建立客户端，baseUrl=http://127.0.0.1:11437（超时 60 秒）
+```
+
+界面：AI 气泡回真内容；HUD 左下角 `AI 跑在：手动节点｜按 V 说话`；
+`/yumoai node` 显示 `AI 跑在：手动节点（手动节点（127.0.0.1:11437））`、`手动节点 1 条：127.0.0.1:11437`。
+
+同一场景的单测版：`ManualNodeE2ETest.N8` 直接发 `POST /v1/messages`，断言 HTTP 200、回复非空、
+返回 `model == "qwen3.5-4b"`。
+
+### N9 modelId 改错一个字符
+
+把 manualNodes 里末位 `…e0e25a7e0ef435b0` 改成 `…b1`，12 秒后 `/yumoai node`：
+
+```
+[Yumo AI] 暂无可用算力
+```
+
+（`NodeStatus.modelUsable` + `sameModel` 直接把它筛掉，连 `/health` 都不探。）
+
+### N10 api-key 改错
+
+把 manualNodes 的密钥改成 `wrong-key`，聊天红框：
+
+```
+引擎拒绝了请求（HTTP 401），检查引擎启动参数。
+```
+
+客户端不崩，状态行 `出错了，看下面那条红框。`。密钥不外泄：
+
+```bash
+grep -c "wrong-key" .tmp-e2e/client.log   # 0
+grep -c "testkey"    .tmp-e2e/client.log   # 0
+```
+
+（所有打日志的地方都走 `NodeKey.mask()` / `NodeEntry.maskedApiKey()`，只留前 4 位。）
+
+### N11 排队 → 60 秒超时
+
+手动节点用 `--parallel 1` 起（`n_ctx_slot = 4096`），先用一个 `max_tokens: 4000` 的请求占满槽。
+再在客户端发一句话：
+
+- 第 8 秒：状态行 `节点忙，排队中`
+- 第 60 秒：红框 `节点排队超时，换一个节点或稍后再试`，状态行 `出错了，看下面那条红框。`
+
+客户端日志：`02:56:55 建立客户端，baseUrl=http://127.0.0.1:11437（超时 60 秒）` → `02:57:55 网络错误`，正好 60 秒。
+（修 `.maxRetries(0)` 之前是 180 秒，见报告 3.4 节。）
+
+直接把节点进程杀掉的那一轮，40 秒时界面仍停在「节点忙，排队中」——llama-server 被 kill 时 TCP 连接是被
+RST 断的还是挂着，取决于它死在哪一步；挂住就一直等到 60 秒超时。这一条以「超时一定会到」为准。
+
+### N12 不回退
+
+```
+./gradlew build     → BUILD SUCCESSFUL
+./gradlew runData   → BUILD SUCCESSFUL
+unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/" → 26
+```
+
+### N13 单人客户端
+
+`/api/game/create` 建 `nodetest` 单人存档（创造，种子 42），`/yumoai node`：
+
+```
+[Yumo AI] 本机共享：关｜端口 25612｜槽 1｜密钥 201a****｜模型标识 Qwen3.5-4B-…
+[Yumo AI] AI 跑在：本机（本机（127.0.0.1:25612））
+[Yumo AI] 服务器节点表 1 条：
+[Yumo AI] Dev（我）｜共享 关｜槽 2｜即可借用 否｜模型 未知
+[Yumo AI] 手动节点：没配（share.manualNodes）。
+```
+
+聊天正常（问 `say hi in chinese` 回「你好！」）。单人里也会发 `NodeAnnounce`，但没服务端接，
+`ClientNodeTable` 捕获 RuntimeException 只打 debug，不报错、不刷屏。
+
+### N14 HUD 与设置页不回退
+
+HUD（左下角三行 + 提示行）：
+
+```
+你：say hi in chinese
+他：你好！
+AI 跑在：本机｜按 V 说话
+```
+
+`/yumoai config` 打开设置页，「状态 就绪，端口 25612，已运行 2 秒 / 进游戏自动拉起引擎 开 / 端口 25612 /
+模型文件 / 显示 HUD 开 / 吸附哪个角 左上|右上|左下|右下 / 保存」——与 Item #58 的 C1–C5 一致，无回退。
+
+### 单测汇总
+
+```
+./gradlew test --rerun-tasks
+→ tests 56, skipped 4, failures 0
+```
+
+56 = `HardwarePresetTest` 10 + `NodeRegistryTest` 8 + `NodeSelectorTest` 12 + `ModelIdentityTest` 6
++ `PayloadCodecTest` 8 + `NodeFlowTest` 8 + `ManualNodeE2ETest` 4（默认 skipped）。
+
+带 `YUMOAI_E2E_MODEL` 时 `ManualNodeE2ETest` 四条全 PASSED。
+
+### 运行时踩出来的三个坑（结论记这，细节见报告第 3 节）
+
+1. `CustomPacketPayload.createType("yumoai:node_announce")` 会拼成 `minecraft:yumoai:node_announce`，
+   冒号非法 → 服务端启动即 `ResourceLocationException`。改成自己 `new CustomPacketPayload.Type<>(id(path))`。
+2. `YumoAiServerConfig.policy()` 的匿名类里 `return allowBorrow();` 自己调自己 → 第一个玩家进服时
+   `StackOverflowError` 把服务端打崩。改成显式 `YumoAiServerConfig.allowBorrow()`。
+3. `ManualNode.parse` 用无限 `split("\\|")` 把 `文件名|字节数|哈希` 的 modelId 切碎 → 手动节点永远匹配不上。
+   改成 `split("\\|", 3)`。
+
 ## 已知边界（v1 故意不做）
 
 - 历史不落盘，重开游戏就清空（G9 就是这么设计的）
