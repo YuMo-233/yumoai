@@ -6,6 +6,8 @@ yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项
 - 环境：Windows 10/11 + Git Bash + JDK 21（`gradle.properties` 里的 `org.gradle.java.home`）
 - Minecraft 1.21.1 / NeoForge 21.1.268 / ModDevGradle
 - 依赖：ApricityUI 1.3.2（必需，客户端）、anthropic-java 3.16.0（jarJar 内嵌）
+- 开发环境默认带性能模组（Sodium + FerriteCore + C2ME），`-PnoPerfMods` 一键回纯净档，
+  只影响 `run*` 任务，对 `build` 产物零影响。详见 [`REPORT-perfmods.md`](REPORT-perfmods.md)。
 
 ## 自动项
 
@@ -67,6 +69,42 @@ ls ~/.m2/repository/com/yumo233/yumoai/1.0.2/
 也就是说 **G8 和 G12 里最容易翻车的「AUI 找不到页面」「元素 id 对不上」这两点已经排除**，
 剩下的是肉眼看的显示效果（字体、布局、流式刷新观感）和要真模型才能验的对话链路。
 HUD（G7）依赖世界内文档，跑不到世界里没法自动验，留给人工。
+
+## 开发性能模组档（P1–P5）
+
+开发环境的 `run*` 任务默认加载性能模组；`-PnoPerfMods` 一键关掉。门禁照常在**装模组的环境**下跑，
+每条都同时给出两档结果，任一条出现「带模组红 / 纯净绿」必须两个结果并列照抄，不许改测试迁就。
+
+- Sodium `0.8.13+mc1.21.1`（`sodium` / `AANobbMI`，**仅客户端**）
+- FerriteCore `7.0.3`（`ferrite-core` / `uXXizFIs`，双端）
+- C2ME `0.4.0-alpha.0.124+1.21.1`（`c2me-neoforge` / `COlSi5iR`，双端）
+
+| # | 命令 | 期望 | 结果 |
+|---|---|---|---|
+| P1 | `./gradlew clean build` 与 `./gradlew clean build -PnoPerfMods` | 两档 jar 逐字节相同；`META-INF/jarjar/` 计数相同（**基线是 26**，不是 0）；jar 内无性能模组条目 | ✅ 两档 54,680,754 B / sha256 `556d9291…951c3c94` / jarjar 26 / 性能模组条目 0 / `cmp` = IDENTICAL |
+| P2 | `./gradlew runClient` → 再 `./gradlew runClient -PnoPerfMods` | 默认档日志读到三个模组版本；纯净档三个都 0 命中 | ✅ 默认档 `Sodium 0.8.13+mc1.21.1` / `Ferrite Core 7.0.3` / `Concurrent Chunk Management Engine 0.4.0-alpha.0.124+1.21.1`；纯净档 `grep -cE 'Sodium [0-9]\|Ferrite Core [0-9]\|Concurrent Chunk Management Engine [0-9]'` = 0 |
+| P3 | `./gradlew runData` / `runData -PnoPerfMods` / `runGameTestServer` / `runGameTestServer -PnoPerfMods` | 四条都 `BUILD SUCCESSFUL`，两档游戏内行为一致 | ✅ 14s / 16s / 15s / 16s，全 EXIT=0。默认档加载 FerriteCore + C2ME（无 Sodium），纯净档 0 命中；`No test functions were given!`（本仓库无 GameTest 用例）**两档各 1 条，基线既有** |
+| P4 | 默认档 `runClient` 里目视 AUI 小窗 + 打字 + HUD | 小窗正常显示、输入框能进字、HUD 还在 | ✅ `docs/debug_shots/perf-client-03-typing.png`（输入框里有 `SODIUMOK`、HUD 在）、`perf-client-04-sent.png`（Enter 后清空）。打字走真键盘（GLFW → `KeyboardHandler.charTyped` → AUI mixin）；`/api/input/text` 对 AUI 天然无效，不能当证据。**AI 流式回复没验**（本机无 `llama-server.exe` / 模型） |
+| P5 | 默认档客户端跑着，`curl -s -o shot.png http://127.0.0.1:25599/api/screen/shot` | 返回非全黑 PNG | ✅ HTTP 200，347,761 B，854×480，平均 RGB `[82.9, 96.2, 95.8]`，非黑像素 405,815/409,920 = 99.0%，`docs/debug_shots/api-screen-shot.png` |
+
+两个必须记住的坑：
+
+- `runData` 会生成空目录 `src/generated/resources/.cache`，它会被打进 jar 成一条目录条目，
+  让 jar 从 54,680,754 变 54,680,846 字节。比 P1 之前先 `rm -rf src/generated/resources/.cache`。
+- P5 依赖的 `/api/screen/shot` 不在本仓库，在 `mc-ai-scaffold/aiscaffold`（端口 25599）。
+  测的时候要把它的 jar 放进 `run/mods/`；`run/` 已在 `.gitignore` 里，不会被提交。
+
+复跑 P1–P3：
+
+```bash
+rm -rf src/generated/resources/.cache
+./gradlew clean build --console=plain && cp build/libs/yumoai-1.0.2.jar /tmp/perf.jar
+./gradlew clean build -PnoPerfMods --console=plain && cmp /tmp/perf.jar build/libs/yumoai-1.0.2.jar && echo IDENTICAL
+./gradlew runData --console=plain
+./gradlew runData -PnoPerfMods --console=plain
+./gradlew runGameTestServer --console=plain
+./gradlew runGameTestServer -PnoPerfMods --console=plain
+```
 
 ## 已知边界（v1 故意不做）
 
