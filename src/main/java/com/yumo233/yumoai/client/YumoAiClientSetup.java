@@ -4,6 +4,8 @@ import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.command.YumoAiCommands;
 import com.yumo233.yumoai.command.YumoAiKeys;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.core.HardwarePreset;
+import com.yumo233.yumoai.core.HardwareProbe;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.ui.YumoAiConfigScreen;
 import com.yumo233.yumoai.ui.YumoAiUi;
@@ -11,6 +13,7 @@ import com.yumo233.yumoai.ui.YumoAiUi;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
@@ -54,6 +57,9 @@ public final class YumoAiClientSetup {
         // ---- 按键（加载期，必须挂 mod 总线）----
         modEventBus.addListener(YumoAiClientSetup::onRegisterKeys);
 
+        // ---- 配置刚加载完、引擎还没被用到之前，按硬件把默认值定下来 ----
+        modEventBus.addListener(YumoAiClientSetup::onConfigLoading);
+
         // ---- 运行期事件（游戏总线）----
         NeoForge.EVENT_BUS.addListener(YumoAiClientSetup::onClientTick);
         NeoForge.EVENT_BUS.addListener(YumoAiClientSetup::onLoggingIn);
@@ -70,6 +76,43 @@ public final class YumoAiClientSetup {
 
     private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(YumoAiKeys.OPEN_CHAT);
+    }
+
+    private static void onConfigLoading(ModConfigEvent event) {
+        if (event.getConfig().getType() != ModConfig.Type.CLIENT) {
+            return;
+        }
+        if (!YumoAiConfig.spec().equals(event.getConfig().getSpec())) {
+            return;
+        }
+        applyHardwarePresetOnce();
+    }
+
+    /**
+     * 首次启动时按本机硬件定一档默认值，写进配置后就不再动。
+     *
+     * <p>只有 {@code hardware.probed == false} 才写：写进去的 {@code engine.autoStart}、
+     * {@code share.enabled}、{@code share.maxSlots} 之后就是玩家的值了，手改过重启不会被覆盖。
+     * 探测本身任何异常都吞掉——配置留着默认值照样能跑。</p>
+     */
+    static void applyHardwarePresetOnce() {
+        try {
+            if (YumoAiConfig.hardwareProbed()) {
+                return;
+            }
+            HardwareProbe.ProbeResult result = HardwareProbe.probe();
+            HardwarePreset.Preset preset = HardwarePreset.decide(result);
+            YumoAiMod.LOGGER.info(
+                    "[yumoai-ai] 首次硬件探测：{}，显存 {} MB（空闲 {} MB），内存 {} MB，逻辑核 {}，来源 {}"
+                            + " → 自动启动={}，共享={}，并发槽={}",
+                    result.deviceName().isEmpty() ? "没认出显卡" : result.deviceName(),
+                    result.vramTotalMb(), result.vramFreeMb(), result.ramTotalMb(), result.logicalCores(),
+                    result.source(), preset.engineAutoStart(), preset.shareEnabled(), preset.shareSlots());
+            YumoAiConfig.applyHardwarePreset(result.vramTotalMb(), result.source(),
+                    preset.engineAutoStart(), preset.shareEnabled(), preset.shareSlots());
+        } catch (Throwable t) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 硬件探测出错，跳过自动预设：{}", t.toString());
+        }
     }
 
     private static void onClientTick(ClientTickEvent.Post event) {

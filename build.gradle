@@ -242,6 +242,14 @@ dependencies {
         localRuntime "maven.modrinth:ferrite-core:${perf_ferritecore_version}"
         localRuntime "maven.modrinth:c2me-neoforge:${perf_c2me_version}"
     }
+    // ---------------------------------------------------------------------------
+    // 单测：硬件档位判定是纯函数，JUnit 5 喂输入断言输出。
+    // 只进 test 配置，不参与编译产物、不嵌 jar、不影响发布 jar。
+    // ---------------------------------------------------------------------------
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
@@ -314,6 +322,15 @@ publishing {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+// 单测跑 JUnit 5；顺手把每个用例的结果打出来，排查档位断言时不用翻 HTML 报告。
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+    }
 }
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.
