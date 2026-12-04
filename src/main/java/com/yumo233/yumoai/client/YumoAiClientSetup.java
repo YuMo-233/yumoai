@@ -71,6 +71,15 @@ public final class YumoAiClientSetup {
         // JVM 关闭钩子是唯一稳妥的地方；不这么做就会留下孤儿进程占着显存。
         Runtime.getRuntime().addShutdownHook(new Thread(YumoAiRuntime::shutdown, "yumoai-engine-exit"));
 
+        // ---- 如果装了「脚手架」，把界面输入接过去（没装就什么都不做）----
+        // 单独包一层：桥接自己catch了所有异常，这里再兜一次，
+        // 保证哪怕桥接类哪天写坏了，也只是少个功能，不会让客户端起不来。
+        try {
+            ScaffoldInputBridge.arm();
+        } catch (Throwable t) {
+            YumoAiMod.LOGGER.warn("[yumoai] 合成输入桥接挂接失败，忽略：{}", t.toString());
+        }
+
         YumoAiMod.LOGGER.info("[yumoai] 客户端初始化完成。");
     }
 
