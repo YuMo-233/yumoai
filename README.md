@@ -37,12 +37,28 @@ YumoAi.chat("帮我规划这一关", new ChatCallbacks() {
 ## 构建
 
 ```bash
-./gradlew build                 # 出 build/libs/yumoai-1.0.0.jar
-./gradlew publishToMavenLocal   # 装到 ~/.m2，别的模组 implementation "com.yumo233:yumoai:1.0.0"
+./gradlew build                 # 出 build/libs/yumoai-1.0.2.jar
+./gradlew publishToMavenLocal   # 装到 ~/.m2，别的模组 implementation "com.yumo233:yumoai:1.0.2"
 ./gradlew runClient             # 开发环境直接起客户端
 ```
 
 验收清单和实测记录见 [`GATES.md`](GATES.md)。
+
+### 开发环境的性能模组档
+
+`run*` 任务默认加载 Sodium / FerriteCore / C2ME（NeoForge 1.21.1 构建），
+模拟玩家实际环境；`-PnoPerfMods` 一键全部关掉，回到纯净环境：
+
+```bash
+./gradlew runClient                    # Sodium + FerriteCore + C2ME
+./gradlew runClient -PnoPerfMods       # 一个都不加载
+```
+
+- 只影响 `run*` 任务，**对 `build` 出来的 jar 零影响**（两档产物逐字节相同）
+- 不写 `implementation`、不进 `jarJar`，发布 jar 里没有任何性能模组
+- Sodium 仅客户端，`runServer` / `runGameTestServer` / `runData` 只带 FerriteCore + C2ME
+- 版本号在 `gradle.properties` 的 `perf_*_version` 里；细节与实测见
+  [`REPORT-perfmods.md`](REPORT-perfmods.md)
 
 ## 许可
 
