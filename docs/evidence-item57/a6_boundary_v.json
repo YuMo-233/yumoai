@@ -1,0 +1,128 @@
+[
+ {
+  "x": 213,
+  "y": 0,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 2,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 4,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 6,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 8,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 10,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 12,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 14,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 16,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 18,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 20,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 22,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 24,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 26,
+  "mode": "hook",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 28,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 30,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 32,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 34,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 36,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 38,
+  "mode": "screen-event",
+  "state": "ai"
+ },
+ {
+  "x": 213,
+  "y": 40,
+  "mode": "screen-event",
+  "state": "ai"
+ }
+]

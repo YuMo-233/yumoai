@@ -1,0 +1,11 @@
+{
+  "a5_tap": {
+    "ok": true,
+    "x": 294,
+    "y": 180,
+    "button": 0,
+    "mode": "hook"
+  },
+  "shot_after_send": 252509,
+  "shot_reply": 253432
+}
