@@ -1,0 +1,20 @@
+{
+ "ai_capsule_center": {
+  "mode": "hook",
+  "state_after": "ai"
+ },
+ "ai_out_y60": {
+  "mode": "world"
+ },
+ "ai_out_left120": {
+  "mode": "world"
+ },
+ "ai_out_right306": {
+  "mode": "world"
+ },
+ "idle_capsule_center": {
+  "mode": "hook",
+  "state_after": "ai"
+ },
+ "restore": "ai"
+}

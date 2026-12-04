@@ -1,0 +1,820 @@
+{
+ "screen_w": 427,
+ "screen_h": 240,
+ "step": {
+  "x": 40,
+  "y": 20
+ },
+ "points": 132,
+ "states": {
+  "ai": 132
+ },
+ "modes": {
+  "screen-event": 122,
+  "hook": 10
+ },
+ "detail": [
+  {
+   "x": 5,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 4,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 24,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 24,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 24,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 24,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 24,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 24,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 44,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 64,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 84,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 104,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 124,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 144,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 164,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 184,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 184,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 184,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 184,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 184,
+   "mode": "hook",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 184,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 204,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 5,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 45,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 85,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 125,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 165,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 205,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 245,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 285,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 325,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 365,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  },
+  {
+   "x": 405,
+   "y": 224,
+   "mode": "screen-event",
+   "state": "ai"
+  }
+ ],
+ "final_control": {
+  "ok": true,
+  "state": "ai",
+  "forceNoPause": true,
+  "soundEnabled": false,
+  "hover": false,
+  "originalPauseOnLostFocus": true,
+  "label": "AI 操作中 · 点击接管",
+  "injected": false
+ }
+}

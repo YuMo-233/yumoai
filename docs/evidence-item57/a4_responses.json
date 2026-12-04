@@ -1,0 +1,29 @@
+{
+  "open_panel": {
+    "ok": true,
+    "key": "V",
+    "code": 86,
+    "mode": "keyboard"
+  },
+  "shot_panel_open": 256321,
+  "a4_text1": {
+    "ok": true,
+    "text": "你好，帮我算一下 1+1",
+    "length": 12,
+    "openedChat": false,
+    "mode": "hook",
+    "consumed": 12,
+    "dispatched": 0
+  },
+  "shot_text": 255609,
+  "a4_text2": {
+    "ok": true,
+    "text": "，第二段追加",
+    "length": 6,
+    "openedChat": false,
+    "mode": "hook",
+    "consumed": 6,
+    "dispatched": 0
+  },
+  "shot_append": 256504
+}
