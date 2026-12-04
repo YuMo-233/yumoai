@@ -13,6 +13,8 @@ import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
+import com.yumo233.yumoai.core.HardwarePreset;
+import com.yumo233.yumoai.core.HardwareProbe;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -33,6 +35,7 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
  * /yumoai hud on | off
  * /yumoai hud pos &lt;锚点&gt; &lt;x&gt; &lt;y&gt;
  * /yumoai config
+ * /yumoai hardware
  * </pre>
  */
 public final class YumoAiCommands {
@@ -67,7 +70,8 @@ public final class YumoAiCommands {
                                         .then(Commands.argument("x", IntegerArgumentType.integer(0, 2000))
                                                 .then(Commands.argument("y", IntegerArgumentType.integer(0, 2000))
                                                         .executes(YumoAiCommands::hudPos))))))
-                .then(Commands.literal("config").executes(YumoAiCommands::config));
+                .then(Commands.literal("config").executes(YumoAiCommands::config))
+                .then(Commands.literal("hardware").executes(YumoAiCommands::hardware));
 
         event.getDispatcher().register(root);
     }
@@ -172,6 +176,45 @@ public final class YumoAiCommands {
             }
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------ 硬件
+
+    /** {@code /yumoai hardware}：把探测到的硬件和判定结果如实摊开。 */
+    private static int hardware(CommandContext<CommandSourceStack> ctx) {
+        HardwareProbe.ProbeResult r = HardwareProbe.probe();
+        HardwarePreset.Preset p = HardwarePreset.decide(r);
+
+        String device = (r.deviceName() == null || r.deviceName().isBlank())
+                ? "（没认出显卡）" : r.deviceName();
+        String free = r.vramFreeMb() >= 0 ? "（空闲 " + r.vramFreeMb() + " MB）" : "";
+        String ram = r.ramTotalMb() >= 0 ? r.ramTotalMb() + " MB" : "读不到";
+        tell(ctx, "硬件：" + device + "｜显存 " + r.vramTotalMb() + " MB" + free
+                + "｜内存 " + ram + "｜逻辑核 " + r.logicalCores());
+
+        tell(ctx, "来源：" + r.source() + "（" + sourceLabel(r.source()) + "）");
+
+        tell(ctx, "判定：自动启动 " + onOff(p.engineAutoStart())
+                + "，共享 " + onOff(p.shareEnabled())
+                + "，并发槽 " + p.shareSlots()
+                + "｜当前配置：自动启动 " + onOff(YumoAiConfig.engineAutoStart())
+                + "，共享 " + onOff(YumoAiConfig.shareEnabled())
+                + "，并发槽 " + YumoAiConfig.shareMaxSlots());
+        return 1;
+    }
+
+    private static String sourceLabel(String source) {
+        return switch (source == null ? "" : source) {
+            case "llama-server" -> "引擎自带探测，最可信";
+            case "nvidia-smi" -> "NVIDIA 驱动工具";
+            case "registry" -> "显卡驱动注册表";
+            case "wmi-suspect" -> "WMI 的 32 位字段，可能溢出，只作兜底";
+            default -> "全部探测失败，按最低档处理";
+        };
+    }
+
+    private static String onOff(boolean value) {
+        return value ? "开" : "关";
     }
 
     // ------------------------------------------------------------------ 设置页
