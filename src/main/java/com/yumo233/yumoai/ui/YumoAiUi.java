@@ -7,6 +7,7 @@ import org.lwjgl.glfw.GLFW;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.event.Event;
+import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.loader.ClientLoader;
@@ -59,6 +60,7 @@ public final class YumoAiUi {
 
     /** 单行文本上限，防止一条长回复把 HUD 撑爆。 */
     private static final int LINE_MAX_CHARS = 220;
+    private static final String EMPTY_HINT = "还没有聊过。说点什么吧，比如「讲个冷笑话」。";
 
     // ------------------------------------------------------------------ 只显示、不进历史的状态
 
@@ -521,6 +523,38 @@ public final class YumoAiUi {
         if (input != null) {
             // 点输入框就聚焦（AUI 一般自己会处理，这里兜个底）。
             input.addEventListener("mousedown", e -> input.focus(), false);
+            // 回车发送 / Esc 关闭，只能在 DOM 这层拦，不能靠 ChatScreen.keyPressed。
+            // AUI 的 Operation.onKeyPressed 挂在 ScreenEvent.KeyPressed.Pre 上，焦点在
+            // 输入框时它把 Enter 当“提交表单”处理：页面里没有 <form>，
+            // submitEnclosingForm() 返回 false，于是 document.clearFocus() 并取消事件；
+            // NeoForge 一旦取消就不再调 Screen.keyPressed —— ChatScreen 里那段
+            // Enter 逻辑是死代码。而 Operation 是先派发 DOM 的 keydown、
+            // 看到 defaultPrevented 才提前返回的，所以这里 preventDefault 就能接管。
+            input.addEventListener("keydown", e -> {
+                if (!(e instanceof KeyEvent ke) || ke.repeat) {
+                    return;
+                }
+                boolean enter = ke.keyCode == GLFW.GLFW_KEY_ENTER || ke.keyCode == GLFW.GLFW_KEY_KP_ENTER;
+                boolean escape = ke.keyCode == GLFW.GLFW_KEY_ESCAPE;
+                if (!enter && !escape) {
+                    return;
+                }
+                // preventDefault 必须同步调（Operation 派发完就立刻检查），
+                // 但改 DOM / 换界面的活推到下一个客户端 tick 做，别在 AUI 的
+                // keydown 派发中途把输入框清空或把整个界面关掉。
+                e.preventDefault();
+                Minecraft mc = Minecraft.getInstance();
+                if (mc == null) {
+                    return;
+                }
+                mc.execute(() -> {
+                    if (enter) {
+                        sendFromInput();
+                    } else {
+                        closeChat();
+                    }
+                });
+            }, false);
         }
 
         setStatus(doc, statusText);
@@ -586,29 +620,15 @@ public final class YumoAiUi {
                 + "\u0001" + errorText;
         if (!key.equals(logKey)) {
             logKey = key;
-            log.setInnerHTML("");
-            if (snapshot.isEmpty() && pendingUser == null && errorText == null) {
-                Element empty = doc.createElement("div");
-                empty.setAttribute("class", "ya-empty");
-                empty.setTextContent("还没有聊过。说点什么吧，比如「讲个冷笑话」。");
-                log.appendChild(empty);
-            }
-            for (YumoAiHistory.Entry e : snapshot) {
-                appendBubble(doc, log, e.user ? "ya-user" : "ya-ai", e.text, null);
-            }
-            if (pendingUser != null) {
-                appendBubble(doc, log, "ya-user", pendingUser, null);
-            }
-            if (errorText != null) {
-                appendBubble(doc, log, "ya-error", errorText, null);
-            }
+            rebuildLog(log, snapshot, liveText);
         }
 
-        // 流式中那一句：有 id 就更新文本，没有就补一条。
+        // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
+        // setTextContent 不可靠，见 rebuildLog 的注释）。
         Element live = doc.getElementById("ya-live");
         if (!liveText.isEmpty()) {
             if (live == null) {
-                appendBubble(doc, log, "ya-ai ya-live", liveText, "ya-live");
+                rebuildLog(log, snapshot, liveText);
             } else {
                 live.setTextContent(liveText);
             }
@@ -622,14 +642,68 @@ public final class YumoAiUi {
         scrollPending = true;
     }
 
+    /**
+     * 一次性把整块消息区写成 HTML 串。
+     *
+     * <p>为什么不用「createElement + appendChild + setTextContent」逐条拼：
+     * AUI 1.3.2 的 {@code Element.setTextContent} 只对<b>已经在文档里、已经排过版</b>的
+     * 元素可靠。新建元素先挂载再设文本时，版面算出来了（{@code getBoundingClientRect}
+     * 有正确宽高），可绘制的边框与文字却停在「空元素」那一版——屏幕上就是一个几十像素
+     * 的小空方块；流式那条之所以看着正常，是因为它每帧都在已挂载节点上重新 setTextContent。
+     * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
+     */
+    private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
+        StringBuilder sb = new StringBuilder(256);
+        if (snapshot.isEmpty() && pendingUser == null && errorText == null) {
+            sb.append("<div class=\"ya-empty\">").append(EMPTY_HINT).append("</div>");
+        }
+        for (YumoAiHistory.Entry e : snapshot) {
+            appendBubbleHtml(sb, e.user ? "ya-user" : "ya-ai", e.text);
+        }
+        if (pendingUser != null) {
+            appendBubbleHtml(sb, "ya-user", pendingUser);
+        }
+        if (errorText != null) {
+            appendBubbleHtml(sb, "ya-error", errorText);
+        }
+        if (liveText != null && !liveText.isEmpty()) {
+            sb.append("<div id=\"ya-live\" class=\"ya-msg ya-ai ya-live\">")
+                    .append(escapeHtml(liveText))
+                    .append("</div>");
+        }
+        log.setInnerHTML(sb.toString());
+    }
+
+    private static void appendBubbleHtml(StringBuilder sb, String classes, String text) {
+        sb.append("<div class=\"ya-msg ").append(classes).append("\">")
+                .append(escapeHtml(text == null ? "" : text))
+                .append("</div>");
+    }
+
+    private static String escapeHtml(String s) {
+        StringBuilder out = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&' -> out.append("&amp;");
+                case '<' -> out.append("&lt;");
+                case '>' -> out.append("&gt;");
+                case '"' -> out.append("&quot;");
+                case '\'' -> out.append("&#39;");
+                default -> out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
     private static void appendBubble(Document doc, Element log, String classes, String text, String id) {
         Element div = doc.createElement("div");
         div.setAttribute("class", "ya-msg " + classes);
         if (id != null) {
             div.setAttribute("id", id);
         }
-        div.setTextContent(text == null ? "" : text);
         log.appendChild(div);
+        div.setTextContent(text == null ? "" : text);
     }
 
     /** 把消息区滚到最底（每次现取元素，不缓存）。 */

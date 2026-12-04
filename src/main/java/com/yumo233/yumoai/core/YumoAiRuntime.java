@@ -328,7 +328,10 @@ public final class YumoAiRuntime {
             cmd.add("-a");
             cmd.add(modelAlias());
             cmd.add("--no-webui");
+            // -fa 在新版 llama.cpp 里带可选值 [on|off|auto]，
+            // 不显式给值会把后面的 --no-context-shift 当成它的值，引擎直接起不来。
             cmd.add("-fa");
+            cmd.add("on");
             cmd.add("--no-context-shift");
             cmd.add("-rea");
             cmd.add("off");
