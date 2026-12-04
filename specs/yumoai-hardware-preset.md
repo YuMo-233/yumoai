@@ -49,7 +49,9 @@
   - `probed`（boolean，默认 false）
   - `vramTotalMb`（int，默认 0，范围 0..262144）
   - `source`（string，默认 `""`）
-  并新增 `b.push("share")`：`enabled`（默认 false）、`maxSlots`（默认 1，范围 1..4）、`port`（默认 11435，范围 1024..65535，范围不要和 `engine.port` 的 11434 冲突）。
+  并新增 `b.push("share")`：`enabled`（默认 false）、`maxSlots`（默认 1，范围 1..4）。
+  **不要新增共享端口**：共享时是同一个 llama-server 进程，只是把 `--host 127.0.0.1` 换成 `0.0.0.0`
+  并加上 `--api-key`（本机自用也带同一把 key），端口仍用 `engine.port`。开第二个进程要双份显存，不行。
   注意：`share.*` 本单只需要「存在且能被写入/读到」，真正开启监听是下一张单的事。
 - 应用时机：配置加载完成后（`ModConfigEvent.Loading` 之后、首次用到之前），若 `hardware.probed == false`：
   调 `HardwareProbe.probe()` → `HardwarePreset.decide()` → 用 `ConfigValue#set(...)` 写入
