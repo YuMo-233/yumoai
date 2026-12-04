@@ -17,7 +17,7 @@ version="${mod_version}"
 displayName="${mod_name}"
 # 作者写死在这里而不是走 gradle.properties：Java 的 .properties 规范是 ISO-8859-1，
 # 中文经过「properties → expand」两步会被读成乱码，最后在 jar 里全变成问号。
-authors="郁子酱社区 (YuMo233)"
+authors="郁子酱 (YuMo233)"
 displayURL="${mod_url}"
 
 description='''

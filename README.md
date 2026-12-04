@@ -62,7 +62,7 @@ YumoAi.chat("帮我规划这一关", new ChatCallbacks() {
 
 ## 许可
 
-本项目采用 **Business Source License 1.1**（BSL 1.1），作者：郁子酱社区 (YuMo233)。
+本项目采用 **Business Source License 1.1**（BSL 1.1），作者：郁子酱 (YuMo233)。
 完整条款见仓库根目录的 [`LICENSE`](LICENSE)。
 
 - **源码可见，但不是开源许可证**：可以阅读、修改、自建，非生产性使用不受限制。
