@@ -117,7 +117,10 @@
 - **P5 `-fa` 不给值会把后一个参数吃掉。** llama.cpp 新版的 `-fa/--flash-attn` 是「可选值」参数，必须显式写 `-fa on`，否则它会把后面的 `--no-context-shift` 当成自己的值，引擎直接起不来。
 - **P6 设置页在小窗口下横向溢出。** 整页按 660×540 设计，窗口 854×480 + GUI 缩放 2 时面板被压缩，「端口」那一行右侧的「立即启动」被挤出可视区；想点它得放大窗口或调小 GUI 缩放。
 - **P7 自动化打不进字、也点不到按钮。** 脚手架的合成文本走的是游戏层的字符输入回调，合成点击直接调界面对象的点击方法 —— 页面渲染的输入框和按钮都不在那条路上，所以输入框一直显示占位文本、按钮点了没反应。按键（<kbd>Esc</kbd>、<kbd>V</kbd>）能到，因为按键会走界面对象的按键回调。要真的在面板里打字/点按钮，只能上真键盘真鼠标（往游戏窗口发字符/鼠标消息）。
-- **P8 用指令打开设置页可能让客户端崩。** 走脚手架的命令通道时，客户端指令不在渲染线程执行，打开界面的那一瞬间会抛「渲染系统被错误的线程调用」，接着界面初始化没跑完、下一帧叙述回调拿到空对象直接崩。人手动在游戏里敲同一条指令没事。
+- **P8 用指令打开设置页曾经必崩（已修，2026-12-04）。** 旧根因：脚手架的命令通道（`POST /api/clientcommand` → `ClientCommandHandler.runCommand`）在 `aiscaffold-client-flow-N` 线程池线程里跑客户端指令，`YumoAiCommands.config` 的回调里直接 `mc.setScreen(...)`，`Minecraft.setScreen` 要动 GL 状态（`BufferUploader.reset` → `VertexBuffer.unbind` → `GlStateManager._glBindVertexArray`）→ 抛 `java.lang.IllegalStateException: Rendersystem called from wrong thread`；异常发生在 `setScreen` 中途，`mc.screen` 上留了个 `minecraft` 字段还是 null 的半初始化界面，下一帧 `GameRenderer.render` → `Screen.handleDelayedNarration` → `Screen.shouldRunNarration` 读 `this.minecraft.getNarrator()` 抛 `NullPointerException` 直接 FATAL。人手敲同一条指令不崩，是因为聊天栏那条路本来就在渲染线程上。
+  现做法（`YumoAiUi.java`）：新增 `runOnClientThread(Minecraft, Runnable)` —— `mc.isSameThread()` 为真就地跑，否则 `mc.execute(action)` 丢回客户端主线程队列下一帧执行；`openChat()` / `closeChat()` / `openConfigScreen(Screen)` 三个界面入口全部经它调度，回调里重新取 `Minecraft.getInstance()` 再判空。`openConfigScreen` 外面再包 try/catch(Throwable)，建页面失败时打 `[yumoai-ai] 打开设置页失败` 并把 `mc.screen` 清回 parent ——「界面上留半初始化对象」才是致命的第二击，不能再留给叙述回调。
+  验证（2026-12-04，`REPORT-config-page.md` + `GATES.md` C1–C5）：走命令通道打开设置页 `screen.name` 正常变 `YumoAiConfigScreen`；`grep -ac "wrong thread" logs/latest.log` = 0；`run/crash-reports/` 无新增；页内点开关/贴角/偏移/端口都能改并保存进 `config/yumoai-client.toml`；ESC 与「关闭」按钮两条路各连开合 3 轮无崩溃。参考截图（`docs/debug_shots/`，已 gitignore）：`c-ready.png`（设置页正常）、`c-saved.png`（保存后）、`c-closed-world.png`（ESC 回世界、HUD 照常）、`c-cfg-with-hud.png`（HUD 开着时开设置页，HUD 不叠在页上）。
+  判定方法（以后新加界面入口）：只要入口可能从命令通道 / 网络线程 / 事件回调外被调用，就必须走 `runOnClientThread`；报错若是 `Rendersystem called from wrong thread`，先查是谁在非渲染线程碰了 `setScreen`。
 
 ## 6. 卡住判定
 
@@ -127,7 +130,7 @@
 2. 输入框打了字不显示 → 合成文本进不去（§5-P7），换真键盘。
 3. 面板开着、发出去了一直不动 → `/yumoai status` 看引擎；未启动就 `/yumoai on`，等到日志出现 `listening on`。
 4. 引擎一直「启动中」不转「就绪」 → 看 `logs/llama-server.log` 末尾；常见是参数被吃掉（§5-P5）、端口全占、显存不够（4B Q4 约占 2.7 GB）。
-5. 客户端崩在打开设置页 → 就是 §5-P8，别再重复试同一条路，改从模组列表进。
+5. 客户端曾经崩在打开设置页 → 就是 §5-P8，**已经修好**（2026-12-04）。命令通道与模组列表两条路现在都能开；万一又崩，先看是不是又有人绕开 `YumoAiUi.runOnClientThread` 直接 `setScreen`。
 6. 「HUD 打开了但看不见」 → 先看是不是开着界面（面板 / 背包 / 暂停）：平面文档只在没有界面时画，属正常；确实在世界里也看不见 → §5-P3。
 
 ## 7. 缺口（还没验的）

@@ -166,7 +166,64 @@ AUI 只有 `WorldWindow` 那条路会画世界内文档，本模组没有那条�
 | G9 重开对话为空 | ⏳ 本轮未复跑（要关掉整个客户端再起一次；与本次改动无关，逻辑在 `YumoAiConversation` 内存态，未触碰） |
 | G10 无残留 llama-server | ✅ 客户端退出后 `netstat -ano \| grep 11439` 无监听；`wmic` 里剩下的 3 个 `llama-server.exe`（pid 24812 / 26200 / 50032）是本轮之前就在跑的别人实例，不是本仓库起的 |
 | G11 `hud off` → `on` → `pos top-right 8 8` | ✅ 本轮反复切过（`hud pos top-left 10 10` / `bottom-left 10 10` / `off` / `on`），每次聊天栏回执与画面位置同步变化，见 H3/H4 图 |
-| G12 `/yumoai config` 两路 | ⏳ 本轮未复跑（同上，HUD 改动没碰 `openConfig`） |
+| G12 `/yumoai config` 两路 | ⏳ 本轮未复跑（同上，HUD 改动没碰 `openConfig`）→ 后续 item 58 已修好并复跑，见下面「设置页门禁（Item #58）」C3–C5 |
+
+## 设置页门禁（Item #58）
+
+背景：G12 记的「`/yumoai config` 走命令通道会让客户端崩」。根因是命令通道在 aiscaffold 的线程池线程里执行
+（`ClientThread.lambda$callLong$3`），回调里直接 `mc.setScreen(...)` 触发 `java.lang.IllegalStateException:
+Rendersystem called from wrong thread`，紧接着 `mc.screen` 上留了个 `minecraft` 字段没填完的界面，下一帧
+`Screen.handleDelayedNarration` 抛 `NullPointerException: Cannot invoke "Minecraft.getNarrator()" because
+"this.minecraft" is null` 直接 FATAL。修法：`YumoAiUi` 新增 `runOnClientThread`（已在主线程就地跑，否则 `mc.execute`），
+`openChat` / `closeChat` / `openConfigScreen` 三个界面入口全部经它调度；`openConfigScreen` 里再加 try/catch 兜底，
+建页面失败时把 `mc.screen` 清回 parent，不把半初始化界面留给叙述回调。
+
+| # | 怎么验 | 期望 | 结果 |
+|---|---|---|---|
+| C1 | `./gradlew build --console=plain`；`unzip -l build/libs/yumoai-1.0.2.jar \| grep -c META-INF/jarjar/`；`unzip -p … META-INF/neoforge.mods.toml \| grep modId` | `BUILD SUCCESSFUL`；jarjar 计数与改动前一致（**26**）；`modId="yumoai"` | ✅ `BUILD SUCCESSFUL`（退出码 0）；`build/libs/yumoai-1.0.2.jar` **54,683,818 B** / sha256 `db9651be129efb5680feac64bbd771c6e70a1860ced99b8d9443a2fb27eeb123` / zip 条目 **78** / `META-INF/jarjar/` **26**（改动前基线同为 26）/ `modId="yumoai"` `version="1.0.2"` `authors="郁子酱社区 (YuMo233)"` |
+| C2 | `./gradlew runData --console=plain` | `BUILD SUCCESSFUL` | ✅ 退出码 **0**，末行 `[minecraft/DataGenerator]: All providers took: 0 ms` |
+| C3 | `POST /api/clientcommand {"command":"/yumoai config"}`（复现原崩溃的那条路，非渲染线程）+ `GET /api/screen/state` | 设置页打开、客户端不崩、日志无 `wrong thread`、无新 crash-report | ✅ 返回 `{"ok":true,"executed":"client","command":"yumoai config"}`；`screen.name` = `com.yumo233.yumoai.ui.YumoAiConfigScreen`；`grep -ac "wrong thread" run/logs/latest.log` = **0**；`run/crash-reports/` 仍只有 2 个老文件（14:38、15:35），无新增；AUI 日志 `[AUI Open] id=16 path=yumoai/ai/config.html source=screen … status=ready totalMs=230.959 maxRenderMs=5.929`，全在 `Render thread` 上 |
+| C4 | 页内点 HUD 开关 / 贴角 / 偏移 → 点保存 → 看 `run/config/yumoai-client.toml` | 配置文件真的变 | ✅ 见下方「C4 实测原文」 |
+| C5 | ESC 与页内「关闭」按钮两条路各连开合 3 轮；HUD 开着时再开一次设置页 | 每轮 `screen.name` 正确切换、进程存活、无新 crash；HUD 不叠在设置页上、关页后恢复 | ✅ 见下方「C5 实测原文」 |
+
+### C4 实测原文
+
+输入通道：脚手架 jar 是 11:58 的新版（`run/mods/aiscaffold-1.0.0.jar`，197,136 B，含 `HumanPathInjector`），
+点 AUI 元素用 `run/hudtest/atap.sh <guiX> <guiY>`（先真光标 `mouse-real.ps1 -X guiX*2 -Y guiY*2 -Activate` 挪到位，
+再 `POST /api/input/tap`，AUI 靠 `GLFW.glfwGetCursorPos` 读真光标位置派发）。物理客户区 854×480 = GUI 427×240（scale 2）。
+
+- HUD 开关：`atap.sh 159 175`（`#ya-hud-enabled`）→ `atap.sh 298 198`（`#ya-save`）→ `run/config/yumoai-client.toml`
+  mtime 15:34:48 → **17:19:00**、size 927 → 928、`enabled = true` → **`enabled = false`**。
+- 贴角：滚轮 `wheel.ps1 -ProcId 29100 -X 400 -Y 340 -Delta -300 -Times 4` 把 HUD 组滚进可视区 →
+  `atap.sh 157 156`（点「左下」，高亮边框从「左上」移过来）→ `atap.sh 298 198` 保存 → **`anchor = "BOTTOM_LEFT"`**；
+  再 `atap.sh 122 156`（「左上」）+ 保存 → 复原 `anchor = "TOP_LEFT"`。
+- 偏移：`atap.sh 172 172`（`#ya-offset-x`）聚焦 → `/api/control {"state":"human"}` + `focus.ps1 -ProcId 29100` →
+  真键盘 Backspace ×3（`key1.ps1 -Vk 0x08 -Scan 0x0E`）清空 → `type-real.ps1 -ProcId 29100 -Text "60" -DelayMs 90` →
+  `state=ai` → `atap.sh 298 198` 保存 → **`offsetX = 60`**（mtime 17:57:00）；ESC 回世界截图
+  `docs/debug_shots/c-hud-offset60.png`(232,947 B) 里面板明显左移。同套路改回 `offsetX = 10`。
+- 端口：`atap.sh 240 100` 聚焦 → 真键盘清空 + `type-real.ps1 -Text "11439"` → 保存 → `port = 11439`（基线复原）。
+- 收工时 `run/config/yumoai-client.toml` = `enabled = true` / `anchor = "TOP_LEFT"` / `offsetX = 10` / `offsetY = 10` /
+  `port = 11439` / `autoStart = false` / `modelFile = ""`（与开工前一致）。
+
+> 输入通道的坑（与 item 58 自身无关，属脚手架）：AI 接管状态下 `AiControl.onScreenKeyPressed/CharTyped/MouseButton*`
+> 会把 ScreenEvent 全掐掉（`AiControl.java:228-248`），所以「点输入框 + 真键盘打字」必须先切 `state=human`；
+> 而 `/api/input/tap` 与 `/api/input/text` 只在 `state=ai` 下能用。文本框只能「追加」，清空得靠真键盘 Backspace。
+
+### C5 实测原文
+
+客户端 java pid **29100**（第 12 次 `./gradlew runClient`，干净构建，脚手架 25607，世界 `hudshot-2`）。
+
+- ESC 路：`/api/clientcommand {"command":"/yumoai config"}` → `POST /api/input/key {"key":"ESC"}`（`{"ok":true,"key":"ESC","code":256,"mode":"screen"}`）
+  → `screen.name` 从 `com.yumo233.yumoai.ui.YumoAiConfigScreen` 变 `null`。连做 5 轮全部正常。
+- 「关闭」按钮路：同样开页后 `atap.sh 310 40`（`#ya-config-close`，返回 `"mode":"screen-event","eventPress":true`）
+  → `screen.name` 变 `null`。连做 3 轮，逐轮回显：
+  `round1 open -> YumoAiConfigScreen` / `round1 close-btn -> null` / `round2 open -> …` / `round2 close-btn -> null` /
+  `round3 open -> …` / `round3 close-btn -> null`。
+- 全程 `Get-Process -Id 29100` 存活；`ls run/crash-reports/*.txt \| wc -l` = **2**（无新增）；`grep -ac "wrong thread"` = **0**。
+- HUD 开着（`enabled = true`）时开设置页：`docs/debug_shots/c-cfg-with-hud.png`(208,966 B) —— 设置页完整显示，
+  **HUD 面板不叠在页面上**（平面文档只在 `mc.screen == null` 时由 `Client.drawOverlay` 画），左上只剩 AUI 自带的
+  FrameTimingHud 绿字；ESC 回世界的 `c-closed-world.png`(194,189 B) 里 HUD 面板照常出现在左上。⇒ HUD 那次改动与本缺陷互不加重。
+- 另：设置页正常态截图 `c-ready.png`(210,871 B)、保存后 `c-saved.png`(211,103 B)、贴左下角验证 `c-hud-bottom-left.png`(179,693 B)。
 
 ## 已知边界（v1 故意不做）
 
