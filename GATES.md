@@ -598,6 +598,29 @@ AI 跑在：本机｜按 V 说话
 3. `ManualNode.parse` 用无限 `split("\\|")` 把 `文件名|字节数|哈希` 的 modelId 切碎 → 手动节点永远匹配不上。
    改成 `split("\\|", 3)`。
 
+## 合成输入桥接门禁（Item #57）
+
+脚手架（`aiscaffold`）的 `POST /api/input/text` 与 `POST /api/input/tap` 要能打进 yumoai 自己的 AUI 对话面板。
+实现见 [`REPORT-item57.md`](REPORT-item57.md)，证据在 `docs/evidence-item57/`。
+
+| # | 检查 | 期望 | 结果 |
+|---|---|---|---|
+| A1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` | ✅ jar 54,761,261 B（合并后本地复跑） |
+| A2 | `grep -rn "InjectionHooks\|aiscaffold" src/main/java/` | 命中全部在 `client/ScaffoldInputBridge.java`，无链接期脚手架类型 | ✅ 9 处（5 javadoc + 4 字符串常量） |
+| A3 | 不装脚手架 `./gradlew runClient` | `NoClassDefFoundError` 零次 | ✅ 见 `docs/evidence-item57/a3-nofacade-runclient.log` |
+| A4 | 装脚手架后 `POST /api/input/text` | 返回 `mode:"hook"`，输入框出现文字、可顺序追加、客户端不崩 | ✅ `docs/evidence-item57/a4_responses.json` |
+| A5 | `POST /api/input/tap` 点 `#ya-send` | 消息发出、输入框清空、助手回复出现 | ✅ `docs/evidence-item57/a5_responses.json` |
+| A6 | 面板全屏扫点击（含接管胶囊矩形与纵向边界） | `AiControl.state` 恒为 `ai`，无一次被夺权 | ✅ 全屏 132 点 + 胶囊 66 点 + 边界 21 点（`a6_*.json`） |
+| A7 | `./gradlew test --rerun-tasks` | 全绿；`META-INF/jarjar/` 计数仍为 26 | ✅ 52 PASSED（4 条 E2E 需 `YUMOAI_E2E_MODEL` 跳过）/ jarjar 26 |
+
+三条与直觉相反的实测结论，以后改这块别再踩：
+
+1. **不能用原版界面事件层**。`ApricityScreen` 不重写 `charTyped`/`mouseClicked`，页面元素也不在 `Screen` 控件树里。
+2. **不能靠合成真实鼠标事件**。AUI 的 `Operation.onMouseDown` 用 `getMousePositionDirectly()` 读真实 OS 光标，没有坐标入参；`onCharTyped` 只认 `Document` 里的焦点元素。所以坐标必须走 `Document#hitTest` 自派 `mousedown`/`mouseup`，且两者之间不能插 tick（`getPressedElement()` 会被清掉）。
+3. **灌文本前必须把光标顶到末尾**。AUI 1.3.2 的 `setValue("")` 不重置 `cursor`，`AbstractText.insertText` 内部 `value.substring(0, cursor)` 会越界崩客户端 → 先 `setSelectionRange(Integer.MAX_VALUE, Integer.MAX_VALUE, "none")`。
+
+另：输入框与发送按钮的实际元素 id 是 **`#ya-input` / `#ya-send`**（`#wb-*` 是小游戏 mod 的契约，不是这里的）。
+
 ## 已知边界（v1 故意不做）
 
 - 历史不落盘，重开游戏就清空（G9 就是这么设计的）
