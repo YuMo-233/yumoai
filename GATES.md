@@ -106,6 +106,68 @@ rm -rf src/generated/resources/.cache
 ./gradlew runGameTestServer -PnoPerfMods --console=plain
 ```
 
+## HUD 修复门禁（Item #56）
+
+背景：1.0.2 之前 HUD 页面是用「世界内文档」建的（`ApricityUI.createInWorldDocument`），
+AUI 只有 `WorldWindow` 那条路会画世界内文档，本模组没有那条路，所以页面建出来了却永远不显示。
+1.0.2 的 HUD 修复改用平面文档 `Document.create` + AUI 自己的 `Client.drawOverlay`（`RenderGuiEvent.Post`，
+`mc.screen == null` 时画），HUD 于是真的能画，且天然不叠在背包/暂停界面上。
+
+| # | 怎么验 | 期望 | 结果 |
+|---|---|---|---|
+| H1 | `rm -rf src/generated/resources/.cache && ./gradlew build --console=plain`；再 `unzip -l build/libs/yumoai-1.0.2.jar \| grep -c META-INF/jarjar/`；`unzip -p … META-INF/neoforge.mods.toml \| grep modId` | `BUILD SUCCESSFUL`；jarjar 计数与改动前一致（**26**）；`modId="yumoai"` | ✅ `BUILD SUCCESSFUL`（配置缓存命中，6 tasks up-to-date，退出码 0）；`build/libs/yumoai-1.0.2.jar` **54,683,339 B** / sha256 `8c4992bc6e173ee034c2e78efab6cb5c08177dadb4544450beaff75bb8f2778d` / zip 条目 **78** / `META-INF/jarjar/` **26**（改动前基线同为 26）/ `modId="yumoai"` `version="1.0.2"` `authors="郁子酱社区 (YuMo233)"` / jar 内 `yumoai-ai/pages/chat-hud.html` 命中 1 |
+| H2 | `./gradlew runData --console=plain` | `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL in 19s`（8 actionable tasks: 1 executed, 7 up-to-date），进程退出码 0 |
+| H3 | 进世界 `/yumoai hud on` 截图；`/yumoai hud off` 同一机位再截图 | 两张图对照，on 有面板、off 没有 | ✅ `docs/debug_shots/h3-on.png`（313,021 B，左下 `bottom-left 10 10`，面板与「按 V 说话」清晰可见）/ `h3-off.png`（298,851 B，同机位同朝向，面板整体消失，与远景逐像素无面板残留）。切换靠 `POST /api/clientcommand {"command":"/yumoai hud off"}`，聊天栏回「HUD 已隐藏。」 |
+| H4 | `/yumoai hud pos top-left/top-right/bottom-left/bottom-right <x> <y>` 各截一张，拼 2×2 | 四张位置各不相同 | ✅ 四角 `corner-top-left.png`(317,592 B) / `corner-top-right.png`(316,488 B) / `corner-bottom-left.png`(308,928 B) / `corner-bottom-right.png`(318,295 B) → 拼图 `h4-corners.png`（1712×964，608,966 B，2×2 四格位置各异）；偏移 `off-bl10.png`(312,688) / `off-bl400.png`(315,978) / `off-tr10.png`(316,603) / `off-tr300.png`(311,914) → 拼图 `h4-offsets.png`（1712×964，643,403 B，x/y 位移肉眼可辨） |
+| H5 | 三种状态各截一次：引擎未启动 / 问话过程中 / 平常 | 文案分别为 `引擎：未启动`、`AI 正在想…`、`按 V 说话` | ✅ `h5-idle2.png`(343,672 B) + 放大 `h5-idle2-crop.png`：金色「引擎：未启动」，日志区空；`h5-ready2.png`(413,004 B) + `h5-ready2-crop.png`：「按 V 说话」；`h5-busy-hud3.png`(385,080 B) + `h5-busy-hud3-crop.png`、`h5-busy-real.png`(388,047 B) + `h5-busy-real-crop.png`：「AI 正在想…」，同屏日志区有「你：…」「AI：…」。注：平面文档只在 `mc.screen == null` 时绘制，所以「想的过程中」这张必须先按 Esc 关掉面板再截 |
+| H6 | HUD 显示时：真鼠标转视角、点物品栏、按 V 开面板 | 视角跟着转、物品栏能点、面板能开（HUD 不吃鼠标） | ✅ 见下方「H6 实测原文」 |
+| H7 | 静止 10 秒后 `/yumoai hud off`，读 `logs/latest.log` 的 `[yumoai-ai] HUD 统计：…` | 整页重建次数不随帧增长；渲染耗时给出量级 | ✅ 见下方「H7 实测原文」 |
+| H8 | 原 G1–G12 复跑一遍 | 不回退 | ✅ 自动项 G1–G6、G13 全部复跑通过（见下表「H8 复跑」）；人工项 G7/G8/G10/G11 在本轮 HUD 实测中顺带验到，G9/G12 本轮未复跑（见报告「已知还没修的」） |
+
+### H6 实测原文
+
+环境：`./gradlew runClient`（脚手架 mod 端口 25599；`/api/screen/state` 返回 `"width":427,"height":240,"scale":2.0`），HUD `bottom-left 10 10` 常亮。
+
+- **转视角**：`focus.ps1 -ProcId 48112` → `POST /api/control {"state":"human"}`（返回 `"label":"未接管"`，`mouseGrabbed` 转 true）→ 真鼠标相对位移 `mouse-real.ps1 -Dx 260 -Dy -70 -Steps 14 -StepMs 14`（Win32 `SendInput` MOUSEEVENTF_MOVE）→ `/api/screen/state` 里 `yaw` **61.05 → 98.1**、`pitch` **8.25 → -1.5**，`mouseGrabbed` 始终 true。截图 `h6-HUD-on-before.png`(317,048 B) / `h6-HUD-on-after.png`(316,138 B)。
+- **按 V 开面板**：`POST /api/input/key {"key":"V"}` → `{"ok":true,"key":"V","code":86,"mode":"keyboard"}` → `/api/screen/state` 的 `screen` 变 `com.yumo233.yumoai.ui.YumoAiUi$ChatScreen`；`{"key":"ENTER"}` → `{"ok":true,"key":"ENTER","code":257,"mode":"screen"}` 能发送；`{"key":"ESC"}` 关面板回世界、`mouseGrabbed` 回 true。
+- **点物品栏**：真键盘 `E`（`key1.ps1 -Vk 0x45 -Scan 0x12`）→ `screen` 变 `net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen`、`mouseGrabbed` false，截图 `h6-inv-open.png`(174,692 B)：背包正常打开，**HUD 不叠在背包界面上**（平面文档只在 `mc.screen == null` 时画）。世界里按数字键 3（`-Vk 0x33 -Scan 0x04`）后 `heldItem` 从 stone 变 null，截图 `h6-key3.png`(399,396 B) 里 hotbar 高亮移到第 3 格 —— 键鼠对物品栏操作正常。
+- **不挡聊天输入**：`POST /api/input/key {"key":"T"}` → `screen` 变 `net.minecraft.client.gui.screens.ChatScreen`，截图 `h6-chat-input2.png`(283,360 B)：原版聊天输入框在最下方，HUD 不覆盖它。
+- **不挡接管胶囊**：胶囊画在 `RenderFrameEvent.Post`、订阅优先级 `LOWEST`（`aiscaffold/.../AiscaffoldClient.java:43`），是整帧最后一个绘制者；AUI 的 HUD 走 `RenderGuiEvent.Post`（`apricityui/client/Client.java:222`），比它早。所以胶囊永远画在 HUD 之上，不会被 HUD 盖住。实测同帧桌面截屏 `desk-caps-tl.png`（854×480，HUD 锚 top-left 10 10、`/api/control {"state":"ai"}` 返回 `"label":"AI 操作中 · 点击接管"`）里两样同时在画；像素扫描胶囊强调条位置 = `bbox=(246,12)-(605,13)`（物理像素，对应 GUI 坐标 x 123–303、y 6–26，与 `TakeoverOverlay.java:28-32` 的 `WIDTH=180 / HEIGHT=20 / TOP_MARGIN=6` 一致）。胶囊不在游戏内截图接口里出现，因为截图钩子挂在同一事件的 `HIGHEST`，比胶囊先跑。
+
+### H7 实测原文
+
+测法：`/yumoai hud on` → 静置 **10.00 s**（`python time.time()` 前后差）→ `/yumoai hud off`，关的时候模组自己把统计打进日志（`YumoAiUi.removeHud` → `LOGGER.info("[yumoai-ai] HUD 统计：{}", stats)`）。原文（`run/logs/latest.log`，GBK，`iconv -f GBK -t UTF-8` 后）：
+
+```
+[0412月2026 15:28:29.957] [aiscaffold-client-flow-1/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] HUD 统计：存在 10.3 秒，整页重建 0 次，日志重排 2 次，DOM 更新 54 次 / 累计 1.231 ms（avg 0.0228 ms）；AUI 绘制耗时 max/min/avg = max 0.48 ms  min 0.18 ms  avg 0.22 ms  g 13 img 7 sb 22  ly 0 tf 0
+```
+
+同会话里挂得最久的一次（1513.3 秒）：
+
+```
+[0412月2026 15:28:19.025] [aiscaffold-client-flow-3/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] HUD 统计：存在 1513.3 秒，整页重建 0 次，日志重排 8 次，DOM 更新 7574 次 / 累计 83.211 ms（avg 0.0110 ms）；AUI 绘制耗时 max/min/avg = max 0.39 ms  min 0.19 ms  avg 0.24 ms  g 13 img 7 sb 22  ly 0 tf 0
+```
+
+结论：静止 10 秒 **整页重建 0 次**（1513 秒那次也是 0），单次 DOM 更新 0.0228 ms、AUI 每帧总绘制 0.22–0.24 ms 量级；`ly 0` = 布局 0 次。
+
+### H8 复跑
+
+| 原项 | 本轮结果 |
+|---|---|
+| G1 `./gradlew build` | ✅ `BUILD SUCCESSFUL`，退出码 0 |
+| G2 `ls build/libs/yumoai-*.jar` | ✅ `build/libs/yumoai-1.0.2.jar` 54,683,339 B |
+| G3 `unzip -p … neoforge.mods.toml \| grep authors` | ✅ `modId="yumoai"` / `authors="郁子酱社区 (YuMo233)"` |
+| G4 jarjar 计数 | ✅ 26（≥15） |
+| G5 jar 内 `chat-hud.html` | ✅ 命中 1 条 `yumoai-ai/pages/chat-hud.html` |
+| G6 `./gradlew publishToMavenLocal` | ✅ `BUILD SUCCESSFUL in 4s`；`~/.m2/repository/com/yumo233/yumoai/1.0.2/` 下 `yumoai-1.0.2.jar` **54,683,339 B**、`.pom` 992 B、`.module` 2,075 B（15:31 写入） |
+| G13 `./gradlew runData` | ✅ `BUILD SUCCESSFUL in 19s`（同 H2） |
+| G7 左下 HUD 条 + 引擎状态 | ✅ HUD 见 H3/H5 图；本轮 `/yumoai on` 后日志 `14:48:24.218` 启动引擎、`14:48:27.648`「引擎就绪，端口 11439」，HUD 提示从「引擎：启动中」变「按 V 说话」；AI 中文回复逐字出现在 `#ya-hud-log`（`h5-busy-real.png`），无方块字 |
+| G8 按 V 面板 | ✅ 见 H6：面板弹出、输入框可打字（真键盘 `SendInput KEYEVENTF_UNICODE`）、`ENTER` 发送、`ESC` 关闭 |
+| G9 重开对话为空 | ⏳ 本轮未复跑（要关掉整个客户端再起一次；与本次改动无关，逻辑在 `YumoAiConversation` 内存态，未触碰） |
+| G10 无残留 llama-server | ✅ 客户端退出后 `netstat -ano \| grep 11439` 无监听；`wmic` 里剩下的 3 个 `llama-server.exe`（pid 24812 / 26200 / 50032）是本轮之前就在跑的别人实例，不是本仓库起的 |
+| G11 `hud off` → `on` → `pos top-right 8 8` | ✅ 本轮反复切过（`hud pos top-left 10 10` / `bottom-left 10 10` / `off` / `on`），每次聊天栏回执与画面位置同步变化，见 H3/H4 图 |
+| G12 `/yumoai config` 两路 | ⏳ 本轮未复跑（同上，HUD 改动没碰 `openConfig`） |
+
 ## 已知边界（v1 故意不做）
 
 - 历史不落盘，重开游戏就清空（G9 就是这么设计的）

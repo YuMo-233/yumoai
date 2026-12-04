@@ -102,14 +102,17 @@
 - 对话是「一问一答」，同时只跑一轮；新一轮会顶掉旧的一轮。
 - 空消息、在服务端环境下调用，都会直接在面板里回一句错误文案，不会崩。
 - 对话历史在内存里，关面板不清空；换世界也不清空，只有显式清空才归零（`/yumoai status` 里的「对话 n 轮」）。
-- HUD 状态：`/yumoai hud on` 会显示「HUD 已打开。」，但 **HUD 实际上画不出来**（见 §5-P3），别把「聊天栏说打开了、画面里没有」当成配置没存。
+- HUD 状态：`/yumoai hud on` 会显示「HUD 已打开。」并**真的画出来**（2026-12-04 修好，见 §5-P3）。只在 `mc.screen == null`（游戏画面、没有开任何界面）时画，所以开着面板 / 背包 / 暂停界面时看不到 HUD，这是故意让位，不是坑。
 - 设置页不铺默认背景，上一帧的画面会残留在它背后（打开时还能看到模组列表），属正常现象。
 
 ## 5. 专属坑
 
 - **P1 页面元素先追加再写文本会画成空块。** 页面渲染里的「设置文本内容」只对已经挂在页面上、并且已经排过版的元素可靠；新建一个元素、先追加到页面、紧接着设置文本，会出现「版面算得出、画出来是空方块」。整块重建请用「直接替换这一段 HTML」，不要逐个元素拼。
 - **P2 回车键被页面层吃掉了。** 页面渲染会先把按键转成页面内的 `keydown`，再对文本类元素执行「提交它所在的表单」；页面上没有表单时，它清掉焦点并把这次按键吃掉。所以游戏层界面里的回车分支永远进不去 —— 想在输入框里回车发送，必须在页面层自己挂 `keydown` 监听并阻止默认行为。
-- **P3 HUD 永远不显示。** 根因：HUD 是作为「画在世界里」的页面创建出来的，而普通界面渲染会显式跳过这类页面；只有创建「世界窗口」的那种画法才会画它们，本模组没有这种画法。所以 `/yumoai hud on`、改贴角、改偏移全都只改配置和聊天栏提示，画面上永远看不到。判定方法：聊天栏说「HUD 已打开。」且配置里 `hud.enabled=true`，画面里没有 → 就是这个坑，不是配置没存。
+- **P3 HUD 永远不显示（已修，2026-12-04）。** 旧根因：HUD 用 `ApricityUI.createInWorldDocument(HUD_PATH)` 建，文档带 `inWorld = true`；AUI 的平面渲染只收 `Base.isFlatDocument`（`Base.java:299`，要求 `!doc.inWorld && !doc.isManuallyRendered`），`Client.drawScreen` / `Client.drawOverlay` 都会跳过它，`inWorld` 文档只有塞进 `ApricityUI.createWorldWindow(...)` 才有人画，本模组从没建过世界窗口 —— 于是文档被建、被排版、被更新，就是没人画。
+  现做法：`YumoAiUi.ensureHud` 改走 `Document.create(HUD_PATH)`（非 persistent 平面文档），由 `Client.drawOverlay`（`RenderGuiEvent.Post`，`Client.java:222-249` 的 `if (screen == null)` 分支 → `Base.drawOverlayDocument`，`Base.java:110-142`）每帧画；只在没有界面时画，天然不挡聊天输入/背包/暂停界面。锚点：`YumoAiUi.ensureHud`（建文档，`Document.create`）、`YumoAiUi.positionHud`（四角定位）、`YumoAiUi.removeHud`（`ApricityUI.removeDocument(HUD_PATH)`）。定位坑：`chat.css` 里 `.ya-hud-panel{position:fixed;left:10px;bottom:10px}` 自带默认 `left`，而 AUI 的 `Position.resolveOutOfFlowOffset`（`Position.java:186` 起）里 `left` 永远压过 `right` —— 所以贴右/下角时必须把不用的方向显式写成 `auto`（`positionHud` 现在是四向全写）。
+  证据截图（`docs/debug_shots/`，已 gitignore）：`h3-on.png` / `h3-off.png`（同机位开/关）、`h4-corners.png` / `h4-offsets.png`（2×2 四角与偏移）、`h5-idle2.png` / `h5-ready2.png` / `h5-busy-hud3.png`（三态文案）、`desk-caps-tl.png`（HUD 与接管胶囊同屏，胶囊永远在上）。
+  判定方法（以后新加叠层页面）：画面上看不见时，先看这份文档是不是 `inWorld`；是的话要么改成 `Document.create`，要么真去建世界窗口。
 - **P4 模型默认先吐思考过程。** Qwen3.5-4B 默认会先输出一段推理再给答案，首字延迟很长且内容混着思考。启动参数用 `-rea off`（等价于请求里带 `enable_thinking=false`）关掉；自己手起引擎或换模型时同样要关。
 - **P5 `-fa` 不给值会把后一个参数吃掉。** llama.cpp 新版的 `-fa/--flash-attn` 是「可选值」参数，必须显式写 `-fa on`，否则它会把后面的 `--no-context-shift` 当成自己的值，引擎直接起不来。
 - **P6 设置页在小窗口下横向溢出。** 整页按 660×540 设计，窗口 854×480 + GUI 缩放 2 时面板被压缩，「端口」那一行右侧的「立即启动」被挤出可视区；想点它得放大窗口或调小 GUI 缩放。
@@ -125,12 +128,12 @@
 3. 面板开着、发出去了一直不动 → `/yumoai status` 看引擎；未启动就 `/yumoai on`，等到日志出现 `listening on`。
 4. 引擎一直「启动中」不转「就绪」 → 看 `logs/llama-server.log` 末尾；常见是参数被吃掉（§5-P5）、端口全占、显存不够（4B Q4 约占 2.7 GB）。
 5. 客户端崩在打开设置页 → 就是 §5-P8，别再重复试同一条路，改从模组列表进。
-6. 「HUD 打开了但看不见」 → §5-P3，别在 HUD 配置上耗时间。
+6. 「HUD 打开了但看不见」 → 先看是不是开着界面（面板 / 背包 / 暂停）：平面文档只在没有界面时画，属正常；确实在世界里也看不见 → §5-P3。
 
 ## 7. 缺口（还没验的）
 
 - [ ] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（本轮采样时引擎端口被别的实例占着，没起自己的引擎，所以对话链路未验）。
 - [ ] 换端口 / 换模型后点「立即启动」的重启流程（停旧进程、起新进程、状态回到「就绪」）。
-- [ ] HUD 修好后补真实锚点采样与截图。
+- [x] HUD 修好后补真实锚点采样与截图。（2026-12-04 已完成，见 §5-P3 与 `docs/debug_shots/`）
 - [ ] 英文界面下的设置页文本（目前只采样了中文）。
 - [ ] 多轮对话后历史条数、上下文截断的实际表现。
