@@ -60,6 +60,12 @@ public final class YumoAiRuntime {
     private static volatile Process process;
     private static volatile HttpClient http;
 
+    /** 共享密钥，懒加载一次。 */
+    private static volatile String key;
+    /** 模型身份缓存 + 它对应的（路径@size）戳，换模型就重算。 */
+    private static volatile String modelId;
+    private static volatile String modelIdStamp;
+
     /** 启动中排队的回调。 */
     private static final List<Runnable> PENDING_READY = new CopyOnWriteArrayList<>();
     private static final List<Consumer<String>> PENDING_FAIL = new CopyOnWriteArrayList<>();
@@ -228,6 +234,54 @@ public final class YumoAiRuntime {
         return "http://127.0.0.1:" + port;
     }
 
+    /**
+     * 引擎监听地址：共享开着就 {@code 0.0.0.0}（别人能连），否则只给本机。
+     *
+     * <p>开共享等于把端口暴露到局域网，玩家自己的 Windows 防火墙要放行一次。</p>
+     */
+    public static String shareHost() {
+        return YumoAiConfig.shareEnabled() ? "0.0.0.0" : "127.0.0.1";
+    }
+
+    /** 共享用的密钥（32 位 hex），没共享时本机自用也走同一个。 */
+    public static String nodeKey() {
+        String k = key;
+        if (k != null) {
+            return k;
+        }
+        synchronized (LOCK) {
+            if (key == null) {
+                key = NodeKey.loadOrCreate(gameDir().resolve("config").resolve("yumoai-node.key"));
+            }
+            return key;
+        }
+    }
+
+    /** 当前模型的身份串（{@code 文件名|字节数|短哈希}），算一次缓存起来。 */
+    public static String modelIdentity() {
+        String id = modelId;
+        Path p = modelPath();
+        String stamp = p.toAbsolutePath() + "@" + sizeOrZero(p);
+        if (id != null && stamp.equals(modelIdStamp)) {
+            return id;
+        }
+        synchronized (LOCK) {
+            if (modelId == null || !stamp.equals(modelIdStamp)) {
+                modelId = ModelIdentity.compute(p, gameDir().resolve("config").resolve("yumoai-model.id"));
+                modelIdStamp = stamp;
+            }
+            return modelId;
+        }
+    }
+
+    private static long sizeOrZero(Path p) {
+        try {
+            return Files.isRegularFile(p) ? Files.size(p) : 0L;
+        } catch (IOException e) {
+            return 0L;
+        }
+    }
+
     /** 已运行秒数；没跑返回 -1。 */
     public static long uptimeSeconds() {
         long t = startedAtMs;
@@ -311,14 +365,22 @@ public final class YumoAiRuntime {
             int chosen = pickPort();
             port = chosen;
 
+            // 共享时同一个进程既服务本机也服务别人：监听 0.0.0.0、带 api-key、开多槽。
+            boolean sharing = YumoAiConfig.shareEnabled();
+            String apiKey = nodeKey();
+
             List<String> cmd = new ArrayList<>();
             cmd.add(exe.toAbsolutePath().toString());
             cmd.add("-m");
             cmd.add(model.toAbsolutePath().toString());
             cmd.add("--host");
-            cmd.add("127.0.0.1");
+            cmd.add(shareHost());
             cmd.add("--port");
             cmd.add(Integer.toString(chosen));
+            cmd.add("--api-key");
+            cmd.add(apiKey);
+            cmd.add("--parallel");
+            cmd.add(Integer.toString(sharing ? YumoAiConfig.shareMaxSlots() : 1));
             cmd.add("-c");
             cmd.add(Integer.toString(YumoAiClient.CONTEXT_SIZE));
             cmd.add("-ngl");
@@ -336,7 +398,10 @@ public final class YumoAiRuntime {
             cmd.add("-rea");
             cmd.add("off");
 
-            YumoAiMod.LOGGER.info("[yumoai-ai] 启动引擎：{}（工作目录 {}）", String.join(" ", cmd), exe.getParent());
+            // 日志里不能出现明文密钥。
+            String printable = String.join(" ", cmd).replace(apiKey, NodeKey.mask(apiKey));
+            YumoAiMod.LOGGER.info("[yumoai-ai] 启动引擎：{}（工作目录 {}，共享 {}）",
+                    printable, exe.getParent(), sharing ? "开" : "关");
             Files.createDirectories(logFile.getParent());
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(exe.getParent().toFile());
@@ -382,6 +447,7 @@ public final class YumoAiRuntime {
             try {
                 HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + chosen + "/health"))
                         .timeout(Duration.ofSeconds(3))
+                        .header("x-api-key", nodeKey())
                         .GET()
                         .build();
                 HttpResponse<String> resp = http().send(req, HttpResponse.BodyHandlers.ofString());
@@ -413,7 +479,7 @@ public final class YumoAiRuntime {
             HttpRequest req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + chosen + "/v1/messages"))
                     .timeout(Duration.ofSeconds(60))
                     .header("content-type", "application/json")
-                    .header("x-api-key", "local-key")
+                    .header("x-api-key", nodeKey())
                     .header("anthropic-version", "2023-06-01")
                     .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
                     .build();
