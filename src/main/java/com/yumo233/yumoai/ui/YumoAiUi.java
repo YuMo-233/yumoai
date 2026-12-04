@@ -2,6 +2,7 @@ package com.yumo233.yumoai.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import org.lwjgl.glfw.GLFW;
 
@@ -11,6 +12,7 @@ import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.loader.ClientLoader;
+import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
@@ -79,10 +81,29 @@ public final class YumoAiUi {
 
     private static Document hudDoc;
     private static String hudKey = "";
+    private static String hudHintKey = "";
     private static int hudTickCounter;
     /** 运行期的 HUD 显示开关覆盖；null 表示跟着配置走。 */
     private static Boolean hudOverride;
     private static boolean hudFailedOnce;
+
+    // ---- HUD 统计（H7：证明不每帧重建、给出渲染耗时量级） ----
+    /** 这次 HUD 建立的时间点。 */
+    private static long hudBornAtNs;
+    /** 建立时文档的整页重建代数（AUI 每整棵 DOM 重建一次 +1）。 */
+    private static long hudRefreshGenerationAtCreate;
+    /**
+     * 上一次「按当前代数写过位置和内容」的代数。AUI 重载资源（F3+T / 本模组更新页面后
+     * 调 {@code ClientLoader.reloadResources}）会整棵重建 DOM：inline style 和日志行都会没，
+     * 而内容指纹没变，所以必须靠代数变化发现「该重写一遍」。
+     */
+    private static long hudGenerationSeen;
+    /** 本次 HUD 生命周期内我们主动整块重建日志 DOM 的次数。 */
+    private static int hudLogRebuilds;
+    /** renderHud 被调用的次数。 */
+    private static int hudRenderCalls;
+    /** renderHud 自己的累计耗时（纳秒），只算 DOM 更新，不算 AUI 绘制。 */
+    private static long hudRenderNanos;
 
     // ------------------------------------------------------------------ 面板状态
 
@@ -185,7 +206,7 @@ public final class YumoAiUi {
      *
      * <p>AUI 只认 {@code <gameDir>/apricity/} 下的页面，扫不到模组 jar 里的
      * {@code assets/yumoai-ai/pages/} —— 所以「解压 → reloadResources」这两步不能省，
-     * 少了任一步，{@code createInWorldDocument} / {@code ApricityScreen} 都会拿到空页面。</p>
+     * 少了任一步，{@code Document.create} / {@code ApricityScreen} 都会拿到空页面。</p>
      */
     public static void ensurePages() {
         try {
@@ -343,18 +364,44 @@ public final class YumoAiUi {
 
     private static void ensureHud(Minecraft mc) {
         if (mc == null || mc.level == null || mc.player == null) {
-            // 主菜单 / 还没进世界：AUI 的「世界里」文档这会儿建不出来，等进世界再说。
+            // 主菜单 / 还没进世界：先等进世界再说。
             return;
         }
         if (hudDoc != null && hudDoc.isActive()) {
-            // 已经挂在屏上了。位置只在「刚建好」和「配置改了」时写，不要每 tick 重排。
+            // 已经挂在平面叠层上了。位置只在「刚建好」和「配置改了」时写，不要每 tick 重排。
+            // 例外：AUI 整页重建过（资源重载）——inline style 和日志行全没了，得重写一遍。
+            long generation = hudDoc.getRefreshGeneration();
+            if (generation != hudGenerationSeen) {
+                hudGenerationSeen = generation;
+                hudKey = "";
+                hudHintKey = "";
+                positionHud();
+                renderHud();
+            }
             return;
         }
         try {
-            // 有就复用，没有就新建一个「世界里」的文档（叠在游戏画面上的 overlay）。
-            hudDoc = ApricityUI.createInWorldDocument(HUD_PATH);
+            // 用**平面文档**（非 persistent）：AUI 会在「没有界面」的每一帧把它画在游戏画面之上
+            // （Client.drawOverlay → RenderGuiEvent.Post），正是 HUD 要的叠法。
+            // 不用 ApricityUI.createInWorldDocument：那份文档只会跟着 WorldWindow 画，
+            // 而 AUI 的普通界面渲染明确跳过 inWorld 文档 —— 那就是旧版 HUD 永远看不见的原因。
+            // 也不用 ApricityUI.createDocument：它 setReloadPersistent(true)，
+            // 会在背包 / 暂停等原版界面上再叠一层（还可能挡鼠标）；非 persistent 的平面文档
+            // 只在 screen==null 时画，界面一开就消失，天然不挡聊天输入。
+            Document created = Document.create(HUD_PATH);
+            if (created == null) {
+                throw new IllegalStateException("页面模板缺失或创建失败：" + HUD_PATH);
+            }
+            hudDoc = created;
             hudFailedOnce = false;
             hudKey = "";
+            hudHintKey = "";
+            hudBornAtNs = System.nanoTime();
+            hudRefreshGenerationAtCreate = created.getRefreshGeneration();
+            hudGenerationSeen = hudRefreshGenerationAtCreate;
+            hudLogRebuilds = 0;
+            hudRenderCalls = 0;
+            hudRenderNanos = 0L;
             positionHud();
             renderHud();
         } catch (Throwable t) {
@@ -367,22 +414,54 @@ public final class YumoAiUi {
     }
 
     private static void removeHud() {
-        if (hudDoc == null) {
-            return;
-        }
+        Document doc = hudDoc;
         hudDoc = null;
         hudKey = "";
+        hudHintKey = "";
+        // 统计要在「文档被 dispose 之前」取：整页重建代数必须读活着的文档。
+        String stats = hudStats(doc);
         try {
             ApricityUI.removeDocument(HUD_PATH);
         } catch (Throwable ignored) {
             // 已经没了就算了。
         }
+        if (stats != null) {
+            YumoAiMod.LOGGER.info("[yumoai-ai] HUD 统计：{}", stats);
+        }
+    }
+
+    /** H7 证据：这次 HUD 挂了多久、整页重建了几次、我们自己重排了几次、AUI 绘制耗时量级。 */
+    private static String hudStats(Document doc) {
+        if (doc == null || !doc.isActive() || hudBornAtNs == 0L) {
+            return null;
+        }
+        long aliveNs = System.nanoTime() - hudBornAtNs;
+        long pageRebuilds = Math.max(0L, doc.getRefreshGeneration() - hudRefreshGenerationAtCreate);
+        double aliveSeconds = aliveNs / 1_000_000_000.0d;
+        double domMillis = hudRenderNanos / 1_000_000.0d;
+        double domAvg = hudRenderCalls == 0 ? 0.0d : domMillis / hudRenderCalls;
+        String timing = FrameTimingHud.frameStatsText();
+        return String.format(
+                Locale.ROOT,
+                "存在 %.1f 秒，整页重建 %d 次，日志重排 %d 次，DOM 更新 %d 次 / 累计 %.3f ms"
+                        + "（avg %.4f ms）%s",
+                aliveSeconds,
+                pageRebuilds,
+                hudLogRebuilds,
+                hudRenderCalls,
+                domMillis,
+                domAvg,
+                timing == null ? "；AUI 绘制耗时未采样（debug.frameTimingHud 关闭）"
+                        : "；AUI 绘制耗时 max/min/avg = " + timing);
     }
 
     /**
      * 按配置把 HUD 面板摆到对应的角上。
      *
-     * <p>CSS 里只给了默认的 {@code left/bottom}，这里用 inline style 整段覆盖。</p>
+     * <p>四个方向全部写进 inline style：样式表里 {@code .ya-hud-panel} 有默认的
+     * {@code left/bottom}，只覆盖其中两个的话，AUI 的定位解析（{@code Position.resolveOutOfFlowOffset}）
+     * 会优先认 {@code left}/{@code top}，右、下角就会被固定在左上。用 {@code auto} 把不用的那两个显式关掉
+     * （{@code Position.isSet} 把 {@code auto} 当未设置）。</p>
      */
     private static void positionHud() {
         Document doc = hudDoc;
@@ -395,11 +474,12 @@ public final class YumoAiUi {
         }
         int x = YumoAiConfig.hudOffsetX();
         int y = YumoAiConfig.hudOffsetY();
+        String px = "px;";
         String anchor = switch (YumoAiConfig.hudAnchor()) {
-            case TOP_LEFT -> "left:" + x + "px;top:" + y + "px;";
-            case TOP_RIGHT -> "right:" + x + "px;top:" + y + "px;";
-            case BOTTOM_LEFT -> "left:" + x + "px;bottom:" + y + "px;";
-            case BOTTOM_RIGHT -> "right:" + x + "px;bottom:" + y + "px;";
+            case TOP_LEFT -> "left:" + x + px + "top:" + y + px + "right:auto;bottom:auto;";
+            case TOP_RIGHT -> "right:" + x + px + "top:" + y + px + "left:auto;bottom:auto;";
+            case BOTTOM_LEFT -> "left:" + x + px + "bottom:" + y + px + "right:auto;top:auto;";
+            case BOTTOM_RIGHT -> "right:" + x + px + "bottom:" + y + px + "left:auto;top:auto;";
         };
         panel.setInlineStyleCssText("position:fixed;" + anchor);
     }
@@ -414,10 +494,13 @@ public final class YumoAiUi {
         if (log == null) {
             return;
         }
+        long startedNs = System.nanoTime();
+        hudRenderCalls++;
         List<String> lines = hudLines();
         String key = String.join("\u0001", lines);
         if (!key.equals(hudKey)) {
             hudKey = key;
+            hudLogRebuilds++;
             log.setInnerHTML("");
             for (String line : lines) {
                 Element row = doc.createElement("div");
@@ -427,8 +510,14 @@ public final class YumoAiUi {
         }
         Element hint = doc.getElementById("ya-hud-hint");
         if (hint != null) {
-            hint.setTextContent(hudHint());
+            String hintText = hudHint();
+            // setTextContent 即使内容一样也会清一遍子节点，没必要每隔 4 tick 白跑一趟。
+            if (!hintText.equals(hudHintKey)) {
+                hudHintKey = hintText;
+                hint.setTextContent(hintText);
+            }
         }
+        hudRenderNanos += System.nanoTime() - startedNs;
     }
 
     private static String hudHint() {
@@ -591,6 +680,13 @@ public final class YumoAiUi {
             return;
         }
         input.setValue("");
+        // AUI 的 Element#setValue 只换 value、不挪光标：发完这一句光标还停在上句的长度上，
+        // 下次打字 insertText 会做 value.substring(0, cursor) 直接抛
+        // StringIndexOutOfBoundsException（Range [0, N) out of bounds for length 0）崩客户端。
+        // 所以清空后必须把选区/光标压回 0。
+        if (input instanceof com.sighs.apricityui.element.AbstractText editable) {
+            editable.setSelectionRange(0, 0, "none");
+        }
         // 交给统一入口：它会通知本类更新 pending/live 状态，回调走 null 就行。
         com.yumo233.yumoai.YumoAi.chat(text, null);
     }
