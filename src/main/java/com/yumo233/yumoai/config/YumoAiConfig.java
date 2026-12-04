@@ -1,5 +1,6 @@
 package com.yumo233.yumoai.config;
 
+import java.util.List;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
@@ -54,6 +55,7 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.ConfigValue<String> HARDWARE_SOURCE;
     private static final ModConfigSpec.BooleanValue SHARE_ENABLED;
     private static final ModConfigSpec.IntValue SHARE_MAX_SLOTS;
+    private static final ModConfigSpec.ConfigValue<List<? extends String>> SHARE_MANUAL_NODES;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -118,6 +120,12 @@ public final class YumoAiConfig {
         SHARE_MAX_SLOTS = b
                 .comment("共享时允许的并发请求数（1-4）")
                 .defineInRange("maxSlots", 1, 1, 4);
+        SHARE_MANUAL_NODES = b
+                .comment("手动指定的可用节点，一行一个，格式 host:port|apiKey|modelId",
+                        "节点表里没有合适的人（比如不在同一个服务器），或者自己调试时用。",
+                        "modelId 必须和本机模型标识完全一致，否则不会连；留空表示不用手动节点。")
+                .defineListAllowEmpty("manualNodes", List.of(), () -> "",
+                        o -> o instanceof String s && (s.isBlank() || s.contains("|")));
 
         b.pop();
 
@@ -203,6 +211,18 @@ public final class YumoAiConfig {
         return !loaded() ? 1 : SHARE_MAX_SLOTS.get();
     }
 
+    /** 手动节点原始行，格式 {@code host:port|apiKey|modelId}；空列表表示不用。 */
+    public static List<String> shareManualNodes() {
+        if (!loaded()) {
+            return List.of();
+        }
+        List<? extends String> raw = SHARE_MANUAL_NODES.get();
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        return List.copyOf(raw);
+    }
+
     // ------------------------------------------------------------------ 写入（供配置页用）
 
     public static void setHudEnabled(boolean value) {
@@ -270,6 +290,30 @@ public final class YumoAiConfig {
     public static void setShareMaxSlots(int value) {
         SHARE_MAX_SLOTS.set(Math.max(1, Math.min(4, value)));
         save();
+    }
+
+    /** 整行替换手动节点列表。 */
+    public static void setShareManualNodes(List<String> lines) {
+        List<String> sane = lines == null ? List.of() : lines.stream()
+                .map(s -> s == null ? "" : s.trim())
+                .filter(s -> !s.isEmpty())
+                .toList();
+        SHARE_MANUAL_NODES.set(sane);
+        save();
+    }
+
+    /** 追加一条手动节点（重复的不加）。 */
+    public static void addShareManualNode(String line) {
+        if (line == null || line.isBlank()) {
+            return;
+        }
+        List<String> current = new java.util.ArrayList<>(shareManualNodes());
+        String trimmed = line.trim();
+        if (current.contains(trimmed)) {
+            return;
+        }
+        current.add(trimmed);
+        setShareManualNodes(current);
     }
 
     private static int clampOffset(int v) {

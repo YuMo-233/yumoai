@@ -8,7 +8,8 @@ yumoai 是「AI 能力核心」：别的模组只要加一行依赖，就能拿�
 
 ## 1. 加依赖
 
-yumoai 是纯客户端模组（`Dist.CLIENT`）。在专用服务器上它照常加载但不注册任何东西，
+yumoai 的**对话能力**是纯客户端模组（`Dist.CLIENT`）。专用服务器上也会加载它，但只加载
+一个不启动引擎、没有界面的「节点表协调器」（多人共享推理用），不注册任何对话入口。
 所以你的代码里凡是调用 `YumoAi.*` 的地方，都要用 `FMLEnvironment.dist.isClient()` 守一道。
 
 ```groovy
@@ -33,7 +34,8 @@ dependencies {
 `mods.toml` 里不需要声明对 yumoai 的依赖（它不是运行期硬依赖，缺了也不炸）：
 你的模组在客户端没装 yumoai 时，`YumoAi.chat(...)` 之类的调用会走不到 —— 所以
 **你的 mods.toml 里应该把 yumoai 标成 optional/required 由你自己定**，
-建议客户端模组标 `type="optional"`，服务端模组不要标。
+建议客户端模组标 `type="optional"`。服务端模组别标：yumoai 在服务端只是个节点表协调器，
+不提供你要的对话 API，标了等于逼服务器管理员多装一个没用的模组。
 
 ## 2. 最简用法
 
@@ -107,6 +109,16 @@ YumoAi.stopEngine();     // 停掉（游戏退出时也会自动收）
 
 引擎找不到模型时会用中文人话告诉你（在 HUD / 面板 / `onError` 里），不会抛异常栈。
 排查看 `logs/llama-server.log`。
+
+### 算力不一定在本机
+
+本机引擎起不来（没显卡 / 没放模型）时，请求会自动借服务器里别的玩家共享的算力，
+再不行借 `share.manualNodes` 里配的节点。对调用方**完全透明** —— 还是同一个
+`YumoAi.chat(...)`，只是 `onError` 多了两种文案：`暂无可用算力：…`（借不到）和
+`节点排队超时，换一个节点或稍后再试`（对方槽满 60 秒没响应）。借不到不会拿小模型兜底。
+
+想显示「这句话是谁的算力在跑」，读 `YumoAi.currentNodeText()`；服务端要不要参与共享
+由 `config/yumoai-server.toml` 的 `net.*` 决定，跟你的模组无关。
 
 ## 6. 默认界面
 

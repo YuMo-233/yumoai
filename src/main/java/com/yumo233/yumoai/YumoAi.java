@@ -142,12 +142,26 @@ public final class YumoAi {
                 YumoAiUi.noteFailed(friendly);
                 cb.onError(friendly);
             }
+
+            @Override
+            public void onQueueHint(String friendly) {
+                YumoAiUi.noteQueued(friendly);
+            }
         });
     }
 
     /** 有没有一轮对话正在进行。 */
     public static boolean isBusy() {
         return YumoAiUi.isBusy();
+    }
+
+    /**
+     * 「AI 跑在：本机 / 玩家X / 手动节点」这一行文案；借不到算力时是「暂无可用算力」。
+     *
+     * <p>只在客户端有意义。这句是缓存值，不会做网络探测，随便在渲染里调。</p>
+     */
+    public static String currentNodeText() {
+        return com.yumo233.yumoai.client.NodeSelector.get().current().hudText();
     }
 
     /** 清空这一局的对话历史（面板里也会跟着清干净）。 */
