@@ -49,6 +49,11 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.IntValue ENGINE_PORT;
     private static final ModConfigSpec.BooleanValue ENGINE_AUTO_START;
     private static final ModConfigSpec.ConfigValue<String> ENGINE_MODEL_FILE;
+    private static final ModConfigSpec.BooleanValue HARDWARE_PROBED;
+    private static final ModConfigSpec.IntValue HARDWARE_VRAM_TOTAL_MB;
+    private static final ModConfigSpec.ConfigValue<String> HARDWARE_SOURCE;
+    private static final ModConfigSpec.BooleanValue SHARE_ENABLED;
+    private static final ModConfigSpec.IntValue SHARE_MAX_SLOTS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -84,6 +89,35 @@ public final class YumoAiConfig {
         ENGINE_MODEL_FILE = b
                 .comment("要加载的模型文件名，留空就用 models/ 目录里第一个 .gguf")
                 .define("modelFile", "");
+
+        b.pop();
+        b.push("hardware");
+
+        HARDWARE_PROBED = b
+                .comment("是否已经探测过本机硬件",
+                        "首次启动时自动探测一次，把结果写进下面几项，然后把这项置 true。",
+                        "这项已经是 true 就不会再覆盖——想重新探测就把它改回 false 再重启。")
+                .define("probed", false);
+        HARDWARE_VRAM_TOTAL_MB = b
+                .comment("探测到的显存总量（MB），0 表示没探到")
+                .defineInRange("vramTotalMb", 0, 0, 262144);
+        HARDWARE_SOURCE = b
+                .comment("显存数字的来源，排障用",
+                        "llama-server = 引擎自带探测，最可信；nvidia-smi = 驱动工具；",
+                        "registry = 显卡驱动注册表；wmi-suspect = WMI 的 32 位字段，可能溢出；",
+                        "none = 全部探测失败，按最低档处理。")
+                .define("source", "");
+
+        b.pop();
+        b.push("share");
+
+        SHARE_ENABLED = b
+                .comment("是否把本地算力共享给别的玩家",
+                        "共享用的是同一个 llama-server 进程，不额外占显存。")
+                .define("enabled", false);
+        SHARE_MAX_SLOTS = b
+                .comment("共享时允许的并发请求数（1-4）")
+                .defineInRange("maxSlots", 1, 1, 4);
 
         b.pop();
 
@@ -140,6 +174,35 @@ public final class YumoAiConfig {
         return s == null ? "" : s.trim();
     }
 
+    /** 首次启动是否已经探测过本机硬件。 */
+    public static boolean hardwareProbed() {
+        return loaded() && HARDWARE_PROBED.get();
+    }
+
+    /** 探测到的显存总量（MB），0 表示没探到。 */
+    public static int hardwareVramTotalMb() {
+        return !loaded() ? 0 : HARDWARE_VRAM_TOTAL_MB.get();
+    }
+
+    /** 显存数字的来源，见 {@link #hardwareSource() 说明}。 */
+    public static String hardwareSource() {
+        if (!loaded()) {
+            return "";
+        }
+        String s = HARDWARE_SOURCE.get();
+        return s == null ? "" : s.trim();
+    }
+
+    /** 是否把本地算力共享给别的玩家。 */
+    public static boolean shareEnabled() {
+        return loaded() && SHARE_ENABLED.get();
+    }
+
+    /** 共享时的并发请求数上限。 */
+    public static int shareMaxSlots() {
+        return !loaded() ? 1 : SHARE_MAX_SLOTS.get();
+    }
+
     // ------------------------------------------------------------------ 写入（供配置页用）
 
     public static void setHudEnabled(boolean value) {
@@ -171,6 +234,41 @@ public final class YumoAiConfig {
 
     public static void setEngineModelFile(String value) {
         ENGINE_MODEL_FILE.set(value == null ? "" : value.trim());
+        save();
+    }
+
+    /**
+     * 把首次硬件探测的结果一次性写进配置并存盘。
+     *
+     * <p>只在 {@code hardware.probed == false} 时由启动流程调用；写完之后 probed 变 true，
+     * 玩家手改过的值重启也不会再被覆盖。</p>
+     *
+     * @param vramTotalMb     探测到的显存总量（MB）
+     * @param source          显存数字的来源
+     * @param engineAutoStart 判定出来的「自动拉起引擎」
+     * @param shareEnabled    判定出来的「共享算力」
+     * @param maxSlots        判定出来的共享并发槽
+     */
+    public static void applyHardwarePreset(int vramTotalMb, String source,
+                                           boolean engineAutoStart, boolean shareEnabled, int maxSlots) {
+        HARDWARE_VRAM_TOTAL_MB.set(Math.max(0, Math.min(262144, vramTotalMb)));
+        HARDWARE_SOURCE.set(source == null ? "" : source.trim());
+        ENGINE_AUTO_START.set(engineAutoStart);
+        SHARE_ENABLED.set(shareEnabled);
+        SHARE_MAX_SLOTS.set(Math.max(1, Math.min(4, maxSlots)));
+        HARDWARE_PROBED.set(true);
+        save();
+    }
+
+    /** 只改共享开关，给指令/设置页用。 */
+    public static void setShareEnabled(boolean value) {
+        SHARE_ENABLED.set(value);
+        save();
+    }
+
+    /** 只改共享并发槽，钳到 1-4。 */
+    public static void setShareMaxSlots(int value) {
+        SHARE_MAX_SLOTS.set(Math.max(1, Math.min(4, value)));
         save();
     }
 

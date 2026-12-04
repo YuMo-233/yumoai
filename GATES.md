@@ -225,6 +225,159 @@ Rendersystem called from wrong thread`，紧接着 `mc.screen` 上留了个 `min
   FrameTimingHud 绿字；ESC 回世界的 `c-closed-world.png`(194,189 B) 里 HUD 面板照常出现在左上。⇒ HUD 那次改动与本缺陷互不加重。
 - 另：设置页正常态截图 `c-ready.png`(210,871 B)、保存后 `c-saved.png`(211,103 B)、贴左下角验证 `c-hud-bottom-left.png`(179,693 B)。
 
+## 硬件预设门禁（Item #59）
+
+背景：分布式推理（`docs/adr/0001-distributed-inference.md`）把「要不要把本机算力共享出去」变成默认值问题——
+4B Q4_K_M 跑 8K 上下文吃 4.1–4.3 GB 显存，客户端自己还要 1–2 GB，小显存机器开了就卡。所以首次启动探一次硬件，
+按档位写默认值，探过一次就不再覆盖（手改值重启仍然保留）。
+
+档位（`HardwarePreset.decide`，纯函数，不吃 IO）：
+
+| 显存总量 | `engine.autoStart` | `share.enabled` | `share.maxSlots` |
+|---|---|---|---|
+| ≥ 8192 MB | 开 | 开 | 2 |
+| 6144–8191 MB | 开 | 开 | 1 |
+| 4096–6143 MB | 开 | 关 | 1 |
+| < 4096 MB 或探不到 | 关 | 关 | 1 |
+
+附加压条：总内存 < 12288 MB 或逻辑核 < 8 时 `share.enabled` 一律关（其余不动）。
+`wmi-suspect`（WMI 的 32 位 `AdapterRAM`，本机实测溢出成 4293918720）只许判到「自动启动开 / 共享关」这一档，绝不判共享开。
+
+探测顺序（前一步成功就停）：`llama-server --list-devices` → `nvidia-smi` → 显卡驱动注册表 `HardwareInformation.qwMemorySize`
+→ WMI `AdapterRAM`。每步独立进程、5 秒超时、任何异常只记日志，绝不抛到启动流程。
+
+| # | 怎么验 | 期望 | 结果 |
+|---|---|---|---|
+| H1 | 本机客户端里 `/yumoai hardware` | `vramTotalMb` 落在 5800–6500、`source` = `llama-server`；第一步失败时 source 必须如实降档 | ✅ `显存 6140 MB（空闲 5073 MB）`、`来源：llama-server（引擎自带探测，最可信）`；降档见下方 H6 实测原文（`nvidia-smi`） |
+| H2 | 单测 `decide()` 六类输入（8192+/6144/4096/3000/0、`wmi-suspect`） | 与档位表一致；`wmi-suspect` 永不 `shareEnabled=true` | ✅ `10 tests, 0 failures, 0 errors`（`./gradlew test`）；`wmi-suspect` 六个显存值全部 `share=false` |
+| H3 | 单测：总内存 8192 MB / 逻辑核 4 时显存给到 8 GB | 仍然 `shareEnabled=false` | ✅ 同上，`lowRamBlocksShare` 与 `lowCoresBlockShare` 两个用例 PASSED |
+| H4 | 删 `run/config/yumoai-client.toml` 后启动，进世界 | 四项与 `decide()` 一致 | ✅ 见下方「H4 实测原文」：`autoStart=true` / `enabled=false` / `maxSlots=1` / `probed=true` / `vramTotalMb=6140` / `source="llama-server"`，与本机档位（6140 < 6144 → 4096–6143 档）完全一致 |
+| H5 | 手改 `share.maxSlots=3` 后重启 | 仍是 3，不被覆盖 | ✅ 见下方「H5 实测原文」：重启后 `maxSlots = 3`、日志无「首次硬件探测」行（`probed=true` 直接短路） |
+| H6 | 把 `bin/llama-server.exe` 临时改名后启动 | 不崩不卡，启动耗时与平时差 < 2 秒；source 如实降档 | ✅ 见下方「H6 实测原文」：4 轮正常档 vs 4 轮改名档交替对照，平均差 **+1.04 秒**（http 锚点）/ **+0.95 秒**（sound 锚点）；探测段本身 0.60–2.58 秒；source 降为 `nvidia-smi` |
+| H7 | `./gradlew build`、`./gradlew runData` | 都 `BUILD SUCCESSFUL`；jar 内 `META-INF/jarjar/` 条目数与基线一致（26） | ✅ `build` `BUILD SUCCESSFUL in 950ms`；`runData` `BUILD SUCCESSFUL in 13s`（末行 `All providers took: 0 ms`）；`build/libs/yumoai-1.0.2.jar` **54,697,485 B** / sha256 `995eb650…0843` / zip 条目 **83** / `META-INF/jarjar/` **26** |
+| H8 | 原门禁不回退：A/B/C/D/E/F/G/H/I 共 9 轮 `runClient` 启动 | 无崩溃、无新 crash-report | ✅ 9 轮全部正常起停；`run/crash-reports/` 不存在（基线 0 == 结果 0）；9 份日志 `grep -ac "wrong thread"` 全为 **0**；`grep -ac "Exception\|ERROR"` 稳定在 **18–28** 行，全部是既有噪声（ApricityUI 的 `Invalid path in pack: … SKILL.md`、mixin `ClassNotFoundException`、AUI 调试器 `BindException 25321`），yumoai 自身 0 条 |
+
+### H1 + H4 + H6 探测实测原文
+
+四步探测链路（在本 worktree 下直接跑，`run/yumoai-ai/bin/llama-server.exe --list-devices` 391 ms、`nvidia-smi` 93 ms）：
+
+```
+### 1 llama-server --list-devices
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 4050 Laptop GPU (6140 MiB, 5073 MiB free)
+### 2 nvidia-smi
+6141, NVIDIA GeForce RTX 4050 Laptop GPU
+### 3 registry
+错误: 系统找不到指定的注册表值          ← 本机无 HardwareInformation.qwMemorySize，必降档
+### 4 wmic
+AdapterRAM=2147479552
+AdapterRAM=4293918720                    ← 32 位字段溢出，只能当 wmi-suspect
+```
+
+进世界后 `/yumoai hardware` 的三行（从 `latest.log` 的 `[CHAT]` 行取回，同时 `shot-A.png` 可见）：
+
+```
+[Yumo AI] 硬件：NVIDIA GeForce RTX 4050 Laptop GPU｜显存 6140 MB（空闲 5073 MB）｜内存 16077 MB｜逻辑核 20
+[Yumo AI] 来源：llama-server（引擎自带探测，最可信）
+[Yumo AI] 判定：自动启动 开，共享 关，并发槽 1｜当前配置：自动启动 开，共享 关，并发槽 1
+```
+
+首次探测日志行（`run/logs/latest.log`，删配置后重启的那一轮）：
+
+```
+[0412月2026 23:08:56.005] [modloading-sync-worker/INFO] [com.yumo233.yumoai.YumoAiMod/]:
+  [yumoai-ai] 首次硬件探测：NVIDIA GeForce RTX 4050 Laptop GPU，显存 6140 MB（空闲 5073 MB），
+  内存 16077 MB，逻辑核 20，来源 llama-server → 自动启动=true，共享=false，并发槽=1
+```
+
+### H4 实测原文
+
+删掉 `run/config/yumoai-client.toml` 后启动客户端、进世界，配置被写回（截取相关行）：
+
+```toml
+[engine]
+	port = 11434
+	autoStart = true
+	modelFile = ""
+
+[hardware]
+	probed = true
+	vramTotalMb = 6140
+	source = "llama-server"
+
+[share]
+	enabled = false
+	maxSlots = 1
+```
+
+本机显存 6140 MB < 6144，落 4096–6143 档 ⇒ `(autoStart=true, shareEnabled=false, shareSlots=1)`，与实际写入完全一致；
+总内存 16077 MB > 12288、逻辑核 20 ≥ 8，附加压条不生效。旁证：`run/yumoai-ai/models` 里没有 `.gguf`，
+`autoStart=true` 让引擎走了预期内的降级 WARN（`没找到模型文件，AI 功能已停用。…`），客户端不崩。
+
+### H5 实测原文
+
+把 `share.maxSlots` 手改成 `3` 后重启：
+
+```toml
+[hardware]
+	probed = true
+	source = "llama-server"
+
+[share]
+	enabled = false
+	maxSlots = 3
+```
+
+日志里**没有**「首次硬件探测」行（`probed=true` 短路，不重探）。`/yumoai hardware` 第三行正好把「判定值」与
+「当前配置值」并列摆出来，这条证据最直接：
+
+```
+[Yumo AI] 判定：自动启动 开，共享 关，并发槽 1｜当前配置：自动启动 开，共享 关，并发槽 3
+```
+
+### H6 实测原文
+
+把 `run/yumoai-ai/bin/llama-server.exe` 改名成 `.bak`、删配置重探，交替跑 4 轮正常档（A/D/F/H）与 4 轮改名档（C/E/G/I），
+启动锚点取 `ModLauncher running` 到 `本地 HTTP 服务已启动` / `Sound engine started`：
+
+| 轮次 | 档位 | 探测来源 | 探测段（初始化完成→首次探测） | http 锚点 | sound 锚点 |
+|---|---|---|---|---|---|
+| A | 正常 | llama-server | 1.056 s | 18.747 s | 18.260 s |
+| D | 正常 | llama-server | 2.582 s | 22.190 s | 21.763 s |
+| F | 正常 | llama-server | 0.979 s | 21.864 s | 21.458 s |
+| H | 正常 | llama-server | 0.968 s | 20.924 s | 20.479 s |
+| C | 改名 | nvidia-smi | 0.621 s | 21.376 s | 20.928 s |
+| E | 改名 | nvidia-smi | 0.835 s | 24.827 s | 24.048 s |
+| G | 改名 | nvidia-smi | 0.602 s | 21.784 s | 21.279 s |
+| I | 改名 | nvidia-smi | 0.752 s | 19.904 s | 19.513 s |
+
+- 正常档均值 20.93 s / 21.97 s（http），改名档 20.49 s / 21.44 s（sound）—— **平均差 +1.04 s（http）/ +0.95 s（sound）**。
+  单看某一对（如 A vs E）会差到 6 秒，那是机器抖动（同一时刻还有别人的客户端在跑，闸方差本身就有 ±2 秒），
+  所以用交替 8 轮的均值判定。
+- 探测段本身 0.60–2.58 秒，**改名档反而更快**（没有起 llama-server 进程）⇒ 改名不会带来额外等待。
+- 降档日志原文：
+
+```
+[0412月2026 23:19:57.085] [modloading-sync-worker/INFO] [com.yumo233.yumoai.YumoAiMod/]:
+  [yumoai-ai] 硬件探测：没有 …\run\yumoai-ai\bin\llama-server.exe，跳过 llama-server 探测
+[0412月2026 23:19:57.153] [modloading-sync-worker/INFO] [com.yumo233.yumoai.YumoAiMod/]:
+  [yumoai-ai] 首次硬件探测：NVIDIA GeForce RTX 4050 Laptop GPU，显存 6141 MB（空闲 -1 MB），
+  内存 16077 MB，逻辑核 20，来源 nvidia-smi → 自动启动=true，共享=false，并发槽=1
+```
+
+进世界后三行（`shot-G.png` 同屏）：
+
+```
+[Yumo AI] 硬件：NVIDIA GeForce RTX 4050 Laptop GPU｜显存 6141 MB｜内存 16077 MB｜逻辑核 20
+[Yumo AI] 来源：nvidia-smi（NVIDIA 驱动工具）
+[Yumo AI] 判定：自动启动 开，共享 关，并发槽 1｜当前配置：自动启动 开，共享 关，并发槽 1
+```
+
+写进配置的 `source` 也随之变成 `"nvidia-smi"`——**没有硬写 llama-server**。跑完已还原（`llama-server.exe` 10,240 B 在位）。
+单条噪声说明：B 轮出现过一次 `Failed to save chunk` + `Preparing crash report`，栈全在 `c2me$runOneChunkAutoSave`
+→ `ChunkSerializer.packOffsets`，是开发档 C2ME 的既有问题、与本次改动无关，且没落进 `run/crash-reports/`
+（只写了 `run/debug/chunk-hwB-…-server.txt`）。
+
 ## 已知边界（v1 故意不做）
 
 - 历史不落盘，重开游戏就清空（G9 就是这么设计的）
