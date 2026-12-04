@@ -117,7 +117,11 @@
 - **P4 模型默认先吐思考过程。** Qwen3.5-4B 默认会先输出一段推理再给答案，首字延迟很长且内容混着思考。启动参数用 `-rea off`（等价于请求里带 `enable_thinking=false`）关掉；自己手起引擎或换模型时同样要关。
 - **P5 `-fa` 不给值会把后一个参数吃掉。** llama.cpp 新版的 `-fa/--flash-attn` 是「可选值」参数，必须显式写 `-fa on`，否则它会把后面的 `--no-context-shift` 当成自己的值，引擎直接起不来。
 - **P6 设置页在小窗口下横向溢出。** 整页按 660×540 设计，窗口 854×480 + GUI 缩放 2 时面板被压缩，「端口」那一行右侧的「立即启动」被挤出可视区；想点它得放大窗口或调小 GUI 缩放。
-- **P7 自动化打不进字、也点不到按钮。** 脚手架的合成文本走的是游戏层的字符输入回调，合成点击直接调界面对象的点击方法 —— 页面渲染的输入框和按钮都不在那条路上，所以输入框一直显示占位文本、按钮点了没反应。按键（<kbd>Esc</kbd>、<kbd>V</kbd>）能到，因为按键会走界面对象的按键回调。要真的在面板里打字/点按钮，只能上真键盘真鼠标（往游戏窗口发字符/鼠标消息）。
+- **P7 自动化打不进字、也点不到按钮（已修，2026-12-05）。** 旧根因：脚手架的合成文本走的是游戏层的字符输入回调（`Screen#charTyped`），合成点击直接调界面对象的点击方法（`Screen#mouseClicked`）—— 页面渲染的输入框和按钮都不在那条路上，所以输入框一直显示占位文本、按钮点了没反应。按键（<kbd>Esc</kbd>、<kbd>V</kbd>）能到，因为按键会走界面对象的按键回调。
+  现做法：脚手架本来就在 `Screen` 之前留了一层 `InjectionHooks.Handler`，返回 `true` 就由模组自己接管。本模组在 `ScaffoldInputBridge`（`client/`）里用**纯反射 + 动态代理**挂上这个钩子（不写 compileOnly、不引脚手架任何类型，没装脚手架时 `Class.forName` 之前就 `ModList.get().isLoaded("aiscaffold")` 早退），真正干活的是 `YumoAiInjection`（`ui/`）：`injectText` 直接把字 `insertText` 进 `#ya-input`，**动手前先 `setSelectionRange(MAX, MAX, "none")` 把光标顶到末尾**（AUI 的 `insertText` 内部是 `value.substring(0, cursor)`，光标越界直接 `StringIndexOutOfBoundsException` 崩客户端）；`injectClick` 用 `doc.hitTest(doc.guiToDocumentPosition(...))` 自己命中，再同步成对派发 `mousedown` + `mouseup`（AUI 的 `click` 只在 `mouseup` 的后续派发里发出，且要求 `getPressedElement()` 还在）。
+  接管胶囊（`TakeoverOverlay`）不在页面 DOM 里，所以 `ScaffoldInputBridge.isTakeoverCapsule` 先按 `(guiWidth-180)/2, 6, 180×20` 判一次矩形，命中就**返回 `true` 吞掉**——既不派发给页面，也不让脚手架回落到真实鼠标路线（回落会触发 `AiControl.tryTakeover` 把控制权交给人类）。
+  验证（2026-12-05，`REPORT-item57.md`）：`POST /api/input/text` 返回 `mode:"hook"`、`openedChat:false`，输入框出现文字且两段能顺序追加；`POST /api/input/tap {"x":294,"y":180}` 点 `#ya-send` 返回 `mode:"hook"` 并发出了消息、收到助手回复；全屏 132 点扫描 + 胶囊矩形 66 点扫描后 `GET /api/control` 的 `state` 恒为 `ai`。参考截图（`docs/debug_shots/item57/`，已 gitignore）：`a4-text-injected.png` / `a4-cursor-append.png` / `a5-after-send-tap.png` / `a5-reply.png`。
+  判定方法（以后新加页面/新加注入层）：注入口的返回值是「我吃掉了」的语义，凡是界面上不属于页面 DOM 的叠层（胶囊、HUD、toast）都得先判矩形再决定吞不吞；在 AUI 里改文本一律「先把光标钉到末尾再插」，别信当前光标。
 - **P8 用指令打开设置页曾经必崩（已修，2026-12-04）。** 旧根因：脚手架的命令通道（`POST /api/clientcommand` → `ClientCommandHandler.runCommand`）在 `aiscaffold-client-flow-N` 线程池线程里跑客户端指令，`YumoAiCommands.config` 的回调里直接 `mc.setScreen(...)`，`Minecraft.setScreen` 要动 GL 状态（`BufferUploader.reset` → `VertexBuffer.unbind` → `GlStateManager._glBindVertexArray`）→ 抛 `java.lang.IllegalStateException: Rendersystem called from wrong thread`；异常发生在 `setScreen` 中途，`mc.screen` 上留了个 `minecraft` 字段还是 null 的半初始化界面，下一帧 `GameRenderer.render` → `Screen.handleDelayedNarration` → `Screen.shouldRunNarration` 读 `this.minecraft.getNarrator()` 抛 `NullPointerException` 直接 FATAL。人手敲同一条指令不崩，是因为聊天栏那条路本来就在渲染线程上。
   现做法（`YumoAiUi.java`）：新增 `runOnClientThread(Minecraft, Runnable)` —— `mc.isSameThread()` 为真就地跑，否则 `mc.execute(action)` 丢回客户端主线程队列下一帧执行；`openChat()` / `closeChat()` / `openConfigScreen(Screen)` 三个界面入口全部经它调度，回调里重新取 `Minecraft.getInstance()` 再判空。`openConfigScreen` 外面再包 try/catch(Throwable)，建页面失败时打 `[yumoai-ai] 打开设置页失败` 并把 `mc.screen` 清回 parent ——「界面上留半初始化对象」才是致命的第二击，不能再留给叙述回调。
   验证（2026-12-04，`REPORT-config-page.md` + `GATES.md` C1–C5）：走命令通道打开设置页 `screen.name` 正常变 `YumoAiConfigScreen`；`grep -ac "wrong thread" logs/latest.log` = 0；`run/crash-reports/` 无新增；页内点开关/贴角/偏移/端口都能改并保存进 `config/yumoai-client.toml`；ESC 与「关闭」按钮两条路各连开合 3 轮无崩溃。参考截图（`docs/debug_shots/`，已 gitignore）：`c-ready.png`（设置页正常）、`c-saved.png`（保存后）、`c-closed-world.png`（ESC 回世界、HUD 照常）、`c-cfg-with-hud.png`（HUD 开着时开设置页，HUD 不叠在页上）。
@@ -133,16 +137,17 @@
 
 通用判定见使用方 `common_debug.md`。本模组特有：
 
-1. 点「发送」没反应 → 先确认是不是合成点击（§5-P7）。换真鼠标，或直接按回车。
-2. 输入框打了字不显示 → 合成文本进不去（§5-P7），换真键盘。
-3. 面板开着、发出去了一直不动 → `/yumoai status` 看引擎；未启动就 `/yumoai on`，等到日志出现 `listening on`。
-4. 引擎一直「启动中」不转「就绪」 → 看 `logs/llama-server.log` 末尾；常见是参数被吃掉（§5-P5）、端口全占、显存不够（4B Q4 约占 2.7 GB）。
-5. 客户端曾经崩在打开设置页 → 就是 §5-P8，**已经修好**（2026-12-04）。命令通道与模组列表两条路现在都能开；万一又崩，先看是不是又有人绕开 `YumoAiUi.runOnClientThread` 直接 `setScreen`。
-6. 「HUD 打开了但看不见」 → 先看是不是开着界面（面板 / 背包 / 暂停）：平面文档只在没有界面时画，属正常；确实在世界里也看不见 → §5-P3。
+1. 点「发送」没反应 → 先看 `POST /api/input/tap` 的返回是不是 `mode:"hook"`。不是 `hook`，说明桥接没挂上（没装脚手架、或装的是旧版没有 `InjectionHooks` 的 jar），看日志有没有 `[yumoai] 已接上脚手架的合成输入钩子`；是 `hook` 却没反应，才是页面里那个按钮本身的问题（§5-P7）。
+2. 输入框打了字不显示 → 同上先看 `mode`；`hook` 还不显示就去查 `#ya-input` 的元素 id 有没有改（§5-P7）。
+3. 点一下就变成「人类接管」→ 点到了顶部那条胶囊，或者桥接没吃住胶囊矩形（§5-P7）。
+4. 面板开着、发出去了一直不动 → `/yumoai status` 看引擎；未启动就 `/yumoai on`，等到日志出现 `listening on`。
+5. 引擎一直「启动中」不转「就绪」 → 看 `logs/llama-server.log` 末尾；常见是参数被吃掉（§5-P5）、端口全占、显存不够（4B Q4 约占 2.7 GB）。
+6. 客户端曾经崩在打开设置页 → 就是 §5-P8，**已经修好**（2026-12-04）。命令通道与模组列表两条路现在都能开；万一又崩，先看是不是又有人绕开 `YumoAiUi.runOnClientThread` 直接 `setScreen`。
+7. 「HUD 打开了但看不见」 → 先看是不是开着界面（面板 / 背包 / 暂停）：平面文档只在没有界面时画，属正常；确实在世界里也看不见 → §5-P3。
 
 ## 7. 缺口（还没验的）
 
-- [ ] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（本轮采样时引擎端口被别的实例占着，没起自己的引擎，所以对话链路未验）。
+- [x] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（2026-12-05 已验：`REPORT-item57.md`，yumoai 自己的引擎在 `gameDir/yumoai-ai` 起在 11434，模型 `Qwen3.5-4B-Q4_K_M.gguf`，首字约 3 分钟是模型加载不是链路问题）。
 - [ ] 换端口 / 换模型后点「立即启动」的重启流程（停旧进程、起新进程、状态回到「就绪」）。
 - [x] HUD 修好后补真实锚点采样与截图。（2026-12-04 已完成，见 §5-P3 与 `docs/debug_shots/`）
 - [ ] 英文界面下的设置页文本（目前只采样了中文）。
