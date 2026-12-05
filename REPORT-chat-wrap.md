@@ -1,6 +1,6 @@
 # Item 换行 / Item 70 交付报告
 
-**提交**：`89b280b`（代码 + 证据），本报告单独一个提交。
+**提交**：`89b280b`（换行 / Esc / 加粗的代码 + 证据）、`a182529`（本报告初版）、`b544ece`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）。分支 `YuMo-233/aui-inject`，未 push、未开 PR。
 **分支**：`YuMo-233/aui-inject`（worktree `C:/Users/Administrator/orca/workspaces/yumoai/aui-inject`）。未 push、未开 PR。
 **jar**：`build/libs/yumoai-1.0.2.jar`，54,708,100 字节；`META-INF/jarjar/` 26 个条目（基线未变）。
 
