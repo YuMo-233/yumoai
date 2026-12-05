@@ -598,6 +598,136 @@ AI 跑在：本机｜按 V 说话
 3. `ManualNode.parse` 用无限 `split("\\|")` 把 `文件名|字节数|哈希` 的 modelId 切碎 → 手动节点永远匹配不上。
    改成 `split("\\|", 3)`。
 
+## 节点失效切换门禁（Item #66）
+
+工单：`specs/yumoai-node-failover.md`。报告：`REPORT-item66.md`。
+一句话：借来的节点进程被 kill 时，客户端几秒内换到下一个可用节点，不再干等 60 秒。
+
+### 做了什么（实现摘要）
+
+| 项 | 改动 |
+|---|---|
+| 超时分档 | `QUEUE_TIMEOUT_MS`（60s，存量排队上限）保持不变；新增 `QUEUE_DEADLINE_MS = QUEUE_TIMEOUT_MS`（别名，给新代码读）、`NODE_DEAD_MS = 6_000`（首字超时）、`NODE_DOWN_MS = 15_000`（判死冷却）、`FAILOVER_MAX = 1`（最多换 1 个节点） |
+| 判死表 | `NodeSelector.markNodeDown(baseUrl, reason)` + `isDown/downReason`；选点（static `pick` 与实例 `pick`）跳过判死节点；`clearCurrent()` 时一并清空 |
+| 判死原因上界面 | `NodeStatus` 加 `nodeDownReason` 字段，`hudText()` 在 NONE 时显示「暂无可用算力（节点已下线：xxx）」；`queueText` 双参版在 `NODE_DEAD_MS` 后给出「节点已下线：xxx」 |
+| 首字看门狗 | `YumoAiClient.firstByteWatch(...)`：读流仍在**当前线程**（不许另起线程读流），`scheduleWithFixedDelay(200ms, 250ms)` 检查 idle；到点先 `probeNow(baseUrl)`，通 → 重置计时继续等排队（不误杀槽满），不通 → 记死因 + `stream.close()` + `reader.interrupt()`；ses 存 `DOGS`，`finally { purgeWatchers(id) }` 回收 |
+| 换节点 | `run(...)` 改成 while 换节点循环，`attempt(...)` 返回 `Dead(reason)` 就 `markNodeDown` + `resolveBorrow()` 重试；本机判死不换节点、只报原文案；换不到就 `NO_CAPACITY_FAILOVER`，**绝不回退本机** |
+
+### N12 单测 · 判死表与选点
+
+`src/test/java/com/yumo233/yumoai/client/NodeFailoverTest.java`（13 例）。用 `setHealth` 注入假探测器、`setClock` 控时，不碰真网络：
+
+```
+CHECK: ./gradlew test --offline --rerun-tasks --tests 'com.yumo233.yumoai.client.NodeFailoverTest'
+EXPECT: BUILD SUCCESSFUL，13 例全 PASSED，0 failures / 0 errors
+CWD: .
+```
+
+实测输出（`build/test-results/test/TEST-com.yumo233.yumoai.client.NodeFailoverTest.xml`，13 例 0 failure）：
+
+```
+N12：判死会清掉 rtt 缓存，选点重新探活而不是拿旧结果
+N12：markNodeDown 的坏参数不写表、不炸
+N12：FAILOVER_MAX 是 1，一轮最多再换一个节点
+N13：节点探不通时 6 秒就报「节点已下线」，不再骗人说排队中
+N12：判死表按 baseUrl 记账，别的节点不受牵连
+N12：退世界清缓存时判死表一起清空
+N13：节点活着只是排队，文案和存量完全一致（5 秒排队中 / 60 秒超时）
+N13：60 秒排队上限沿用 QUEUE_TIMEOUT_MS，没有偷偷改小
+N12：原因留空时兜底成「连接被重置」，界面不显示空白
+N12：判死期内的节点即使探得通也不选（防止同一条坏连接反复被挑中）
+N12：判死的节点在冷却期内被选点跳过，换到下一个
+N12：冷却期默认 15 秒，过期自动恢复并重新探测
+N12：全灭时选点返回 NONE，并把下线原因带给界面
+→ 13 PASSED / 0 FAILED
+```
+
+| # | 用例 | 断言要点 |
+|---|---|---|
+| 1 | `deadNodeIsSkipped` | A 被判死后 `pick` 落到 B；B 也死才 NONE |
+| 2 | `markDownInvalidatesRttCache` | 判死顺手清掉该 url 的 rtt 缓存，不再拿旧「还活着」 |
+| 3 | `downExpiresAfterCoolDown` | 14_999ms 仍跳过，+2ms 后 A 夺回最低 rtt |
+| 4 | `allDownReportsReason` | 全灭 → `hudText() == "暂无可用算力（节点已下线：连接被重置）"` |
+| 5 | `downIsPerNode` | 判死只影响被判的那条 |
+| 6 | `clearCurrentWipesDownTable` | 退世界清判死表，免误判下一局 |
+| 7 | `markDownIgnoresBlankUrl` | 空 url 直接 return，不写脏数据 |
+| 8 | `markDownFillsDefaultReason` | 空原因兜底「连接被重置」 |
+| 9 | `failoverMaxIsOne` | `canFailover(0,true)=true`、`canFailover(1,true)=false` |
+| 10 | `deadNodeTextAfterSixSeconds` | 6_000ms 后给「节点已下线：连接被重置」 |
+| 11 | `aliveNodeKeepsLegacyText` | 5_999ms 前仍是「节点忙，排队中」 |
+| 12 | `queueDeadlineUnchanged` | 60s 排队超时文案没被改 |
+| 13 | `downBeatsHealthyProbe` | 就算 probe 通，判死期内也不选（rtt 缓存失效点） |
+
+### N13 单测 · 排队文案两档不互相污染
+
+`NodeFailoverTest` 内（`deadNodeTextAfterSixSeconds` / `aliveNodeKeepsLegacyText` / `queueDeadlineUnchanged`）：
+60 秒**前**的排队语义完全没变（存量断言 `queueText(0)=null`、`queueText(4_999)=null`、`queueText(5_000)="节点忙，排队中"`、`queueText(60_000)="节点排队超时…"` 全绿）；
+双参版只在 `reason != null && elapsed >= NODE_DEAD_MS` 时给判死文案，reason 为 null 时逐字回落单参版。
+
+### N14 单测 · 超时档
+
+`src/test/java/com/yumo233/yumoai/core/NodeTimeoutTierTest.java`（4 例）：
+`timeoutSeconds` 本机 30 / 远端 60 不变；两档不等且远端档 `== QUEUE_DEADLINE_MS/1000`；
+`NODE_DEAD_MS < QUEUE_DEADLINE_MS/4`（首字超时必须在 15 秒内，否则「几秒内换节点」不成立）。
+
+```
+CHECK: ./gradlew test --offline --rerun-tasks --tests 'com.yumo233.yumoai.core.NodeTimeoutTierTest'
+EXPECT: BUILD SUCCESSFUL，4 例全 PASSED
+CWD: .
+```
+
+实测输出（`build/test-results/test/TEST-com.yumo233.yumoai.core.NodeTimeoutTierTest.xml`）：
+
+```
+N14：本机仍是 30 秒档，没有被首字超时改动
+N14：首字超时比排队上限小得多，才能几秒内换节点而不是干等
+N14：两档确实不同，而且都是整秒
+N14：借来的节点（远端 / 手动）仍是 60 秒排队上限
+→ 4 PASSED / 0 FAILED
+```
+
+### 单测汇总
+
+```
+./gradlew test --offline --rerun-tasks
+→ tests 73, skipped 4, failures 0, errors 0
+```
+
+73 = 基线 56 + `NodeFailoverTest` 13 + `NodeTimeoutTierTest` 4；skipped 4 仍是 `ManualNodeE2ETest`（需 `YUMOAI_E2E_MODEL`）。
+
+### N15 真机实测（必须项）
+
+```
+CHECK: mcgate acquire -Holder item66 -Kind visual -Hold 30 -Timeout 90
+       ./gradlew runClient（两节点：25616 GPU / 25617 CPU，均为 manualNodes 借来的节点）
+       发一条消息后 taskkill 当前节点 → 读 run/logs/latest.log
+EXPECT: 出现「已下线（连接被重置），换到 手动节点（…）」，新节点把这条消息正常回完；
+        两节点全 kill 时报「暂无可用算力：借你的节点已下线，也没有别的模型一致的节点能换。」
+CWD: .
+```
+
+见 [`REPORT-item66.md`](REPORT-item66.md) 第 3 节完整过程与日志原文。三个场景的实测结论：
+
+| 场景 | 判死方式 | 切换耗时 | 结果 |
+|---|---|---|---|
+| 当前节点进程被 kill（RST） | `已下线（连接被重置）` | **141 ms**（另一次 422 ms） | ✅ 换到另一节点并正常回完 |
+| 两个节点全 kill | `已下线（连接被拒绝），没有可换的节点` | **14 ms**（另一次 65 ms） | ✅ 报「暂无可用算力」，不回退本机 |
+| 节点进程被挂起（TCP 通但不响应） | `首字超时 6222 ms 且探活不通，判为节点已下线` | 判死 **6.2 s**，总耗时约 **40 s** | ⚠️ 见下方边界 |
+
+kill 场景与全灭场景各留了一张截图：`run/screenshots/item66-n15-b-kill-switched.png`（222,910 B）、`run/screenshots/item66-n15-c-nocapacity.png`（221,606 B），另加基线 `item66-n15-a-baseline.png`（209,152 B），都是 854×480；像素统计见 REPORT 第 3.5 节（`run/` 是 gitignore 目录，PNG 不入库）。
+
+- kill 场景走的是「连接被重置」这条信号，不到 1 秒就切完，远在工单要求的 10 秒内；
+- 全灭场景直接报 `暂无可用算力：借你的节点已下线，也没有别的模型一致的节点能换。`，**没有**回退本机，也没有干等 60 秒；
+- 本机档 30 秒文案与换节点行为未受影响（本机判死只报错，不换节点）；
+- 假死场景看门狗 6.2 秒判定准确，但底层 HTTP 还卡在「等响应头」，总耗时约 40 秒不达「10 秒内切换」——属已知限制，取舍理由见 REPORT 第 5 节。
+
+### 没做到的 / 边界
+
+- 首字看门狗覆盖「连接在，但一个 SSE 事件都不来」的两类成因：进程已死（探活立刻不通）与进程假死（探活也不通，如被挂起的机器）。**纯排队**（进程健康、槽满）会被正确判定为「还活着」，继续等 60 秒排队上限，不会被 6 秒误杀。
+- **假死场景的已知限制**：看门狗在 6.2 秒内能准确判死，但如果此时流式调用还卡在「等响应头」（`createStreaming` 尚未返回、拿不到 `StreamResponse`），`stream.close()` 落空，聊天线程要等对端恢复或底层超时才退出，实测总耗时约 40 秒。kill 发 RST 的场景不受影响（141–422 ms）。详见 REPORT 第 5 节。
+- 看门狗在读循环外另起 `scheduleWithFixedDelay`，但**读流本身仍在客户端那条 `yumoai-ai-chat` 线程上**，满足「不许另起线程读流」。
+- `NODE_DEAD_MS` 默认取 6 秒：比 5 秒排队提示晚 1 秒，让「排队中」和「已下线」在时间线上不打架。
+
 ## 合成输入桥接门禁（Item #57）
 
 脚手架（`aiscaffold`）的 `POST /api/input/text` 与 `POST /api/input/tap` 要能打进 yumoai 自己的 AUI 对话面板。

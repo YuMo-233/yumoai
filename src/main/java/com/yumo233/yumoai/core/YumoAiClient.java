@@ -322,19 +322,78 @@ public final class YumoAiClient {
 
     /** 借不到算力时的统一文案。 */
     public static final String NO_CAPACITY = "暂无可用算力：本机引擎起不来，服务器里也没有模型一致的节点在共享。";
+    /** 换节点也换不到时的统一文案。 */
+    public static final String NO_CAPACITY_FAILOVER =
+            "暂无可用算力：借你的节点已下线，也没有别的模型一致的节点能换。";
     /** 排队超时的统一文案。 */
     public static final String NODE_TIMEOUT = "节点排队超时，换一个节点或稍后再试";
 
+    /**
+     * 一轮请求的结局。{@code null} 表示已经收尾（成功 / 报错 / 取消），不用再换节点；
+     * 非 {@code null} 表示这个节点死了，里面是给判死表和界面的原因。
+     */
+    private record Dead(String reason) {
+    }
+
+    /**
+     * 跑完一轮：节点死了就判死并换一个（最多 {@link NodeSelector#FAILOVER_MAX} 个）。
+     *
+     * <p>全灭时直接报「暂无可用算力」，绝不回退本机——模型标识对不上还假装在跑，
+     * 比报错更坑（ADR 0001）。</p>
+     */
     private static void run(long id, String userMessage, NodeStatus node, Listener listener) {
         // 这一轮从进门到出门都算「引擎有活干」，空闲自动停不许插队。
+        // 换节点也在同一次 beginRequest 里：整轮请求只算一次占用。
         YumoAiRuntime.beginRequest();
         try {
+            NodeStatus current = node;
+            int switched = 0;
+            while (true) {
+                Dead dead = attempt(id, userMessage, current, listener);
+                if (dead == null) {
+                    return;
+                }
             if (isCancelled(id)) {
                 return;
             }
+            // 首字看门狗是靠 interrupt 打断读流的；中断位不清掉，下面的探活会被
+            // HttpClient.send 立即打断，所有候选都拿 -1，活着的节点也会被误判成下线。
+            Thread.interrupted();
+            if (current.source() == NodeStatus.Source.LOCAL) {
+                // 本机的 30 秒档保持存量行为：不换节点、不改文案。
+                onClient(() -> listener.onError(dead.reason()));
+                return;
+            }
+            // 判死：15 秒内选点跳过它，并把 rtt 缓存清掉让它下次重探。
+            NodeSelector.get().markNodeDown(current.baseUrl(), dead.reason());
+            NodeStatus next = resolveBorrow();
+            YumoAiMod.LOGGER.info("[yumoai-ai] 换节点候选：{}（可用={}，modelId={}，手动节点数={}）",
+                    next.describe(), next.available(), YumoAiRuntime.modelIdentity(), manualNodes().size());
+            boolean sameNode = next.baseUrl() != null && next.baseUrl().equals(current.baseUrl());
+            if (sameNode || !NodeSelector.canFailover(switched, next.available())) {
+                YumoAiMod.LOGGER.warn("[yumoai-ai] {} 已下线（{}），没有可换的节点", current.describe(), dead.reason());
+                onClient(() -> listener.onError(NO_CAPACITY_FAILOVER));
+                return;
+            }
+            switched++;
+            YumoAiMod.LOGGER.warn("[yumoai-ai] {} 已下线（{}），换到 {}", current.describe(), dead.reason(), next.describe());
+            current = next;
+            }
+        } finally {
+            // 换节点、报错、取消、成功都从这里出去，占用计数必须成对归还。
+            YumoAiRuntime.endRequest();
+        }
+    }
+
+    /** 跑一次；返回 {@code null} 表示这轮已经结束（含取消）。 */
+    private static Dead attempt(long id, String userMessage, NodeStatus node, Listener listener) {
+        try {
+            if (isCancelled(id)) {
+                return null;
+            }
             if (node == null || !node.available()) {
                 onClient(() -> listener.onError(NO_CAPACITY));
-                return;
+                return null;
             }
             // 远端节点可能槽满排队：5 秒还没出字就切文案，60 秒由读超时兜底。
             java.util.concurrent.ScheduledExecutorService queueWatch = queueWatcher(id, node, listener);
@@ -349,7 +408,7 @@ public final class YumoAiClient {
             if (messages.isEmpty()) {
                 stopWatcher(queueWatch);
                 onClient(() -> listener.onError("还没有可以发送的内容。"));
-                return;
+                return null;
             }
 
             MessageCreateParams params = MessageCreateParams.builder()
@@ -367,14 +426,27 @@ public final class YumoAiClient {
             // lambda 里要用，所以放进数组（不能是可变局部变量）。
             boolean[] truncated = { false };
 
+            // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了。
+            // 读流仍然是本线程在跑（不另起线程读流），看门狗只负责 close + interrupt。
+            java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            firstByteWatch(id, node, streamRef);
+
             try (StreamResponse<RawMessageStreamEvent> stream =
                          client(node.baseUrl(), node.apiKey(), timeoutSeconds(node))
                                  .messages().createStreaming(params)) {
+                streamRef.set(stream);
                 for (RawMessageStreamEvent event : stream) {
                     if (isCancelled(id)) {
                         YumoAiMod.LOGGER.info("[yumoai-ai] 本轮已取消，丢弃剩余增量");
-                        return;
+                        return null;
                     }
+                    String killed = FIRST_BYTE_REASON.get();
+                    if (killed != null) {
+                        // 看门狗已经判死并 close 了流，别再往下读。
+                        return new Dead(killed);
+                    }
+                    FIRST_BYTE_AT.set(System.nanoTime());
                     if (event.isContentBlockDelta()) {
                         RawContentBlockDeltaEvent deltaEvent = event.asContentBlockDelta();
                         RawContentBlockDelta delta = deltaEvent.delta();
@@ -398,27 +470,47 @@ public final class YumoAiClient {
             }
 
             if (isCancelled(id)) {
-                return;
+                return null;
             }
             String full = acc.toString();
             boolean cut = truncated[0];
             onClient(() -> listener.onDone(full, cut));
+            return null;
         } catch (AnthropicServiceException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 服务端返回错误 {}：{}", e.statusCode(), e.getMessage());
             String msg = serviceMessage(e.statusCode(), e.getMessage());
             onClient(() -> listener.onError(msg));
+            return null;
         } catch (AnthropicIoException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 网络错误", e);
+            String killed = FIRST_BYTE_REASON.get();
+            if (killed != null) {
+                return new Dead(killed);
+            }
+            if (isCancelled(id)) {
+                return null;
+            }
             String msg = isTimeout(e) ? NODE_TIMEOUT : ioMessage(node);
-            onClient(() -> listener.onError(msg));
+            if (node.source() == NodeStatus.Source.LOCAL) {
+                onClient(() -> listener.onError(msg));
+                return null;
+            }
+            // 远端连不上 / 被重置 / 超时：这个节点就是死了，判死 + 换。
+            return new Dead(isTimeout(e) ? "响应超时" : ioReason(e));
         } catch (AnthropicException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 调用失败", e);
             String msg = "调用模型失败：" + brief(e);
             onClient(() -> listener.onError(msg));
+            return null;
         } catch (Throwable t) {
             YumoAiMod.LOGGER.error("[yumoai-ai] 未预期的错误", t);
+            String killed = FIRST_BYTE_REASON.get();
+            if (killed != null && node.source() != NodeStatus.Source.LOCAL) {
+                return new Dead(killed);
+            }
             String msg = "AI 出了点问题：" + brief(t);
             onClient(() -> listener.onError(msg));
+            return null;
         } finally {
             // 走到这里这轮就结束了，排队计时器必须停，否则会一直往后叫。
             purgeWatchers(id);
@@ -426,8 +518,102 @@ public final class YumoAiClient {
         }
     }
 
+    // ------------------------------------------------------------------ 首字看门狗
+
+    /** 看门狗最近一次「收到事件」的纳秒时刻。 */
+    private static final java.util.concurrent.atomic.AtomicLong FIRST_BYTE_AT =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** 看门狗判死原因；非 null 表示这一轮已经判死。 */
+    private static final java.util.concurrent.atomic.AtomicReference<String> FIRST_BYTE_REASON =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    /**
+     * 远端节点的首字看门狗：{@link NodeSelector#NODE_DEAD_MS} 内一个 SSE 事件都没回来时，
+     * 先探一次活——
+     *
+     * <ul>
+     *   <li>探不通（进程没了）→ 判死，{@code stream.close()} + interrupt 读线程，立刻换节点；</li>
+     *   <li>探得通（槽满排队）→ 不杀，继续等 60 秒的排队上限。</li>
+     * </ul>
+     *
+     * <p>本机节点没有这一档（30 秒档不动）。读流始终在当前线程，这里只负责 close 和 interrupt。
+     * 返回的线程池由 {@link #purgeWatchers} 回收。</p>
+     */
+    private static java.util.concurrent.ScheduledExecutorService firstByteWatch(
+            long id, NodeStatus node,
+            java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef) {
+        // 每一轮都要清干净，否则上一轮留下的判死原因会误伤这一轮。
+        FIRST_BYTE_REASON.set(null);
+        FIRST_BYTE_AT.set(System.nanoTime());
+        if (node == null || node.source() == NodeStatus.Source.LOCAL
+                || node.source() == NodeStatus.Source.NONE) {
+            return null;
+        }
+        final Thread reader = Thread.currentThread();
+        java.util.concurrent.ScheduledExecutorService ses =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "yumoai-ai-first-byte-watch");
+                    t.setDaemon(true);
+                    return t;
+                });
+        ses.scheduleWithFixedDelay(() -> {
+            if (isCancelled(id) || FIRST_BYTE_REASON.get() != null) {
+                ses.shutdownNow();
+                return;
+            }
+            long idleMs = (System.nanoTime() - FIRST_BYTE_AT.get()) / 1_000_000L;
+            if (idleMs < NodeSelector.NODE_DEAD_MS) {
+                return;
+            }
+            long rtt = NodeSelector.get().probeNow(node.baseUrl());
+            if (rtt >= 0) {
+                // 还活着，只是槽满不吐字：不杀，继续等排队上限。
+                FIRST_BYTE_AT.set(System.nanoTime());
+                return;
+            }
+            if (!FIRST_BYTE_REASON.compareAndSet(null, "节点进程无响应")) {
+                return;
+            }
+            YumoAiMod.LOGGER.warn("[yumoai-ai] {} 首字超时 {} ms 且探活不通，判为节点已下线",
+                    node.describe(), idleMs);
+            StreamResponse<RawMessageStreamEvent> stream = streamRef.get();
+            if (stream != null) {
+                try {
+                    stream.close();
+                } catch (RuntimeException ignored) {
+                    // 关不掉就靠 interrupt / 总超时兜底。
+                }
+            }
+            reader.interrupt();
+        }, 200L, 250L, java.util.concurrent.TimeUnit.MILLISECONDS);
+        DOGS.put(id, ses);
+        return ses;
+    }
+
+    /** 连接类错误的短原因，进判死表和界面。 */
+    private static String ioReason(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String m = t.getMessage();
+            if (m == null) {
+                continue;
+            }
+            String low = m.toLowerCase(java.util.Locale.ROOT);
+            if (low.contains("reset")) {
+                return "连接被重置";
+            }
+            if (low.contains("refused")) {
+                return "连接被拒绝";
+            }
+            if (low.contains("closed")) {
+                return "连接已断开";
+            }
+        }
+        return "连接被重置";
+    }
+
+
     /** 超时档：本机 30 秒（存量行为），远端按工单 60 秒（槽满排队的上限）。 */
-    private static int timeoutSeconds(NodeStatus node) {
+    static int timeoutSeconds(NodeStatus node) {
         return node.source() == NodeStatus.Source.LOCAL ? 30 : (int) (NodeSelector.QUEUE_TIMEOUT_MS / 1000L);
     }
 
@@ -460,6 +646,10 @@ public final class YumoAiClient {
     private static final java.util.Map<Long, java.util.concurrent.ScheduledExecutorService> WATCHERS =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** 存活的首字看门狗，跟排队计时器分开存（同一个请求号下两者共存）。 */
+    private static final java.util.Map<Long, java.util.concurrent.ScheduledExecutorService> DOGS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     /**
      * 5 秒没出字就把界面切成「节点忙，排队中」。只对远端节点开，本机不排队。
      *
@@ -481,7 +671,8 @@ public final class YumoAiClient {
             if (isCancelled(id)) {
                 return;
             }
-            String text = NodeSelector.queueText(NodeSelector.QUEUE_HINT_MS);
+            String down = NodeSelector.get().downReason(node.baseUrl());
+            String text = NodeSelector.queueText(NodeSelector.QUEUE_HINT_MS, down);
             if (text != null) {
                 onClient(() -> listener.onQueueHint(text));
             }
@@ -501,8 +692,19 @@ public final class YumoAiClient {
         if (ses != null) {
             ses.shutdownNow();
         }
+        java.util.concurrent.ScheduledExecutorService dog = DOGS.remove(id);
+        if (dog != null) {
+            dog.shutdownNow();
+        }
         // 顶掉旧一轮时旧 id 的计时器就没人回收了，顺手清一遍。
         WATCHERS.entrySet().removeIf(e -> {
+            if (e.getKey() != activeId) {
+                e.getValue().shutdownNow();
+                return true;
+            }
+            return false;
+        });
+        DOGS.entrySet().removeIf(e -> {
             if (e.getKey() != activeId) {
                 e.getValue().shutdownNow();
                 return true;
