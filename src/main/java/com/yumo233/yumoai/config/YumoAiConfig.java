@@ -50,6 +50,7 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.IntValue ENGINE_PORT;
     private static final ModConfigSpec.BooleanValue ENGINE_AUTO_START;
     private static final ModConfigSpec.ConfigValue<String> ENGINE_MODEL_FILE;
+    private static final ModConfigSpec.IntValue ENGINE_IDLE_MINUTES;
     private static final ModConfigSpec.BooleanValue HARDWARE_PROBED;
     private static final ModConfigSpec.IntValue HARDWARE_VRAM_TOTAL_MB;
     private static final ModConfigSpec.ConfigValue<String> HARDWARE_SOURCE;
@@ -91,6 +92,10 @@ public final class YumoAiConfig {
         ENGINE_MODEL_FILE = b
                 .comment("要加载的模型文件名，留空就用 models/ 目录里第一个 .gguf")
                 .define("modelFile", "");
+        ENGINE_IDLE_MINUTES = b
+                .comment("引擎空闲多少分钟自动停：超过这个时间没有对话请求就关掉 llama-server",
+                        "下次发消息、按 V 或 /yumoai on 时会自动重启，0 = 不自动停（一直常驻）")
+                .defineInRange("idleMinutes", 10, 0, 1440);
 
         b.pop();
         b.push("hardware");
@@ -180,6 +185,11 @@ public final class YumoAiConfig {
         }
         String s = ENGINE_MODEL_FILE.get();
         return s == null ? "" : s.trim();
+    }
+
+    /** 引擎空闲自动停的分钟数，0 表示不自动停。 */
+    public static int engineIdleMinutes() {
+        return !loaded() ? 10 : ENGINE_IDLE_MINUTES.get();
     }
 
     /** 首次启动是否已经探测过本机硬件。 */

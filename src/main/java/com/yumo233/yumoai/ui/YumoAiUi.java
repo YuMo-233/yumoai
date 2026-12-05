@@ -133,6 +133,9 @@ public final class YumoAiUi {
 
     /** 客户端每 tick：HUD 刷新、自动起引擎、按键、延迟焦点/滚动。 */
     public static void onClientTick(ClientTickEvent.Post event) {
+        // 引擎空闲自动停：放最前面，连标题屏（mc == null 的极早期）也能查。
+        YumoAiRuntime.tickIdle();
+
         Minecraft mc = Minecraft.getInstance();
         if (mc == null) {
             return;
@@ -311,6 +314,8 @@ public final class YumoAiUi {
         if (mc == null) {
             return;
         }
+        // 引擎被空闲自动停过：一按 V 就顺手重新拉起，别等打字发出去才转圈。
+        YumoAiRuntime.wakeIfIdleStopped();
         runOnClientThread(mc, () -> {
             Minecraft client = Minecraft.getInstance();
             if (client == null || client.screen instanceof ChatScreen) {
@@ -588,11 +593,22 @@ public final class YumoAiUi {
     private static String hudHint() {
         NodeStatus node = NodeSelector.get().current();
         String where = node.hudText();
-        if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && node.source() == NodeStatus.Source.NONE) {
+        YumoAiRuntime.State state = YumoAiRuntime.state();
+        // 引擎自己的三种状态优先：启动中 / 空闲已停 / 就绪。
+        if (state == YumoAiRuntime.State.STARTING) {
+            return "引擎：启动中";
+        }
+        if (state == YumoAiRuntime.State.STOPPED && YumoAiRuntime.idleStopped()) {
+            return "引擎：空闲已停";
+        }
+        if (state != YumoAiRuntime.State.READY && node.source() == NodeStatus.Source.NONE) {
             return "引擎：" + YumoAiRuntime.stateText();
         }
         if (busy) {
             return "AI 正在想…｜" + where;
+        }
+        if (state == YumoAiRuntime.State.READY && node.source() == NodeStatus.Source.LOCAL) {
+            return "引擎：就绪｜按 V 说话";
         }
         return where + "｜按 V 说话";
     }
