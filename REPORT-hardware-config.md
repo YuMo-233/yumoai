@@ -195,3 +195,49 @@ NullPointerException: 0
 - `YumoAiHardwareConfig` 的写盘失败（文件存在但只读、或运行中目录变只读）会在 `save()` 里被捕获并打一条 warn，内存值仍生效，游戏继续跑，见 H6。
 - 文件完全读不出来、或文件不存在且配置目录建不出时，客户端初始化会跳过注册，六项全按默认值跑，同样不崩。唯一兜不住的是「文件存在且可读、但内容不合法且不可写」：NeoForge 的加载器纠正内容时要在自己的代码里写盘，异常发生在 mod 代码之前，mod 层没有拦截点。正常玩家的配置目录不会处于这种状态。
 - H6 按工单建议用「文件设成只读」实测；整个 `config` 目录 ACL 只读且文件不存在的情况，由上面的注册前检查跳过，不会走到 FML 抛异常那一步。
+
+## 补跑步骤（拿到 visual 槽后照做，端口 25620）
+
+前置：`mcgate status` 显示 0 个客户端且空闲内存 ≥3.5GB；`run/config/` 里只保留 `yumoai-server.toml`（`yumoai-client.toml`、`yumoai-hardware.toml` 按各步要求增删）。
+
+```
+# H2 首次生成
+rm -f run/config/yumoai-hardware.toml run/config/yumoai-client.toml
+./gradlew runClient --console=plain --args="--quickPlaySingleplayer hwtest"
+# 看 run/client.log（或 gradle 输出）里的 `[yumoai-ai] 首次硬件探测：…`，
+# 再 cat run/config/yumoai-hardware.toml（应 probed=true, vramTotalMb=6141,
+# source="nvidia-smi", engineAutoStart=true, shareEnabled=false, shareMaxSlots=1）
+
+# H7 设置页写入：进世界后 POST /api/clientcommand {"command":"/yumoai config"}
+# 从 run/client.log 的 `布局(config)：…` 取 #ya-autostart / #ya-save 的 gui 坐标，
+# atap 点开关再点保存；然后 grep -n "share.enabled\|autoStart\|maxSlots" run/config/yumoai-client.toml 应为空，
+# yumoai-hardware.toml 的 engineAutoStart 翻转。
+
+# H3 主配置不被动：见下文 prep-h3 等价脚本，删掉 hardware 文件后重启
+python - <<'PY'
+import pathlib, re
+p = pathlib.Path("run/config/yumoai-client.toml")
+t = p.read_text(encoding="utf-8")
+t = re.sub(r"^port = \d+$", "port = 11999", t, flags=re.M)
+t += "\n[engine]\nautoStart = true\n\n[share]\nenabled = true\nmaxSlots = 3\n\n[hardware]\nprobed = true\nvramTotalMb = 9999\nsource = \"hand\"\n"
+p.write_text(t, encoding="utf-8")
+PY
+rm -f run/config/yumoai-hardware.toml
+./gradlew runClient --args="--quickPlaySingleplayer hwtest"
+# 期望：engine.port 仍是 11999；[hardware]/engine.autoStart/share.* 消失；
+# 玩家设置（hud、modelFile、dir、idleMinutes、manualNodes）原样；hardware 文件重新生成。
+
+# H4 手改不被覆盖：把 yumoai-hardware.toml 的 engineAutoStart 改成 false、probed 保持 true，重启
+# → 文件原样不变，日志无 `首次硬件探测`。
+
+# H5 坏文件：printf 'probed = \n' > run/config/yumoai-hardware.toml，重启
+# → 客户端进游戏；NeoForge 打 `Failed to load config … Attempting to recreate`；
+# 文件被重写成合法六键；我方日志出现 `[yumoai-ai] 硬件探测出错` 或正常首次探测。
+
+# H6 只读：chmod 444 run/config/yumoai-hardware.toml（Windows 用 attrib +R），重启进世界
+# → 不崩；再点一次设置页保存 → 日志出现 `[yumoai-ai] 保存硬件判定配置失败：…`，客户端存活。
+
+# 每条的证据都要落 REPORT：文件原文（含 mtime）、日志行、客户端是否进世界。
+```
+
+CI：`gh pr checks 6` 两个 `build` 作业（push 与 pull_request）均 `pass`，49 秒。这轮只跑构建门禁，客户端真机项仍未跑。
