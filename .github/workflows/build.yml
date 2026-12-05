@@ -27,7 +27,7 @@ jobs:
       - name: 去掉本机专用的 org.gradle.java.home
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
-      # 52 条 JUnit 5 单测；其中 4 条 E2E 需要 YUMOAI_E2E_MODEL，未设置环境变量时跳过，不算失败。
+      # 56 条 JUnit 5 单测（52 条通过 + 4 条 E2E 跳过）；E2E 需要 YUMOAI_E2E_MODEL，未设置环境变量时跳过，不算失败。
       # --no-build-cache：确保每次 CI 真正执行用例，而不是从 Gradle build cache 直接复用上次的测试结果。
       - name: Unit tests
         run: ./gradlew test --no-build-cache --console=plain
