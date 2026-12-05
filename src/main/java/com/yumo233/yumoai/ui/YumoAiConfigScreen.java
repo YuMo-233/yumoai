@@ -58,6 +58,8 @@ public final class YumoAiConfigScreen extends ApricityScreen {
             Document doc = getLinkedDocument();
             if (doc != null && doc.isActive()) {
                 refreshEngineStatus(doc);
+                // 只在 YUMOAI_DEBUG_LAYOUT 打开时打；自动化点击要靠它拿按钮的 GUI 坐标。
+                YumoAiLayoutDump.dump("config", doc, YumoAiLayoutDump.CONFIG_IDS);
             }
         }
     }

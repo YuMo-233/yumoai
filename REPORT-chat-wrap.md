@@ -40,7 +40,10 @@
 | `src/main/java/com/yumo233/yumoai/ui/YumoAiUi.java` | 气泡统一走 `toHtml`（历史与流式都 `<div class="ya-msg …">` 直接装 HTML 文本）；`ChatScreen.keyPressed` 加 Esc 分支并 `return true` |
 | `src/main/resources/yumoai-ai/pages/config.html` | 端口行加「重启引擎」按钮 `#ya-engine-restart`，原「立即启动」文案改「启动」 |
 | `src/main/java/com/yumo233/yumoai/ui/YumoAiConfigScreen.java` | `#ya-engine-start` 改走 `startEngineIfNeeded`（READY 只提示已在跑、STARTING 提示启动中、其余状态才拉起）；`#ya-engine-restart` 直接 `restartEngine` |
-| `src/main/resources/yumoai-ai/pages/version.txt` | 4。页面资源变了必须升版本，否则 `core/YumoAiRuntime.java:536 extractPages()` 按版本号跳过重解压，客户端看到的还是旧 CSS |
+| `src/main/resources/yumoai-ai/pages/config.css` | 加 `#ya-port { width: 88px; flex: 0 0 88px; }`：主题的 `.form-input { width: 100% }` 把端口框撑满整行，同行的两个按钮被挤出可视区、点不到（详见 §4-B） |
+| `src/main/java/com/yumo233/yumoai/ui/YumoAiInjection.java` | 文字/点击注入改为 `activeDocument()`：先认当前 `ApricityScreen` 的文档（设置页也能用），退回聊天面板；`injectText` 取不到 `#ya-input` 时用 `doc.getFocusedElement()`；`injectClick` 加调试开关下的「点击探测」日志 |
+| `src/main/java/com/yumo233/yumoai/ui/YumoAiLayoutDump.java` | 新增。页面元素矩形 + GUI 坐标 dump（`YUMOAI_DEBUG_LAYOUT` / `-Dyumoai.debugLayout=true` / 游戏目录 `yumoai-debug-layout.on` 三选一开启，默认关），聊天页与设置页各自一份 id 清单 |
+| `src/main/resources/yumoai-ai/pages/version.txt` | 5。页面资源变了必须升版本，否则 `core/YumoAiRuntime.java:536 extractPages()` 按版本号跳过重解压，客户端看到的还是旧 CSS |
 | `docs/debug_md/yumoai_debug.md` | 新增 §5-P10（折行宽根因与正确写法、`<strong>` 无默认粗体）、§5-P11（busy 残留导致「点发送没反应」）；§6 加一条判定；§7 缺口清单更新 |
 | `docs/evidence-chat-wrap/` | 实机证据（见下） |
 
@@ -52,22 +55,27 @@
 
 实测（最终 jar）：面板开着时 `GET /api/screen/state` 的 `screen.name` = `com.yumo233.yumoai.ui.YumoAiUi$ChatScreen`，`POST /api/input/key {"key":"ESCAPE"}` 之后变成 `null` —— 没有出现 `PauseScreen`。截图 `04-esc-after.png`、`08-esc-nopausescreen.png`；修之前的对照 `before-fix-pausescreen.png` + `before-fix-pausescreen-state.json`。
 
-**B. 设置页加「重启引擎」按钮 + 状态显示** —— 按钮和绑定已有、截图已有，**点击没做实测**。
+**B. 设置页加「重启引擎」按钮 + 状态显示** —— 已修、已点通、已实测。
 
 - 状态行 `#ya-engine-status` 本来就会显示 `YumoAiRuntime.stateText()` 的结果（未启动 / 启动中 / 就绪 / 启动失败 / 已停止）并带端口与运行秒数，失败时附 `lastError()`。这部分没改，本轮确认可显示。
 - 新增按钮 `#ya-engine-restart`（直接 `restartEngine`），并把原「立即启动」拆成「启动」（`startEngineIfNeeded`：就绪时不再重复起引擎，只提示）。
-- 没做点击实测的原因：AUI 页面没有 DOM dump 接口（`GET /api/screen/ui` 只回 `{"screen":…,"width":427,"height":240,"widgets":[]}`，控件树是空的），按钮是页面自绘元素，取不到坐标；用像素找按钮在这种深色小按钮上不可靠，连续点可能误触相邻的保存。这一项留给人工点一下确认，截图 `05-config.png`。
+- **点不通的真因不是按钮，是同一行被撑爆**：ore 主题里 `.form-input` 是 `width: 100%`，页面 `.ya-number { width: 88px }` 只是同权重类选择器、被主题盖掉，于是 `#ya-port` 实际宽 582 文档像素（应为 88），把「启动 / 重启引擎」两个按钮挤到行外；行有裁剪，按钮的布局矩形还在（`(1085,278)-(1111,311)`），但既不绘制也命中不到 —— 像素扫描确认那片只有面板底色 `05050b`，`doc.hitTest` 在该点恒返回 `BODY`。
+- 修法：`config.css` 加 id 选择器 `#ya-port { width: 88px; flex: 0 0 88px; }`。修后布局 `ya-port=(457,273)-(545,316) gui=(167,98)`、`ya-engine-start=(555,278)-(607,311) gui=(194,98)`、`ya-engine-restart=(617,278)-(695,311) gui=(219,98)`，两个按钮都回到行内并可见（`70b-config.png`：gui 98 那一行扫到绿色按钮块 `3c8527` 与灰底按钮块 `d0d1d4`）。
+- 实测：`POST /api/input/tap {"x":219,"y":98}` → `mode:"hook"`，探测日志 `命中=BUTTON#ya-engine-restart (617,278)-(695,311) 可交互=true`，紧接着日志出现 `引擎已关闭` 与新的 `启动引擎：…--port 11435…` / `监听端口 11435` —— 引擎确实被重启（换端口是因为旧进程还没完全放开 11434）。
+- 顺带改进：`YumoAiInjection` 的文字/点击注入从「只认聊天面板」改为「先认当前 `ApricityScreen` 的文档、退回聊天面板」（`activeDocument()`），设置页的输入框也能用注入填字（实测 `tap {"x":250,"y":98}` + `text {"text":"9"}` 都 `mode:"hook"`、`consumed:1`）；`injectText` 取不到 `#ya-input` 时退 `doc.getFocusedElement()`。
+- 排查工具：新增 `YumoAiLayoutDump`（页面元素矩形 + GUI 坐标 dump，开关是环境变量 `YUMOAI_DEBUG_LAYOUT`、`-Dyumoai.debugLayout=true` 或游戏目录放 `yumoai-debug-layout.on` 文件），以及 `injectClick` 里同开关的「点击探测」日志（打印换算后的文档坐标、命中的元素、是否可交互）。两者默认关闭，交出前已删掉 `run/yumoai-debug-layout.on`。
+
 
 ## 5. 门禁
 
 ```
 $ ./gradlew build --console=plain
 BUILD SUCCESSFUL
-build/libs/yumoai-1.0.2.jar  54,708,100 字节
+build/libs/yumoai-1.0.2.jar  54,711,926 字节
 $ unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
 26
 $ ./gradlew test --rerun-tasks --console=plain
-BUILD SUCCESSFUL in 4s  (6 actionable tasks: 6 executed；InlineMarkupTest 10 例全 PASSED)
+BUILD SUCCESSFUL  (6 actionable tasks: 6 executed；InlineMarkupTest 10 例全 PASSED)
 ```
 
 实机链路（脚手架端口 25612，`POST /api/game/enter {"world":"Item57Gate"}` → `POST /api/input/key {"key":"V"}` 开面板）：
@@ -77,13 +85,20 @@ POST /api/input/text  {"text":"第一段：…\n第二段：…"}
 → {"ok":true,"length":90,"openedChat":false,"mode":"hook","consumed":90,"dispatched":0}
 POST /api/input/tap   {"x":295,"y":180}
 → {"ok":true,"x":295,"y":180,"button":0,"mode":"hook"}
+
+# 设置页（/yumoai config，走原版聊天栏敲命令进去）
+GET  /api/screen/state → screen.name = com.yumo233.yumoai.ui.YumoAiConfigScreen
+POST /api/input/tap  {"x":250,"y":98} → {"ok":true,…,"mode":"hook"}          # 端口输入框
+POST /api/input/text {"text":"9"}     → {"ok":true,"length":1,"mode":"hook","consumed":1}
+POST /api/input/tap  {"x":219,"y":98} → {"ok":true,…,"mode":"hook"}          # 重启引擎
+日志：引擎已关闭 → 启动引擎：…--port 11435… → 监听端口 11435
 ```
 
 客户端已退出（MC 进程与 `llama-server` 全部结束，25612 端口不再响应）。
 
 ## 6. 没做完 / 需要知道
 
-1. **Item 70-B 的点击没实测**（见 §4-B），按钮与绑定在代码里，截图有，实际点一下要人工确认。
-2. 调试期间加的临时日志（发送入口、气泡 HTML、最后一轮文本、布局矩形 dump）已全部删除，最终 jar 与拍图那版只差这些日志。
+1. 调试期间加的临时日志（发送入口、气泡 HTML、最后一轮文本）已删除；**留下来的只有开关控制的 `YumoAiLayoutDump` 与 `injectClick` 的点击探测**，默认不开，不开时零输出（这是排查 AUI 页面控件坐标唯一可行的手段，`GET /api/screen/ui` 的 `widgets` 恒为空）。
+2. 设置页「端口行被 `.form-input { width: 100% }` 撑爆」这个坑是 AUI 主题 + 页面样式优先级共同造成的，别的行如果再加控件也会踩，已记进调试地图。
 3. 客户端上一轮失败后会残留 `YumoAiUi.busy`，表现为「点发送没反应」，要重启客户端 —— 已记进调试地图 §5-P11，本轮没改这个逻辑（不在工单范围）。
 4. `docs/evidence-chat-wrap/` 里的 `01-long-reply.png`、`02-long-reply-final.png` 是修之前/中间方案拍的，留作对照；最终结论看 `03`、`06`、`07`。

@@ -138,11 +138,13 @@
   判定方法（以后调任何 AUI 文本盒子）：先确认「折行宽」和「背景宽」是不是同一个数；想让两者一致就用百分比 width，别用 max-width。
 - **P11 上一轮失败后「点发送没反应」，重启客户端才好（2026-12-05 记录）。** `YumoAiUi.busy` 是静态标志，一轮请求失败/超时后不会被清，`sendFromInput` 看到 `busy` 就直接提示「上一句还没答完」早退；关面板、换世界都不重置它。排查时别怀疑注入链路 —— 先看日志有没有 `[yumoai-ai] 发送入口`（或输入框里文字明明在、`POST /api/input/text` 也返回 `mode:"hook"`），有字有 hook 但没发出，就是 `busy` 卡住了，重启客户端即可复现性归零。`
 
+- **P12 AUI 页面里按钮「矩形在、人看不见、点不到」（2026-12-05 记录）。** 症状：`POST /api/input/tap` 打在按钮矩形内，返回 `mode:"screen-event"`（没被 hook 吃掉），像素图上那块只有面板底色。真因多是同一行被撑爆后按钮落到行外被裁剪：布局还留着矩形（`getBoundingClientRect` 有值），但既不绘制也不进命中表，`doc.hitTest(point)` 在该点返回 `BODY`。本仓库踩的具体是 ore 主题 `.form-input { width: 100% }` 盖掉了页面 `.ya-number { width: 88px }`（同权重类选择器、主题后加载），端口输入框吃掉整行，把「启动 / 重启引擎」挤出可视区 —— 修法是给输入框加 id 选择器 `#ya-port { width: 88px; flex: 0 0 88px; }`。排查手法：开 `YumoAiLayoutDump`（游戏目录放 `yumoai-debug-layout.on`）拿元素矩形和 GUI 坐标，再用 `injectClick` 的「点击探测」日志看命中的到底是哪个元素；`GET /api/screen/ui` 的 `widgets` 恒为空，别指望它。
+
 ## 6. 卡住判定
 
 通用判定见使用方 `common_debug.md`。本模组特有：
 
-1. 点「发送」没反应 → 先看 `POST /api/input/tap` 的返回是不是 `mode:"hook"`。不是 `hook`，说明桥接没挂上（没装脚手架、或装的是旧版没有 `InjectionHooks` 的 jar），看日志有没有 `[yumoai] 已接上脚手架的合成输入钩子`；是 `hook` 却没反应，才是页面里那个按钮本身的问题（§5-P7）。
+1. 点按钮没反应 → 先看 `POST /api/input/tap` 的返回是不是 `mode:"hook"`；是 `hook` 但没反应，再看是不是 `mode` 都没到 hook、且日志里「点击探测」显示命中 `BODY`（那就是 §5-P12 的裁切坑）。点「发送」没反应 → 先看 `POST /api/input/tap` 的返回是不是 `mode:"hook"`。不是 `hook`，说明桥接没挂上（没装脚手架、或装的是旧版没有 `InjectionHooks` 的 jar），看日志有没有 `[yumoai] 已接上脚手架的合成输入钩子`；是 `hook` 却没反应，才是页面里那个按钮本身的问题（§5-P7）。
 2. 输入框打了字不显示 → 同上先看 `mode`；`hook` 还不显示就去查 `#ya-input` 的元素 id 有没有改（§5-P7）。
 3. 点一下就变成「人类接管」→ 点到了顶部那条胶囊，或者桥接没吃住胶囊矩形（§5-P7）。
 4. 面板开着、发出去了一直不动 → `/yumoai status` 看引擎；未启动就 `/yumoai on`，等到日志出现 `listening on`。

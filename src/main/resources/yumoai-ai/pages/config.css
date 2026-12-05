@@ -111,6 +111,14 @@ body.ya-config-body {
     flex: 0 0 auto;
 }
 
+/* 端口输入框：ore 主题的 .form-input 是 width: 100%，会把同一行的「启动 / 重启引擎」两个按钮
+   挤出行外、裁掉后既看不见也点不到（rect 还留在布局里，hitTest 命中不到）。id 选择器优先级更高，
+   把输入框钉回窄框，按钮才回到行内。 */
+#ya-port {
+    width: 88px;
+    flex: 0 0 88px;
+}
+
 .ya-row-block .form-input {
     width: 100%;
 }
