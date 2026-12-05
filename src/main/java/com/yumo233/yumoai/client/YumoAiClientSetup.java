@@ -4,6 +4,7 @@ import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.command.YumoAiCommands;
 import com.yumo233.yumoai.command.YumoAiKeys;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.HardwarePreset;
 import com.yumo233.yumoai.core.HardwareProbe;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -14,12 +15,17 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * 客户端初始化。只在 {@code Dist.CLIENT} 下被 {@link YumoAiMod} 调用。
@@ -47,8 +53,18 @@ public final class YumoAiClientSetup {
         }
         registered = true;
 
-        // ---- 配置：config/yumoai-client.toml ----
+        // ---- 配置：config/yumoai-client.toml（玩家设置）----
         container.registerConfig(ModConfig.Type.CLIENT, YumoAiConfig.spec(), YumoAiConfig.FILE_NAME);
+        // ---- 配置：config/yumoai-hardware.toml（本机硬件判定，整合包分发时删掉即可）----
+        // 注册前先确认这个文件「读得到」或「建得出」：NeoForge 的 ConfigTracker 在加载期
+        // 遇到不可读/建不出的文件会直接抛 RuntimeException，那一步在 mod 代码之前，兜不住。
+        // 实在读不了就干脆不注册，全部按默认值跑（probed=false，不影响游戏启动）。
+        if (hardwareConfigAvailable()) {
+            container.registerConfig(ModConfig.Type.CLIENT, YumoAiHardwareConfig.SPEC, YumoAiHardwareConfig.FILE_NAME);
+        } else {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 硬件判定配置不可读或配置目录不可写，本次按默认值运行：{}",
+                    FMLPaths.CONFIGDIR.get().resolve(YumoAiHardwareConfig.FILE_NAME));
+        }
 
         // ---- 模组列表里那个 Config 按钮：直接开我们自己的 AUI 设置页 ----
         container.registerExtensionPoint(IConfigScreenFactory.class,
@@ -87,11 +103,34 @@ public final class YumoAiClientSetup {
         event.register(YumoAiKeys.OPEN_CHAT);
     }
 
+    /**
+     * 硬件判定配置文件能否交给 NeoForge 的配置加载器。
+     *
+     * <p>文件存在时只要求「读得到」；文件不存在时要求配置目录「建得出、写得了」。
+     * 任何一项不满足就返回 false，调用方跳过注册、全部按默认值跑，避免 FML 在
+     * 加载阶段抛 {@code RuntimeException} 把客户端带崩。</p>
+     */
+    private static boolean hardwareConfigAvailable() {
+        try {
+            Path dir = FMLPaths.CONFIGDIR.get();
+            Path file = dir.resolve(YumoAiHardwareConfig.FILE_NAME);
+            if (Files.exists(file)) {
+                try (var ignored = Files.newInputStream(file)) {
+                    return true;
+                }
+            }
+            Files.createDirectories(dir);
+            return Files.isWritable(dir);
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     private static void onConfigLoading(ModConfigEvent event) {
         if (event.getConfig().getType() != ModConfig.Type.CLIENT) {
             return;
         }
-        if (!YumoAiConfig.spec().equals(event.getConfig().getSpec())) {
+        if (!YumoAiHardwareConfig.SPEC.equals(event.getConfig().getSpec())) {
             return;
         }
         applyHardwarePresetOnce();
@@ -100,13 +139,13 @@ public final class YumoAiClientSetup {
     /**
      * 首次启动时按本机硬件定一档默认值，写进配置后就不再动。
      *
-     * <p>只有 {@code hardware.probed == false} 才写：写进去的 {@code engine.autoStart}、
-     * {@code share.enabled}、{@code share.maxSlots} 之后就是玩家的值了，手改过重启不会被覆盖。
+     * <p>只有 {@code probed == false} 才写：写进去的 {@code engineAutoStart}、
+     * {@code shareEnabled}、{@code shareMaxSlots} 之后就是玩家的值了，手改过重启不会被覆盖。
      * 探测本身任何异常都吞掉——配置留着默认值照样能跑。</p>
      */
     static void applyHardwarePresetOnce() {
         try {
-            if (YumoAiConfig.hardwareProbed()) {
+            if (YumoAiHardwareConfig.probed()) {
                 return;
             }
             HardwareProbe.ProbeResult result = HardwareProbe.probe();
@@ -117,7 +156,7 @@ public final class YumoAiClientSetup {
                     result.deviceName().isEmpty() ? "没认出显卡" : result.deviceName(),
                     result.vramTotalMb(), result.vramFreeMb(), result.ramTotalMb(), result.logicalCores(),
                     result.source(), preset.engineAutoStart(), preset.shareEnabled(), preset.shareSlots());
-            YumoAiConfig.applyHardwarePreset(result.vramTotalMb(), result.source(),
+            YumoAiHardwareConfig.applyPreset(result.vramTotalMb(), result.source(),
                     preset.engineAutoStart(), preset.shareEnabled(), preset.shareSlots());
         } catch (Throwable t) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 硬件探测出错，跳过自动预设：{}", t.toString());

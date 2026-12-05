@@ -249,6 +249,10 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // 单测直接用 NeoForge 自带同一版 NightConfig 解析 TOML（验证配置键与坏输入兜底）。
+    testImplementation 'com.electronwill.night-config:toml:3.8.3'
+    // 单测也要看得到 ModConfigSpec：把主源码的编译类路径（含 NeoForge）原样借给 test。
+    testImplementation files(sourceSets.main.compileClasspath)
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime

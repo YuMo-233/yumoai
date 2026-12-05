@@ -17,6 +17,7 @@ import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -152,7 +153,7 @@ public final class YumoAiUi {
         // 进世界后按配置自动拉起引擎（只做一次；/yumoai on 可以手动再起）。
         if (!autoStartDone && mc.player != null) {
             autoStartDone = true;
-            if (YumoAiConfig.engineAutoStart()) {
+            if (YumoAiHardwareConfig.engineAutoStart()) {
                 YumoAiRuntime.ensureStarted(
                         () -> { },
                         err -> YumoAiUi.noteStartupFailed(err));
