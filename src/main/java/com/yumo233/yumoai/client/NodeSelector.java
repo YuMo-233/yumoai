@@ -36,6 +36,17 @@ public final class NodeSelector {
     public static final long QUEUE_HINT_MS = 5_000L;
     /** 排队多久报 node_timeout。 */
     public static final long QUEUE_TIMEOUT_MS = 60_000L;
+    /** 排队上限的正式名字；{@link #QUEUE_TIMEOUT_MS} 保留成别名，老引用不用改。 */
+    public static final long QUEUE_DEADLINE_MS = QUEUE_TIMEOUT_MS;
+    /**
+     * 首字超时：这么久连一个 SSE 事件（{@code message_start} 也算）都没回来，
+     * 并且探活也不通，就认定节点进程死了，立刻换节点。默认 6 秒。
+     */
+    public static final long NODE_DEAD_MS = 6_000L;
+    /** 判死后的冷却时间：这段时间里选点跳过它，过期自动重探。 */
+    public static final long NODE_DOWN_MS = 15_000L;
+    /** 一轮请求最多换几个节点。换来换去只会让玩家等更久。 */
+    public static final int FAILOVER_MAX = 1;
 
     /** rtt 探测函数，返回毫秒；不可用返回 -1。 */
     public interface Health {
@@ -45,7 +56,11 @@ public final class NodeSelector {
     private static final NodeSelector INSTANCE = new NodeSelector();
 
     private final Map<String, Probe> probes = new HashMap<>();
+    /** 判死表：baseUrl → 原因 + 到期时刻；到期后自动恢复探测。 */
+    private final Map<String, Down> down = new HashMap<>();
     private volatile Health health = NodeSelector::probeHealth;
+    /** 测试用可控时钟，正常走系统毫秒。 */
+    private volatile java.util.function.LongSupplier clock = System::currentTimeMillis;
 
     /** 最近一次算出来的结果，界面直接读它（不能在做渲染的那条线程上探测网络）。 */
     private volatile NodeStatus current = NodeStatus.NONE;
@@ -101,11 +116,87 @@ public final class NodeSelector {
         current = NodeStatus.NONE;
         lastRefreshMs = 0L;
         invalidateRtt();
+        synchronized (down) {
+            down.clear();
+        }
     }
 
     /** 单测替换探测器用。传 null 恢复默认。 */
     public void setHealth(Health health) {
         this.health = health == null ? NodeSelector::probeHealth : health;
+    }
+
+    /** 单测跨过期用。传 null 恢复系统时钟。 */
+    public void setClock(java.util.function.LongSupplier clock) {
+        this.clock = clock == null ? System::currentTimeMillis : clock;
+    }
+
+    /**
+     * 判一个节点下线：{@link #NODE_DOWN_MS} 内选点跳过它，并把 rtt 缓存清掉。
+     *
+     * <p>过期后自动重探，不做永久拉黑——对面的 llama-server 可能只是被重启了。</p>
+     */
+    public void markNodeDown(String baseUrl, String reason) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return;
+        }
+        long until = clock.getAsLong() + NODE_DOWN_MS;
+        synchronized (down) {
+            down.put(baseUrl, new Down(reason == null || reason.isBlank() ? "连接被重置" : reason, until));
+        }
+        invalidateRtt();
+    }
+
+    /** 这个节点现在是否在判死期内（过期会顺手清掉缓存让它重探）。 */
+    public boolean isDown(String baseUrl) {
+        return downReason(baseUrl) != null;
+    }
+
+    /**
+     * 判死原因；不在判死期返回 {@code null}。
+     *
+     * <p>过期时顺手把该 url 的 rtt 缓存删掉，下一次选点会重新探活而不是拿旧的「还活着」。</p>
+     */
+    public String downReason(String baseUrl) {
+        if (baseUrl == null) {
+            return null;
+        }
+        long now = clock.getAsLong();
+        synchronized (down) {
+            Down d = down.get(baseUrl);
+            if (d == null) {
+                return null;
+            }
+            if (now < d.untilMs) {
+                return d.reason;
+            }
+            down.remove(baseUrl);
+        }
+        synchronized (probes) {
+            probes.remove(baseUrl);
+        }
+        return null;
+    }
+
+    /** 判死表里当前有效的条目数（单测用）。 */
+    int downCount() {
+        long now = clock.getAsLong();
+        synchronized (down) {
+            down.entrySet().removeIf(e -> now >= e.getValue().untilMs);
+            return down.size();
+        }
+    }
+
+    /**
+     * 立刻探一次活（不走 30 秒缓存），给首字看门狗判定「节点还在不在」用。
+     *
+     * @return 毫秒 rtt，不可用 {@code -1}
+     */
+    public long probeNow(String baseUrl) {
+        if (baseUrl == null) {
+            return -1L;
+        }
+        return health.rttMillis(baseUrl);
     }
 
     /**
@@ -119,15 +210,56 @@ public final class NodeSelector {
     public NodeStatus pick(boolean localReady, int localPort, String localKey, String expectedModelId,
                            UUID selfId, List<NodeEntry> table, List<ManualNode> manual) {
         // 走 30 秒缓存：HUD 每 2 秒刷一次，实时探测会把对方打爆。
-        return pick(localReady, localPort, localKey, expectedModelId, selfId, table, manual, this::cachedRtt);
+        NodeStatus status = pick(localReady, localPort, localKey, expectedModelId, selfId, table, manual,
+                this::cachedRtt, this::isDown);
+        // 全灭时把「谁下线了、为什么」带给界面，别只显示「暂无可用算力」。
+        if (!status.available()) {
+            String reason = anyDownReason();
+            if (reason != null) {
+                return status.withDownReason(reason);
+            }
+        }
+        return status;
+    }
+
+    /** 判死表里任意一条有效原因（给「全灭」时的文案用）。 */
+    private String anyDownReason() {
+        long now = clock.getAsLong();
+        synchronized (down) {
+            String picked = null;
+            java.util.Iterator<Map.Entry<String, Down>> it = down.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, Down> e = it.next();
+                if (now >= e.getValue().untilMs) {
+                    it.remove();
+                    continue;
+                }
+                if (picked == null) {
+                    picked = e.getValue().reason;
+                }
+            }
+            return picked;
+        }
     }
 
     public static NodeStatus pick(boolean localReady, int localPort, String localKey, String expectedModelId,
                                   UUID selfId, List<NodeEntry> table, List<ManualNode> manual, Health health) {
+        return pick(localReady, localPort, localKey, expectedModelId, selfId, table, manual, health, baseUrl -> false);
+    }
+
+    /**
+     * 选点的完整版：多一个「这个节点现在是不是被判死了」的判据。
+     *
+     * <p>判死的节点直接跳过，哪怕它的 rtt 缓存里还是「活着」——这正是 N11 里干等 60 秒的根源。</p>
+     */
+    public static NodeStatus pick(boolean localReady, int localPort, String localKey, String expectedModelId,
+                                  UUID selfId, List<NodeEntry> table, List<ManualNode> manual, Health health,
+                                  java.util.function.Predicate<String> down) {
         if (localReady) {
             return NodeStatus.local("http://127.0.0.1:" + localPort, localKey);
         }
         Health probe = health == null ? base -> -1L : health;
+        java.util.function.Predicate<String> dead = down == null ? base -> false : down;
 
         NodeEntry bestEntry = null;
         long bestEntryRtt = Long.MAX_VALUE;
@@ -140,6 +272,9 @@ public final class NodeSelector {
                     continue;
                 }
                 if (!NodeStatus.sameModel(expectedModelId, entry.modelId())) {
+                    continue;
+                }
+                if (dead.test(entry.baseUrl())) {
                     continue;
                 }
                 long rtt = probe.rttMillis(entry.baseUrl());
@@ -163,6 +298,9 @@ public final class NodeSelector {
                 if (node == null || !NodeStatus.sameModel(expectedModelId, node.modelId())) {
                     continue;
                 }
+                if (dead.test(node.baseUrl())) {
+                    continue;
+                }
                 long rtt = probe.rttMillis(node.baseUrl());
                 if (rtt < 0) {
                     continue;
@@ -181,13 +319,39 @@ public final class NodeSelector {
 
     /** 排队时长对应的界面文案；{@code null} 表示还不到切换的时候。 */
     public static String queueText(long elapsedMs) {
-        if (elapsedMs >= QUEUE_TIMEOUT_MS) {
+        return queueText(elapsedMs, null);
+    }
+
+    /**
+     * 带「节点已经死了」的排队文案。
+     *
+     * <p>两档语义分开：节点<b>活着</b>只是在排队 → 5 秒「排队中」、60 秒超时；
+     * 节点<b>探不通</b>（进程没了）→ 过了 {@link #NODE_DEAD_MS} 立刻说「节点已下线」，
+     * 不要再骗玩家「排队中」。</p>
+     *
+     * @param nodeDownReason 判死原因，没有传 {@code null}
+     */
+    public static String queueText(long elapsedMs, String nodeDownReason) {
+        if (nodeDownReason != null && !nodeDownReason.isBlank() && elapsedMs >= NODE_DEAD_MS) {
+            return "节点已下线：" + nodeDownReason;
+        }
+        if (elapsedMs >= QUEUE_DEADLINE_MS) {
             return "节点排队超时，换一个节点或稍后再试";
         }
         if (elapsedMs >= QUEUE_HINT_MS) {
             return "节点忙，排队中";
         }
         return null;
+    }
+
+    /**
+     * 还能不能再换一个节点。
+     *
+     * @param switched     这一轮已经换过几次
+     * @param nextAvailable 换到的候选是否可用
+     */
+    public static boolean canFailover(int switched, boolean nextAvailable) {
+        return switched < FAILOVER_MAX && nextAvailable;
     }
 
     /** 带 30 秒缓存的 rtt 查询，界面刷新时反复调用不会打爆对方。 */
@@ -249,5 +413,8 @@ public final class NodeSelector {
     }
 
     private record Probe(long rtt, long at) {
+    }
+
+    private record Down(String reason, long untilMs) {
     }
 }

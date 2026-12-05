@@ -9,12 +9,13 @@ import java.util.Locale;
 /**
  * 一次「这句话拿谁的算力跑」的答案。
  *
- * @param source  LOCAL / REMOTE / MANUAL / NONE
- * @param baseUrl 形如 {@code http://127.0.0.1:11434}；NONE 时为 null
- * @param apiKey  对应节点的 key；NONE 时为 null
- * @param label   给界面看的「本机 / 玩家X / 手动节点」，NONE 时为 null
+ * @param source           LOCAL / REMOTE / MANUAL / NONE
+ * @param baseUrl          形如 {@code http://127.0.0.1:11434}；NONE 时为 null
+ * @param apiKey           对应节点的 key；NONE 时为 null
+ * @param label            给界面看的「本机 / 玩家X / 手动节点」；NONE 时为 null
+ * @param nodeDownReason   节点被判定下线的原因；没有时为 null
  */
-public record NodeStatus(Source source, String baseUrl, String apiKey, String label) {
+public record NodeStatus(Source source, String baseUrl, String apiKey, String label, String nodeDownReason) {
 
     public enum Source {
         LOCAL("本机"),
@@ -33,19 +34,33 @@ public record NodeStatus(Source source, String baseUrl, String apiKey, String la
         }
     }
 
-    public static final NodeStatus NONE = new NodeStatus(Source.NONE, null, null, null);
+    public static final NodeStatus NONE = new NodeStatus(Source.NONE, null, null, null, null);
 
     public static NodeStatus local(String baseUrl, String apiKey) {
-        return new NodeStatus(Source.LOCAL, baseUrl, apiKey, Source.LOCAL.text());
+        return new NodeStatus(Source.LOCAL, baseUrl, apiKey, Source.LOCAL.text(), null);
     }
 
     public static NodeStatus remote(String baseUrl, String apiKey, String playerName) {
         String name = playerName == null || playerName.isBlank() ? "其他玩家" : playerName;
-        return new NodeStatus(Source.REMOTE, baseUrl, apiKey, "玩家" + name);
+        return new NodeStatus(Source.REMOTE, baseUrl, apiKey, "玩家" + name, null);
     }
 
     public static NodeStatus manual(String baseUrl, String apiKey) {
-        return new NodeStatus(Source.MANUAL, baseUrl, apiKey, Source.MANUAL.text());
+        return new NodeStatus(Source.MANUAL, baseUrl, apiKey, Source.MANUAL.text(), null);
+    }
+
+    /** 拷一份并带上下线原因（判死表清空后返回一份干净的 NONE）。 */
+    public NodeStatus withDownReason(String reason) {
+        String why = reason == null || reason.isBlank() ? null : reason.trim();
+        return new NodeStatus(source, baseUrl, apiKey, label, why);
+    }
+
+    /** 给界面看的下线文案；没有判死原因返回 {@code null}。 */
+    public String downText() {
+        if (nodeDownReason == null || nodeDownReason.isBlank()) {
+            return null;
+        }
+        return "节点已下线：" + nodeDownReason;
     }
 
     public boolean available() {
@@ -55,7 +70,8 @@ public record NodeStatus(Source source, String baseUrl, String apiKey, String la
     /** 聊天面板顶部那行字：{@code AI 跑在：本机}。 */
     public String hudText() {
         if (source == Source.NONE) {
-            return "暂无可用算力";
+            String why = downText();
+            return why == null ? "暂无可用算力" : "暂无可用算力（" + why + "）";
         }
         return "AI 跑在：" + label;
     }
