@@ -1,6 +1,6 @@
 # Item 换行 / Item 70 交付报告
 
-**提交**（已 rebase 到 `origin/main` = `c9c952c` 之上）：`d4c9d00`（换行 / Esc / 加粗的代码 + 证据）、`09b2325`（本报告初版）、`373f16d`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）、`19873ad`（补提交哈希）、`2f7ef75`（合并 `origin/main` 的 `465025e` + 本报告 §7/§8/§9）。
+**提交**（已 rebase 到 `origin/main` = `c9c952c` 之上）：`d4c9d00`（换行 / Esc / 加粗的代码 + 证据）、`09b2325`（本报告初版）、`373f16d`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）、`19873ad`（补提交哈希）、`2f7ef75`（合并 `origin/main` 的 `465025e`）、`19b7f5a`（本报告 §7/§8/§9 + `check_pixels.py`）。
 
 rebase 前的原始三笔是 `89b280b` / `a182529` / `b544ece` / `f644de7`；冲突与主干重叠的只有 `YumoAiUi.java`，按「主干的新实现（hudHint / 引擎状态 / 节点切换）全保留，只叠本人三处修复」解，最终差异就是上表那几行。
 **分支**：`YuMo-233/aui-inject`（worktree `C:/Users/Administrator/orca/workspaces/yumoai/aui-inject`）。未 push、未开 PR。
@@ -185,7 +185,7 @@ python docs/evidence-chat-wrap/check_pixels.py 07-final-reply.png
 
 ```
 $ git rev-parse HEAD
-2f7ef759a309d62b2bb68373227435dce1ae27f9      # 合并 origin/main(465025e) 之后
+19b7f5a...                                    # 本报告这一笔；其父 2f7ef75 是合并提交
 $ git merge-base --is-ancestor 465025e HEAD && echo yes
 yes
 $ cat src/main/resources/yumoai-ai/pages/version.txt
