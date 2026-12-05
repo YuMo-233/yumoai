@@ -672,6 +672,18 @@ rm -rf src/generated/resources/.cache
 ./gradlew runData --console=plain
 unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
 ```
+## 空闲自动停门禁（Item #72）
+
+背景：llama-server 以前只在退出游戏时收（G10），开着不玩也一直占约 1.7GB 内存。
+现在超过「无请求窗口」（`[engine] idleMinutes`，默认 10 分钟）自动关掉，下次用（按 V、发消息、`/yumoai` 指令）再自动拉起。
+
+| # | 怎么验 | 期望 | 结果 |
+|---|---|---|---|
+| E1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` | ✅ 2026-12-05，8 actionable tasks，全量单测绿 |
+| E2 | `./gradlew test --tests "com.yumo233.yumoai.core.EngineIdleTrackerTest"` | 单测全绿，纯逻辑不碰 MC | ✅ 6 用例 PASSED（边界含等号 / 0 关闭 / 未武装不停 / 在途不停 / 不下溢 / markActivity 刷新） |
+| E3 | 真机：`runClient` 进世界 → 引擎就绪 → 等空闲超时 → 再发消息 | llama-server.exe 自己退、HUD 变「引擎：空闲已停」；发消息后自动重启并回复 | ✅ 引擎 10:55:25 就绪（pid 35316）→ 10:57:07 自动停（请求结束后 60 秒）→ tasklist 无进程 → 11:00:24 按 V 重启（8 秒就绪）→ 发 `hello` 得回复。证据 `docs/evidence-idle/` |
+| E4 | G7–G12（含退出游戏后无残留 llama-server.exe） | 不回退 | ✅ G7（HUD 就绪 + 回复）/ G8（面板输入、Enter、Esc）/ G9（新会话面板写「还没有聊过」）/ G10（退出游戏 11:33:38 `Stopping!` → 11:33:38.729「引擎已关闭」，tasklist 无 llama-server.exe、25616 不再监听）/ G11（hud off / pos top-right 8 8 / on 即时生效并落盘）/ G12（设置页与模组 Config 按钮同一页，状态行显示「空闲已停」）。证据 `docs/evidence-idle/` |
+| E5 | `unzip -l build/libs/yumoai-1.0.2.jar \| grep -c "META-INF/jarjar/"` | 仍为 26 | ✅ 26（jar 54,763,316 B） |
 
 ## 已知边界（v1 故意不做）
 

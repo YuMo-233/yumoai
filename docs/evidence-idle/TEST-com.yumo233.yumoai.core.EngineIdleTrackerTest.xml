@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.yumo233.yumoai.core.EngineIdleTrackerTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-05T02:51:22.395Z" hostname="YUMO" time="0.025">
+  <properties/>
+  <testcase name="zeroOrNegativeMinutesDisableAutoStop()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.014"/>
+  <testcase name="boundaryIsInclusive()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.002"/>
+  <testcase name="requestFinishedCanNotUnderflow()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.003"/>
+  <testcase name="neverArmedTrackerNeverStops()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.0"/>
+  <testcase name="inFlightRequestBlocksIdleStop()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.001"/>
+  <testcase name="markActivityResetsTheIdleWindow()" classname="com.yumo233.yumoai.core.EngineIdleTrackerTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

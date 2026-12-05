@@ -70,6 +70,13 @@ public final class YumoAiRuntime {
     private static final List<Runnable> PENDING_READY = new CopyOnWriteArrayList<>();
     private static final List<Consumer<String>> PENDING_FAIL = new CopyOnWriteArrayList<>();
 
+    /** 空闲自动停的计时器：引擎就绪、对话开始、对话结束都会刷新它。 */
+    private static final EngineIdleTracker IDLE = new EngineIdleTracker();
+    /** 上一次空闲检查的时间，tick 里拿它做 1 秒节流。 */
+    private static volatile long lastIdleCheckMs;
+    /** 这次 STOPPED 是不是「空闲自动停」造成的：HUD 靠它区分「空闲已停」和「已停止」。 */
+    private static volatile boolean idleStopped;
+
     private YumoAiRuntime() {
     }
 
@@ -201,7 +208,7 @@ public final class YumoAiRuntime {
             case READY -> "就绪";
             case STARTING -> "启动中";
             case FAILED -> "启动失败";
-            case STOPPED -> "已停止";
+            case STOPPED -> idleStopped ? "空闲已停" : "已停止";
             case NOT_STARTED -> "未启动";
         };
     }
@@ -415,8 +422,11 @@ public final class YumoAiRuntime {
                 fail(protoError);
                 return;
             }
-            startedAtMs = System.currentTimeMillis();
+            long now = System.currentTimeMillis();
+            startedAtMs = now;
             state = State.READY;
+            idleStopped = false;
+            IDLE.markActivity(now);
             YumoAiMod.LOGGER.info("[yumoai-ai] 引擎就绪，端口 {}", chosen);
             flushReady();
         } catch (IOException e) {
@@ -563,13 +573,25 @@ public final class YumoAiRuntime {
 
     /** 关掉引擎（连子进程）。{@code /yumoai off} 和退游戏都走这里。 */
     public static void shutdown() {
+        close("引擎已关闭", false);
+    }
+
+    /**
+     * 真的把进程收掉。
+     *
+     * @param reason 日志里那句话（含原因，方便事后看是手动关的还是空闲停的）
+     * @param idle   是不是「空闲自动停」：是的话状态词显示「空闲已停」
+     */
+    private static void close(String reason, boolean idle) {
         Process p;
         synchronized (LOCK) {
             p = process;
             process = null;
         }
+        idleStopped = idle;
         if (p == null) {
             state = State.STOPPED;
+            startedAtMs = 0L;
             return;
         }
         try {
@@ -583,7 +605,7 @@ public final class YumoAiRuntime {
         }
         state = State.STOPPED;
         startedAtMs = 0L;
-        YumoAiMod.LOGGER.info("[yumoai-ai] 引擎已关闭");
+        YumoAiMod.LOGGER.info("[yumoai-ai] {}", reason);
     }
 
     /** 关掉再允许重新拉起（换模型 / 改 engine.dir 用）。 */
@@ -592,6 +614,64 @@ public final class YumoAiRuntime {
         state = State.NOT_STARTED;
         lastError = "";
         missing = EnginePaths.Missing.NONE;
+    }
+
+    // ------------------------------------------------------------------ 空闲自动停
+
+    /**
+     * 空闲自动停：客户端每 tick 调一次，内部最多每秒查一回。
+     *
+     * <p>「无请求窗口」从引擎就绪或上一轮对话结束时算起；超过 {@code [engine] idleMinutes}
+     * 分钟就收掉 llama-server，把 ~1.7GB 显存/内存还回去。下次用（按 V、发消息、{@code /yumoai on}）
+     * 走原来的 {@link #ensureStarted} 路径重新拉起。</p>
+     */
+    public static void tickIdle() {
+        if (state != State.READY) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastIdleCheckMs < 1000L) {
+            return;
+        }
+        lastIdleCheckMs = now;
+        int minutes = YumoAiConfig.engineIdleMinutes();
+        if (IDLE.shouldStop(now, minutes * 60_000L)) {
+            close("引擎空闲 " + minutes + " 分钟无请求，已自动关闭（下次用时会自动重启）", true);
+        }
+    }
+
+    /** 一轮对话开始：空闲计时刷新，并且这一轮没跑完之前不许停引擎。 */
+    public static void beginRequest() {
+        IDLE.requestStarted(System.currentTimeMillis());
+    }
+
+    /** 一轮对话结束：从这一刻重新计空闲。 */
+    public static void endRequest() {
+        IDLE.requestFinished(System.currentTimeMillis());
+    }
+
+    /** 引擎是不是因为空闲被自动停的（HUD / 状态文案用）。 */
+    public static boolean idleStopped() {
+        return idleStopped;
+    }
+
+    /**
+     * 空闲停了之后又被使用（按 V 开面板、{@code /yumoai on}）：顺手重新拉起引擎。
+     *
+     * <p>走的是原来的 {@link #ensureStarted} 路径，不另起一条启动逻辑；手动
+     * {@code /yumoai off} 停的情况不会在这里被拉起。</p>
+     */
+    public static void wakeIfIdleStopped() {
+        if (!idleStopped) {
+            return;
+        }
+        idleStopped = false;
+        if (!YumoAiConfig.engineAutoStart()) {
+            return;
+        }
+        YumoAiMod.LOGGER.info("[yumoai-ai] 引擎空闲停用后被使用，重新启动");
+        ensureStarted(() -> { },
+                err -> YumoAiMod.LOGGER.warn("[yumoai-ai] 空闲后重启引擎失败：{}", err));
     }
 
     private static void killTree(Process p) {

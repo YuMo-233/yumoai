@@ -1,0 +1,27 @@
+# yumoai 空闲自动停 E3 真机时间线（2026-12-05，worktree idle-stop，引擎端口 25616，idleMinutes=1）
+
+## latest.log（GBK 转 UTF-8）
+[0512月2026 10:53:35.252] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 已同步 6 个页面文件到 C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\apricity\yumoai\ai
+[0512月2026 10:53:35.279] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 页面资源已更新到 C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\apricity\yumoai\ai，AUI 已重载
+[0512月2026 10:55:13.915] [Server thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] NodeAnnounce：玩家=Dev 共享=false 地址=-:0 槽=1 模型=unknown key=****
+[0512月2026 10:55:14.571] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 启动引擎：C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin\llama-server.exe -m C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\models\Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 25616 --api-key a00f**** --parallel 1 -c 8192 -ngl 99 -t 10 -a Qwen3.5-4B-Q4_K_M --no-webui -fa on --no-context-shift -rea off（工作目录 C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin，共享 关）
+[0512月2026 10:55:25.827] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎就绪，端口 25616
+[0512月2026 10:56:05.032] [yumoai-ai-chat/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:25616（超时 30 秒）
+[0512月2026 10:57:07.354] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎空闲 1 分钟无请求，已自动关闭（下次用时会自动重启）
+[0512月2026 11:00:24.958] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎空闲停用后被使用，重新启动
+[0512月2026 11:00:24.961] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 启动引擎：C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin\llama-server.exe -m C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\models\Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 25616 --api-key a00f**** --parallel 1 -c 8192 -ngl 99 -t 10 -a Qwen3.5-4B-Q4_K_M --no-webui -fa on --no-context-shift -rea off（工作目录 C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin，共享 关）
+[0512月2026 11:00:32.920] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎就绪，端口 25616
+[0512月2026 11:00:53.388] [yumoai-ai-chat/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:25616（超时 10 秒）
+[0512月2026 11:00:53.535] [yumoai-ai-chat/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:25616（超时 30 秒）
+[0512月2026 11:01:55.012] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎空闲 1 分钟无请求，已自动关闭（下次用时会自动重启）
+[0512月2026 11:02:58.205] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎空闲停用后被使用，重新启动
+[0512月2026 11:02:58.208] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 启动引擎：C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin\llama-server.exe -m C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\models\Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 25616 --api-key a00f**** --parallel 1 -c 8192 -ngl 99 -t 10 -a Qwen3.5-4B-Q4_K_M --no-webui -fa on --no-context-shift -rea off（工作目录 C:\Users\Administrator\orca\workspaces\yumoai\idle-stop\run\yumoai-ai\bin，共享 关）
+[0512月2026 11:03:02.730] [yumoai-ai-runtime/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎就绪，端口 25616
+[0512月2026 11:04:03.256] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎空闲 1 分钟无请求，已自动关闭（下次用时会自动重启）
+[0512月2026 11:05:00.184] [Render thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] HUD 统计：存在 586.4 秒，整页重建 0 次，日志重排 6 次，DOM 更新 2932 次 / 累计 38.838 ms（avg 0.0132 ms）；AUI 绘制耗时未采样（debug.frameTimingHud 关闭）
+
+## llama-server.log 关键行
+0.03.765.931 I srv  server_run_i: model loaded
+0.03.766.964 I srv  server_on_li: listening on http://127.0.0.1:25616
+0.04.419.751 I slot print_timing: id  0 | task 0 | prompt eval time =     223.44 ms /    13 tokens (   17.19 ms per token,    58.18 tokens per second)
+0.04.419.763 I slot print_timing: id  0 | task 0 |        eval time =     220.90 ms /     8 tokens (   31.56 ms per token,    31.69 tokens per second)

@@ -326,6 +326,8 @@ public final class YumoAiClient {
     public static final String NODE_TIMEOUT = "节点排队超时，换一个节点或稍后再试";
 
     private static void run(long id, String userMessage, NodeStatus node, Listener listener) {
+        // 这一轮从进门到出门都算「引擎有活干」，空闲自动停不许插队。
+        YumoAiRuntime.beginRequest();
         try {
             if (isCancelled(id)) {
                 return;
@@ -420,6 +422,7 @@ public final class YumoAiClient {
         } finally {
             // 走到这里这轮就结束了，排队计时器必须停，否则会一直往后叫。
             purgeWatchers(id);
+            YumoAiRuntime.endRequest();
         }
     }
 

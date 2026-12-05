@@ -1,0 +1,10 @@
+=== G10 实测（2026-12-05）===
+-- 11:31:25 引擎就绪 pid 5220（25616）
+-- 11:33:09 保存并退出到标题屏（世界下线，引擎继续跑）
+[0512月2026 11:33:09.358] [Server thread/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 节点下线：380df991-f603-344c-a090-369bad2a924a
+[0512月2026 11:33:38.565] [Render thread/INFO] [net.minecraft.client.Minecraft/]: Stopping!
+[0512月2026 11:33:38.729] [yumoai-engine-exit/INFO] [com.yumo233.yumoai.YumoAiMod/]: [yumoai-ai] 引擎已关闭
+-- 退出游戏后 tasklist llama-server.exe：
+��Ϣ: û�����е�����ƥ��ָ����׼��
+-- 25616 监听：
+(无)
