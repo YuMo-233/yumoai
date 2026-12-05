@@ -1,6 +1,8 @@
 # Item 换行 / Item 70 交付报告
 
-**提交**：`89b280b`（换行 / Esc / 加粗的代码 + 证据）、`a182529`（本报告初版）、`b544ece`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）。分支 `YuMo-233/aui-inject`，未 push、未开 PR。
+**提交**（已 rebase 到 `origin/main` = `c9c952c` 之上）：`d4c9d00`（换行 / Esc / 加粗的代码 + 证据）、`09b2325`（本报告初版）、`373f16d`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）、`19873ad`（补提交哈希）。分支 `YuMo-233/aui-inject`。
+
+rebase 前的原始三笔是 `89b280b` / `a182529` / `b544ece` / `f644de7`；冲突与主干重叠的只有 `YumoAiUi.java`，按「主干的新实现（hudHint / 引擎状态 / 节点切换）全保留，只叠本人三处修复」解，最终差异就是上表那几行。
 **分支**：`YuMo-233/aui-inject`（worktree `C:/Users/Administrator/orca/workspaces/yumoai/aui-inject`）。未 push、未开 PR。
 **jar**：`build/libs/yumoai-1.0.2.jar`，54,708,100 字节；`META-INF/jarjar/` 26 个条目（基线未变）。
 
@@ -71,11 +73,12 @@
 ```
 $ ./gradlew build --console=plain
 BUILD SUCCESSFUL
-build/libs/yumoai-1.0.2.jar  54,711,926 字节
+build/libs/yumoai-1.0.2.jar  54,782,542 字节
 $ unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
 26
 $ ./gradlew test --rerun-tasks --console=plain
-BUILD SUCCESSFUL  (6 actionable tasks: 6 executed；InlineMarkupTest 10 例全 PASSED)
+BUILD SUCCESSFUL  (8 actionable tasks: 8 executed)
+共 101 个用例、0 失败、0 错误、4 跳过（其中 InlineMarkupTest 10 例全 PASSED）
 ```
 
 实机链路（脚手架端口 25612，`POST /api/game/enter {"world":"Item57Gate"}` → `POST /api/input/key {"key":"V"}` 开面板）：
