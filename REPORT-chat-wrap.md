@@ -184,8 +184,8 @@ python docs/evidence-chat-wrap/check_pixels.py 07-final-reply.png
 ## 9. 本轮基线
 
 ```
-$ git rev-parse HEAD
-19b7f5a...                                    # 本报告这一笔；其父 2f7ef75 是合并提交
+$ git rev-parse --short HEAD                  # jar 就是这一个提交构建的
+2f7ef75                                       # 合并 origin/main(465025e)
 $ git merge-base --is-ancestor 465025e HEAD && echo yes
 yes
 $ cat src/main/resources/yumoai-ai/pages/version.txt
@@ -196,5 +196,7 @@ $ unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
 26
 $ ./gradlew test --rerun-tasks             # BUILD SUCCESSFUL，12 个结果文件、101 个用例
 ```
+
+**jar 与代码定稿在 `2f7ef75`**；其后 `19b7f5a`（本报告 §7–§9 + `check_pixels.py`）与哈希对齐提交只动 `REPORT-chat-wrap.md` 和 `docs/evidence-chat-wrap/check_pixels.py`，`src/` 与 `yumoai-ai/pages/` 一个字节没变，所以那段 jar 对当前页面仍然有效。
 
 分支 `YuMo-233/aui-inject` 原先停在 `556f6e5`，落后 `origin/main` 的合并提交 `465025e`（该 merge 的第二个 parent 就是 `556f6e5`）；本轮用 `git merge --no-ff origin/main` 合进来，无冲突，未 rebase 任何人的提交。页面内容与 `D:/app/yumoai` 的 main 分支一致（version=5、`width: 78%`）。未 push、未开 PR。
