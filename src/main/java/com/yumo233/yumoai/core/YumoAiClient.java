@@ -52,6 +52,18 @@ public final class YumoAiClient {
     /** 历史最多占用的 token 数：上下文窗口的 85%。 */
     public static final long HISTORY_BUDGET = Math.round(CONTEXT_SIZE * 0.85d);
 
+    /**
+     * 从请求发出去到开始读流（含读响应头）的最长允许时间。
+     *
+     * <p>和 {@link NodeSelector#NODE_DEAD_MS} 分工不同：那一个盯的是「流已经开了、多久没收到
+     * 第一个事件」，这一个盯的是「流还没开、连响应头都没拿到」。节点进程被挂起时 TCP 还连着、
+     * 一个字节都不回也不发 RST，只有这一档能在 10 秒内把它判死换掉。</p>
+     */
+    public static final long NODE_STALL_MS = 10_000L;
+
+    /** 判死原因：节点进程挂着不动（首字看门狗和读响应头兜底共用同一句话）。 */
+    static final String NODE_STALL_REASON = "节点进程无响应";
+
     /** 流式回调，全部已切到客户端线程。{@code onDelta} 给的是<b>累计</b>文本。 */
     public interface Listener {
         /** 累计文本更新（不是增量）。 */
@@ -333,7 +345,7 @@ public final class YumoAiClient {
      * 一轮请求的结局。{@code null} 表示已经收尾（成功 / 报错 / 取消），不用再换节点；
      * 非 {@code null} 表示这个节点死了，里面是给判死表和界面的原因。
      */
-    private record Dead(String reason) {
+    record Dead(String reason) {
     }
 
     /**
@@ -387,7 +399,7 @@ public final class YumoAiClient {
     }
 
     /** 跑一次；返回 {@code null} 表示这轮已经结束（含取消）。 */
-    private static Dead attempt(long id, String userMessage, NodeStatus node, Listener listener) {
+    static Dead attempt(long id, String userMessage, NodeStatus node, Listener listener) {
         try {
             if (isCancelled(id)) {
                 return null;
@@ -429,13 +441,12 @@ public final class YumoAiClient {
 
             // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了。
             // 读流仍然是本线程在跑（不另起线程读流），看门狗只负责 close + interrupt。
+            // 开流本身走 openStream：那一步卡在读响应头上，本线程只等到 NODE_STALL_MS 为止。
             java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
                     new java.util.concurrent.atomic.AtomicReference<>();
             firstByteWatch(id, node, streamRef);
 
-            try (StreamResponse<RawMessageStreamEvent> stream =
-                         client(node.baseUrl(), node.apiKey(), timeoutSeconds(node))
-                                 .messages().createStreaming(params)) {
+            try (StreamResponse<RawMessageStreamEvent> stream = openStream(node, params)) {
                 streamRef.set(stream);
                 for (RawMessageStreamEvent event : stream) {
                     if (isCancelled(id)) {
@@ -477,6 +488,9 @@ public final class YumoAiClient {
             boolean cut = truncated[0];
             onClient(() -> listener.onDone(full, cut));
             return null;
+        } catch (NodeStalled e) {
+            // 响应头没在 NODE_STALL_MS 内拿到（或看门狗已经判死）：这个节点就是死了，换。
+            return new Dead(e.getMessage());
         } catch (AnthropicServiceException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 服务端返回错误 {}：{}", e.statusCode(), e.getMessage());
             String msg = serviceMessage(e.statusCode(), e.getMessage());
@@ -519,6 +533,128 @@ public final class YumoAiClient {
         }
     }
 
+    // ------------------------------------------------------------------ 打开流
+
+    /**
+     * 读响应头超时（{@link #NODE_STALL_MS} 到点）或看门狗判死后抛这个，
+     * 由 {@link #attempt} 的 catch 转成 {@link Dead} 去换节点。
+     */
+    private static final class NodeStalled extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        NodeStalled() {
+            super(NODE_STALL_REASON, null, false, false);
+        }
+    }
+
+    /**
+     * 打开响应流的可打断版本。
+     *
+     * <p>{@code createStreaming} 在对方进程被挂起时会一直阻塞在读响应头上：SDK 的
+     * {@link StreamResponse#close()} 和 {@code AnthropicOkHttpClient.close()} 都打断不了
+     * 已经卡在 socket 读里的调用（实测过，关流要等读超时才回来）。所以把这一段丢进一条
+     * daemon 线程，本线程只有界地等 {@link #NODE_STALL_MS}；到点就把它丢下、判节点死了
+     * 去换下一个。首字看门狗的 interrupt 现在打在 {@code Future.get} 上，能立刻醒。</p>
+     *
+     * <p>被丢下的线程不会泄漏：SDK 自己的读超时（{@link #timeoutSeconds}，远端 60 秒）到了
+     * 它会结束；它要是晚一步才把流开出来，也由它自己就地关掉，绝不留一条没人消费的流。</p>
+     *
+     * <p>排队不受影响：槽满时服务端已经回了响应头和 SSE 帧头，{@code createStreaming} 早就
+     * 返回了，20 秒、60 秒的排队照旧由 {@link #timeoutSeconds} 那档兜。</p>
+     */
+    private static StreamResponse<RawMessageStreamEvent> openStream(NodeStatus node, MessageCreateParams params)
+            throws AnthropicServiceException, AnthropicIoException, AnthropicException {
+        java.util.concurrent.CompletableFuture<StreamResponse<RawMessageStreamEvent>> opening =
+                new java.util.concurrent.CompletableFuture<>();
+        java.util.concurrent.ExecutorService opener =
+                java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                    Thread t = new Thread(r, "yumoai-ai-stream-open");
+                    t.setDaemon(true);
+                    return t;
+                });
+        try {
+            opener.execute(() -> {
+                try {
+                    StreamResponse<RawMessageStreamEvent> stream =
+                            client(node.baseUrl(), node.apiKey(), timeoutSeconds(node))
+                                    .messages().createStreaming(params);
+                    // 本线程已经放弃等待了（超时 / 被判死）：这条流没人用，开出来就地关掉。
+                    if (!opening.complete(stream)) {
+                        closeQuietly(stream);
+                    }
+                } catch (Throwable t) {
+                    opening.completeExceptionally(t);
+                }
+            });
+            return opening.get(NODE_STALL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            NodeStalled stalled = new NodeStalled();
+            if (opening.completeExceptionally(stalled)) {
+                YumoAiMod.LOGGER.warn("[yumoai-ai] {} {} ms 内没读到响应头，判为节点进程无响应",
+                        node.describe(), NODE_STALL_MS);
+                throw stalled;
+            }
+            // 刚好压在到点那一刻开出来了：取消不成功说明它已经完成，那就接着用。
+            StreamResponse<RawMessageStreamEvent> late = nowOrNull(opening);
+            if (late != null) {
+                return late;
+            }
+            throw stalled;
+        } catch (InterruptedException e) {
+            // 首字看门狗判死后 interrupt 读线程，就从这里醒过来（中断位已由 get 清掉）。
+            NodeStalled stalled = new NodeStalled();
+            opening.completeExceptionally(stalled);
+            StreamResponse<RawMessageStreamEvent> late = nowOrNull(opening);
+            if (late != null) {
+                return late;
+            }
+            throw stalled;
+        } catch (java.util.concurrent.ExecutionException e) {
+            // 开流本身失败了：把原因原样交回本线程，让 attempt 的 catch 按老规矩处理。
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            if (cause instanceof AnthropicServiceException service) {
+                throw service;
+            }
+            if (cause instanceof AnthropicIoException io) {
+                throw io;
+            }
+            if (cause instanceof AnthropicException api) {
+                throw api;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw new AnthropicIoException("打开模型响应流失败", cause);
+        } finally {
+            // 只 shutdown 不 shutdownNow：已经开出来的流归调用方用，被丢下的那条线程
+            // 由 SDK 自己的读超时结束，daemon 身份保证它不拖住 JVM。
+            opener.shutdown();
+        }
+    }
+
+    private static StreamResponse<RawMessageStreamEvent> nowOrNull(
+            java.util.concurrent.CompletableFuture<StreamResponse<RawMessageStreamEvent>> future) {
+        try {
+            return future.getNow(null);
+        } catch (java.util.concurrent.CompletionException | java.util.concurrent.CancellationException e) {
+            return null;
+        }
+    }
+
+    private static void closeQuietly(StreamResponse<?> stream) {
+        if (stream == null) {
+            return;
+        }
+        try {
+            stream.close();
+        } catch (RuntimeException ignored) {
+            // 关不掉就算了，这条线程本来就要结束。
+        }
+    }
+
     // ------------------------------------------------------------------ 首字看门狗
 
     /** 看门狗最近一次「收到事件」的纳秒时刻。 */
@@ -537,8 +673,9 @@ public final class YumoAiClient {
      *   <li>探得通（槽满排队）→ 不杀，继续等 60 秒的排队上限。</li>
      * </ul>
      *
-     * <p>本机节点没有这一档（30 秒档不动）。读流始终在当前线程，这里只负责 close 和 interrupt。
-     * 返回的线程池由 {@link #purgeWatchers} 回收。</p>
+     * <p>本机节点没有这一档（30 秒档不动）。读流始终在当前线程，这里只负责 close 和 interrupt；
+     * 如果这会儿流还没开出来（{@link #openStream} 正卡在读响应头），interrupt 打在
+     * {@code Future.get} 上，同样能立刻醒过来去换节点。</p>
      */
     private static java.util.concurrent.ScheduledExecutorService firstByteWatch(
             long id, NodeStatus node,
@@ -572,7 +709,7 @@ public final class YumoAiClient {
                 FIRST_BYTE_AT.set(System.nanoTime());
                 return;
             }
-            if (!FIRST_BYTE_REASON.compareAndSet(null, "节点进程无响应")) {
+            if (!FIRST_BYTE_REASON.compareAndSet(null, NODE_STALL_REASON)) {
                 return;
             }
             YumoAiMod.LOGGER.warn("[yumoai-ai] {} 首字超时 {} ms 且探活不通，判为节点已下线",
