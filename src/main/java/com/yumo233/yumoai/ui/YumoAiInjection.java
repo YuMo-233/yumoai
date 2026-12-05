@@ -8,6 +8,7 @@ import com.sighs.apricityui.element.AbstractText;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Position;
+import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.YumoAiMod;
 
 import net.minecraft.client.Minecraft;
@@ -75,11 +76,15 @@ public final class YumoAiInjection {
             YumoAiMod.LOGGER.warn("[yumoai] 注入文本不在客户端线程，已忽略。");
             return false;
         }
-        Document doc = YumoAiUi.currentChatDocument();
+        Document doc = activeDocument();
         if (doc == null) {
             return false;
         }
         Element element = doc.getElementById(INPUT_ID);
+        if (!(element instanceof AbstractText)) {
+            // 设置页这类没有 #ya-input 的页面，退到当前有焦点的输入框。
+            element = doc.getFocusedElement();
+        }
         if (!(element instanceof AbstractText editable) || !editable.canEditText()) {
             return false;
         }
@@ -122,14 +127,23 @@ public final class YumoAiInjection {
             YumoAiMod.LOGGER.warn("[yumoai] 注入点击不在客户端线程，已忽略。");
             return false;
         }
-        Document doc = YumoAiUi.currentChatDocument();
+        Document doc = activeDocument();
         if (doc == null) {
             return false;
         }
 
         Position gui = new Position(guiX, guiY);
-        Element target = doc.hitTest(doc.guiToDocumentPosition(gui));
-        if (target == null || !isInteractive(target)) {
+        Position docPoint = doc.guiToDocumentPosition(gui);
+        Element target = doc.hitTest(docPoint);
+        boolean interactive = target != null && isInteractive(target);
+        if (YumoAiLayoutDump.on()) {
+            // 只在调试开关打开时打：用来查「为什么这个按钮点不到」。
+            YumoAiMod.LOGGER.info("[yumoai-ai] 点击探测 gui=({}, {}) doc=({}, {}) 命中={} 可交互={}",
+                    guiX, guiY, docPoint == null ? "?" : Math.round(docPoint.x),
+                    docPoint == null ? "?" : Math.round(docPoint.y),
+                    YumoAiLayoutDump.describe(target), interactive);
+        }
+        if (!interactive) {
             return false;
         }
 
@@ -145,6 +159,24 @@ public final class YumoAiInjection {
         MouseEvent.tiggerEvent(up, doc);
 
         return true;
+    }
+
+    /**
+     * 当前该操作的文档：谁开着就用谁的。
+     *
+     * <p>聊天面板和设置页都是 {@link ApricityScreen} 的子类，各自持有一张文档，
+     * 所以这里直接问当前的 {@code Screen}，而不是写死聊天面板 —— 否则设置页上的
+     * 按钮（比如「重启引擎」）在自动化下一律点不到。</p>
+     */
+    private static Document activeDocument() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.screen instanceof ApricityScreen screen) {
+            Document doc = screen.getLinkedDocument();
+            if (doc != null && doc.isActive()) {
+                return doc;
+            }
+        }
+        return YumoAiUi.currentChatDocument();
     }
 
     /**
