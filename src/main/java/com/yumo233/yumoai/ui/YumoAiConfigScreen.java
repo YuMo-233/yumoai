@@ -124,6 +124,14 @@ public final class YumoAiConfigScreen extends ApricityScreen {
         if (start != null) {
             start.addEventListener("click", e -> {
                 e.preventDefault();
+                startEngineIfNeeded(doc);
+            });
+        }
+
+        Element restart = doc.getElementById("ya-engine-restart");
+        if (restart != null) {
+            restart.addEventListener("click", e -> {
+                e.preventDefault();
                 restartEngine(doc);
             });
         }
@@ -283,6 +291,25 @@ public final class YumoAiConfigScreen extends ApricityScreen {
             setStatus(doc, "已保存，立刻生效。");
         }
         fillForm(doc);
+    }
+
+    /**
+     * 「启动」：只在引擎没在跑的时候拉起；已经在跑 / 正在起就只更新一句状态，
+     * 不会把能用的引擎踹掉——要踹掉重来点「重启引擎」。
+     */
+    private void startEngineIfNeeded(Document doc) {
+        YumoAiRuntime.State state = YumoAiRuntime.state();
+        if (state == YumoAiRuntime.State.READY) {
+            setStatus(doc, "引擎已经在跑了（端口 " + YumoAiRuntime.port() + "）。");
+            refreshEngineStatus(doc);
+            return;
+        }
+        if (state == YumoAiRuntime.State.STARTING) {
+            setStatus(doc, "引擎正在启动，模型大的话要等一两分钟…");
+            refreshEngineStatus(doc);
+            return;
+        }
+        restartEngine(doc);
     }
 
     private void restartEngine(Document doc) {

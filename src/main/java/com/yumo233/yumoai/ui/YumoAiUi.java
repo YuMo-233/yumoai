@@ -14,6 +14,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.loader.ClientLoader;
 import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.YumoAiHistory;
@@ -824,7 +825,7 @@ public final class YumoAiUi {
             if (live == null) {
                 rebuildLog(log, snapshot, liveText);
             } else {
-                live.setTextContent(liveText);
+                live.setInnerHTML(YumoAiInlineHtml.toHtml(liveText));
             }
         } else if (live != null) {
             // 说完了：内容已经在历史里重画过了，这条临时气泡收掉。
@@ -862,7 +863,7 @@ public final class YumoAiUi {
         }
         if (liveText != null && !liveText.isEmpty()) {
             sb.append("<div id=\"ya-live\" class=\"ya-msg ya-ai ya-live\">")
-                    .append(escapeHtml(liveText))
+                    .append(YumoAiInlineHtml.toHtml(liveText))
                     .append("</div>");
         }
         log.setInnerHTML(sb.toString());
@@ -870,24 +871,8 @@ public final class YumoAiUi {
 
     private static void appendBubbleHtml(StringBuilder sb, String classes, String text) {
         sb.append("<div class=\"ya-msg ").append(classes).append("\">")
-                .append(escapeHtml(text == null ? "" : text))
+                .append(YumoAiInlineHtml.toHtml(text == null ? "" : text))
                 .append("</div>");
-    }
-
-    private static String escapeHtml(String s) {
-        StringBuilder out = new StringBuilder(s.length() + 16);
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '&' -> out.append("&amp;");
-                case '<' -> out.append("&lt;");
-                case '>' -> out.append("&gt;");
-                case '"' -> out.append("&quot;");
-                case '\'' -> out.append("&#39;");
-                default -> out.append(c);
-            }
-        }
-        return out.toString();
     }
 
     private static void appendBubble(Document doc, Element log, String classes, String text, String id) {
@@ -957,6 +942,14 @@ public final class YumoAiUi {
         public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 YumoAiUi.sendFromInput();
+                return true;
+            }
+            if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                // 关面板（页面自己的 DOM keydown 也会关，这里再关一次是幂等的）。
+                // 必须返回 true 把这次 Esc 吃掉：KeyboardHandler 只在「没人处理这个键」时
+                // 才继续往下走到 pauseGame，而那会儿屏幕已经被关成 null 了，pauseGame
+                // 会顺手弹出原版暂停菜单（Item 70-A）。
+                YumoAiUi.closeChat();
                 return true;
             }
             return super.keyPressed(keyCode, scanCode, modifiers);

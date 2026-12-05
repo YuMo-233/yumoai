@@ -84,6 +84,10 @@ body.ya-screen {
 /* 每条消息：<div class="ya-msg ya-user"> / <div class="ya-msg ya-ai"> / <div class="ya-msg ya-error"> */
 #ya-log .ya-msg {
     flex: 0 0 auto;
+    /* 用 width 而不是 max-width：AUI 1.3.2 算文字折行宽度时取的是「最近一层祖先的已用宽度」，
+       max-width 只把背景框收窄、不参与折行，中文就会整行冲出灰底。写成百分比 width 之后，
+       这个宽度既进布局又当折行上界，文字和灰底一样宽。 */
+    width: 78%;
     max-width: 78%;
     padding: 8px 12px;
     border: 3px solid var(--ore-edge);
@@ -93,7 +97,13 @@ body.ya-screen {
     line-height: 1.55;
     white-space: pre-wrap;
     word-break: break-all;
+    overflow-wrap: break-word;
     box-shadow: inset 2px 2px rgba(255, 255, 255, 0.08);
+}
+
+/* 行内加粗：AUI 没有 UA 默认样式表，<strong> 得自己给重量。 */
+#ya-log .ya-msg strong {
+    font-weight: 700;
 }
 
 #ya-log .ya-msg.ya-user {

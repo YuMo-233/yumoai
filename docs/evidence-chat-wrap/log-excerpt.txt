@@ -1,0 +1,8 @@
+[08:38:28] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 页面资源已更新到 C:\Users\Administrator\orca\workspaces\yumoai\aui-inject\run\apricity\yumoai\ai，AUI 已重载
+[08:39:28] [yumoai-ai-runtime/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 引擎就绪，端口 11434
+[08:39:39] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 气泡 HTML：<div class="ya-empty">还没有聊过。说点什么吧，比如「讲个冷笑话」。</div>
+[08:39:40] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 发送入口：输入框 44 字，busy=false
+[08:39:40] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 气泡 HTML：<div class="ya-msg ya-user">请用大约三百字、分三段介绍你自己，每段开头用 <strong>加粗</strong> 的小标题，段与段之间空一行。</div>
+[08:39:41] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 气泡 HTML：<div class="ya-msg ya-user">请用大约三百字、分三段介绍你自己，每段开头用 <strong>加粗</strong> 的小标题，段与段之间空一行。</div><div id="ya-live" class="ya-msg ya-ai ya-live">我是</div>
+[08:39:45] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 本轮结束，最后一段 308 字：我是你的游戏聊天助手，随时待命。无论你在副本里遇到什么怪，或者在 PVP 场上需要战术建议，我都能立刻给出回应。我的知识库覆盖多种热门游戏机制，从技能连招到地图陷阱都有详细记录。
+[08:39:45] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 气泡 HTML：<div class="ya-msg ya-user">请用大约三百字、分三段介绍你自己，每段开头用 <strong>加粗</strong> 的小标题，段与段之间空一行。</div><div class="ya-msg ya-ai">我是你的游戏聊天助手，随时待命。无论你在副本里遇到什么怪，或者在 PVP 场上需要战术建议，我都能立刻给出回应。我的知识库覆盖多种热门游戏机制，从技能连招到地图陷阱都有详细记录。
