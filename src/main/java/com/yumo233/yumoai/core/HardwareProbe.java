@@ -13,6 +13,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.config.YumoAiConfig;
 
 import net.neoforged.fml.loading.FMLPaths;
 
@@ -112,7 +113,7 @@ public final class HardwareProbe {
 
     /** 第一步：引擎自带探测，最可信。 */
     private static ProbeResult probeByLlamaServer(int cores, long ramMb) {
-        Path exe = engineHome().resolve("bin").resolve("llama-server.exe");
+        Path exe = EnginePaths.resolveExe(engineHome());
         if (!Files.isRegularFile(exe)) {
             log("没有 {}，跳过 llama-server 探测", exe.toAbsolutePath());
             return null;
@@ -231,16 +232,23 @@ public final class HardwareProbe {
 
     // ------------------------------------------------------------------ 环境
 
-    /** 引擎运行目录：优先 {@code YUMOAI_AI_HOME}，否则游戏目录下的 {@code yumoai-ai/}。 */
+    /**
+     * 引擎运行目录：统一走 {@link EnginePaths}（{@code YUMOAI_AI_HOME} &gt; 配置 {@code engine.dir} &gt; 默认），
+     * 和运行时用的是同一份解析，别再各拼一遍。
+     */
     private static Path engineHome() {
-        String env = System.getenv("YUMOAI_AI_HOME");
-        if (env != null && !env.isBlank()) {
-            return Paths.get(env.trim()).toAbsolutePath().normalize();
-        }
+        return EnginePaths.resolveHome(safeGameDir(), YumoAiConfig.engineDir(),
+                System.getenv(EnginePaths.ENV_HOME));
+    }
+
+    /**
+     * 游戏目录。FMLPaths 还没就绪时返回 {@code null}，{@link EnginePaths} 会退回当前工作目录，绝不抛。
+     */
+    private static Path safeGameDir() {
         try {
-            return FMLPaths.GAMEDIR.get().resolve("yumoai-ai");
+            return FMLPaths.GAMEDIR.get().toAbsolutePath().normalize();
         } catch (Throwable t) {
-            return Paths.get("yumoai-ai").toAbsolutePath().normalize();
+            return null;
         }
     }
 

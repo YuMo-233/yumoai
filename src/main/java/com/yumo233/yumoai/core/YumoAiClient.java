@@ -254,8 +254,10 @@ public final class YumoAiClient {
             return false;
         }
         try {
-            return java.nio.file.Files.isRegularFile(YumoAiRuntime.modelPath())
-                    && java.nio.file.Files.isRegularFile(YumoAiRuntime.serverExe());
+            java.nio.file.Path model = YumoAiRuntime.modelPath();
+            return model != null
+                    && java.nio.file.Files.isRegularFile(model)
+                    && java.nio.file.Files.isRegularFile(YumoAiRuntime.engineExe());
         } catch (RuntimeException e) {
             return false;
         }

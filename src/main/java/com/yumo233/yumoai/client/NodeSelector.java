@@ -242,9 +242,17 @@ public final class NodeSelector {
         }
     }
 
-    /** 期望的模型标识从模型文件算，缺失时返回 unknown（此时只能走本机）。 */
-    public static String expectedModelId(java.nio.file.Path modelFile, java.nio.file.Path cacheFile) {
-        String id = ModelIdentity.compute(modelFile, cacheFile);
+    /**
+     * 期望的模型标识：模型名怎么落到文件上，统一交给 {@link com.yumo233.yumoai.core.EnginePaths}，
+     * 算哈希交给 {@link ModelIdentity}。缺失时返回 unknown（此时只能走本机）。
+     *
+     * @param modelFile 配置里的模型名 / 路径（规则同 {@code EnginePaths.resolveModel}）
+     * @param home      引擎根目录
+     * @param cacheFile 模型标识缓存文件
+     */
+    public static String expectedModelId(String modelFile, java.nio.file.Path home, java.nio.file.Path cacheFile) {
+        java.nio.file.Path resolved = com.yumo233.yumoai.core.EnginePaths.resolveModel(home, modelFile);
+        String id = ModelIdentity.compute(resolved, cacheFile);
         return id == null ? ModelIdentity.UNKNOWN : id;
     }
 

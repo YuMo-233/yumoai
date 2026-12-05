@@ -1,5 +1,8 @@
 package com.yumo233.yumoai.command;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +19,7 @@ import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.core.YumoAiClient;
+import com.yumo233.yumoai.core.EnginePaths;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.HardwarePreset;
 import com.yumo233.yumoai.core.HardwareProbe;
@@ -121,30 +125,35 @@ public final class YumoAiCommands {
     private static int model(CommandContext<CommandSourceStack> ctx) {
         String raw = StringArgumentType.getString(ctx, "name").trim();
         if (raw.isEmpty()) {
-            return tell(ctx, "得给我一个模型名，比如 /yumoai model Qwen2.5-7B.gguf。");
+            return tell(ctx, "得给我一个模型名或路径，比如 /yumoai model Qwen2.5-7B.gguf。");
         }
-        String name = raw;
-        if (!name.toLowerCase(Locale.ROOT).endsWith(".gguf")) {
-            name = name + ".gguf";
+        Path home = YumoAiRuntime.home();
+        // 路径解析统一走 EnginePaths：纯文件名在 models/ 里找，带分隔符的按引擎目录解析。
+        Path picked = EnginePaths.resolveModel(home, raw);
+        if ((picked == null || !Files.isRegularFile(picked))
+                && !raw.toLowerCase(Locale.ROOT).endsWith(".gguf")) {
+            // 没写扩展名就先补一个再试一次（/yumoai model Qwen2.5-7B）。
+            picked = EnginePaths.resolveModel(home, raw + ".gguf");
         }
-        // 大小写不同的情况兜底成目录里真实的那个文件名。
-        String resolved = name;
-        for (String candidate : YumoAiRuntime.listModels()) {
-            if (candidate.equalsIgnoreCase(name)) {
-                resolved = candidate;
-                break;
-            }
+        if (picked == null || !Files.isRegularFile(picked)) {
+            return tell(ctx, "没找到“" + raw + "”。models 目录里现有：" + modelListText()
+                    + "。也可以写相对引擎目录的路径，比如 ../models/x.gguf。");
         }
-        if (!YumoAiRuntime.listModels().contains(resolved)) {
-            return tell(ctx, "models 目录里没有“" + raw + "”。现有：" + modelListText());
-        }
-        YumoAiConfig.setEngineModelFile(resolved);
+        // 纯文件名存磁盘上真实的写法（大小写兜底）；带路径的按玩家写的原样存。
+        String storage = hasSeparator(raw) || Paths.get(raw).isAbsolute()
+                ? raw
+                : picked.getFileName().toString();
+        YumoAiConfig.setEngineModelFile(storage);
         YumoAiClient.invalidateClient();
         YumoAiRuntime.restart();
         YumoAiRuntime.ensureStarted(
                 () -> { },
                 err -> { });
-        return tell(ctx, "换成 " + resolved + "，正在重启引擎…");
+        return tell(ctx, "换成 " + storage + "（" + picked.toAbsolutePath() + "），正在重启引擎…");
+    }
+
+    private static boolean hasSeparator(String s) {
+        return s.indexOf('/') >= 0 || s.indexOf('\\') >= 0;
     }
 
     // ------------------------------------------------------------------ HUD

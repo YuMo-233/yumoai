@@ -50,6 +50,7 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.IntValue ENGINE_PORT;
     private static final ModConfigSpec.BooleanValue ENGINE_AUTO_START;
     private static final ModConfigSpec.ConfigValue<String> ENGINE_MODEL_FILE;
+    private static final ModConfigSpec.ConfigValue<String> ENGINE_DIR;
     private static final ModConfigSpec.BooleanValue HARDWARE_PROBED;
     private static final ModConfigSpec.IntValue HARDWARE_VRAM_TOTAL_MB;
     private static final ModConfigSpec.ConfigValue<String> HARDWARE_SOURCE;
@@ -91,6 +92,11 @@ public final class YumoAiConfig {
         ENGINE_MODEL_FILE = b
                 .comment("要加载的模型文件名，留空就用 models/ 目录里第一个 .gguf")
                 .define("modelFile", "");
+        ENGINE_DIR = b
+                .comment("引擎与模型所在的目录",
+                        "相对游戏目录，可以写绝对路径，也可以用 .. 指到别处（多个实例共用一份引擎）。",
+                        "整合包分发时请写相对路径，别写死别人机器上的绝对路径。")
+                .define("dir", "yumoai-ai");
 
         b.pop();
         b.push("hardware");
@@ -182,6 +188,20 @@ public final class YumoAiConfig {
         return s == null ? "" : s.trim();
     }
 
+    /**
+     * 引擎与模型所在的目录。
+     *
+     * <p>相对值相对游戏目录；也可以写绝对路径。环境变量 {@code YUMOAI_AI_HOME}
+     * 存在时优先于这里（开发和自动化验收用）。</p>
+     */
+    public static String engineDir() {
+        if (!loaded()) {
+            return "yumoai-ai";
+        }
+        String s = ENGINE_DIR.get();
+        return s == null || s.isBlank() ? "yumoai-ai" : s.trim();
+    }
+
     /** 首次启动是否已经探测过本机硬件。 */
     public static boolean hardwareProbed() {
         return loaded() && HARDWARE_PROBED.get();
@@ -254,6 +274,11 @@ public final class YumoAiConfig {
 
     public static void setEngineModelFile(String value) {
         ENGINE_MODEL_FILE.set(value == null ? "" : value.trim());
+        save();
+    }
+
+    public static void setEngineDir(String value) {
+        ENGINE_DIR.set(value == null || value.isBlank() ? "yumoai-ai" : value.trim());
         save();
     }
 

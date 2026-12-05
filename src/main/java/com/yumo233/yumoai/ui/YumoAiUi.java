@@ -151,7 +151,7 @@ public final class YumoAiUi {
             if (YumoAiConfig.engineAutoStart()) {
                 YumoAiRuntime.ensureStarted(
                         () -> { },
-                        err -> YumoAiMod.LOGGER.warn("[yumoai] 引擎自动启动失败：{}", err));
+                        err -> YumoAiUi.noteStartupFailed(err));
             }
         }
 
@@ -270,6 +270,20 @@ public final class YumoAiUi {
         statusText = "出错了，看下面那条红框。";
         logKey = "";
         renderChatNow();
+    }
+
+    /**
+     * 引擎自己没起来（缺引擎 / 缺模型 / 起失败）：面板里给一条中文提示。
+     *
+     * <p>只在空闲时提示，同一个原因只提示一次：自动启动失败后再手动点「开启」，
+     * 不该一遍遍覆盖玩家正在打的字。</p>
+     */
+    public static void noteStartupFailed(String friendly) {
+        String msg = friendly == null || friendly.isBlank() ? "本地模型引擎没起来。" : friendly;
+        if (busy || msg.equals(errorText)) {
+            return;
+        }
+        noteFailed(msg);
     }
 
     /** 借来的节点槽满了：界面上换成「节点忙，排队中」，请求本身还挂着。 */
@@ -589,7 +603,8 @@ public final class YumoAiUi {
         NodeStatus node = NodeSelector.get().current();
         String where = node.hudText();
         if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && node.source() == NodeStatus.Source.NONE) {
-            return "引擎：" + YumoAiRuntime.stateText();
+            String missing = YumoAiRuntime.missingText();
+            return missing.isEmpty() ? "引擎：" + YumoAiRuntime.stateText() : missing;
         }
         if (busy) {
             return "AI 正在想…｜" + where;

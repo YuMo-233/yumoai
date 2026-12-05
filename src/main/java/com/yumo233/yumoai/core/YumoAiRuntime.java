@@ -16,7 +16,6 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -52,8 +51,9 @@ public final class YumoAiRuntime {
     /** 引擎日志最多回看这么多行，拼给玩家看。 */
     private static final int LOG_TAIL_LINES = 6;
 
-    private static volatile Path home;
     private static volatile State state = State.NOT_STARTED;
+    /** 最近一次检查缺了什么：{@link EnginePaths.Missing#NONE} 表示引擎和模型都齐了。 */
+    private static volatile EnginePaths.Missing missing = EnginePaths.Missing.NONE;
     private static volatile int port = -1;
     private static volatile long startedAtMs;
     private static volatile String lastError = "";
@@ -75,28 +75,17 @@ public final class YumoAiRuntime {
 
     // ------------------------------------------------------------------ 目录
 
-    /** 运行时根目录：{@code YUMOAI_AI_HOME} 优先，否则 {@code <gameDir>/yumoai-ai/}。 */
+    /**
+     * 引擎根目录：环境变量 {@code YUMOAI_AI_HOME} &gt; 配置 {@code engine.dir} &gt; {@code <gameDir>/yumoai-ai}。
+     *
+     * <p>相对值相对游戏目录解析，支持 {@code ..}。所有解析都走 {@link EnginePaths}，
+     * 别在这里自己拼路径。这里刻意不创建目录：目录不存在本身就是一种要报给玩家的错误
+     * （否则永远都报不出「没找到引擎」了）。</p>
+     *
+     * @return 绝对、normalize 过的路径（不存在也会返回）
+     */
     public static Path home() {
-        Path h = home;
-        if (h != null) {
-            return h;
-        }
-        synchronized (LOCK) {
-            if (home == null) {
-                String env = System.getenv("YUMOAI_AI_HOME");
-                if (env != null && !env.isBlank()) {
-                    home = Paths.get(env.trim()).toAbsolutePath().normalize();
-                } else {
-                    home = gameDir().resolve("yumoai-ai");
-                }
-                try {
-                    Files.createDirectories(home);
-                } catch (IOException e) {
-                    YumoAiMod.LOGGER.warn("[yumoai-ai] 创建运行时目录失败：{}", e.toString());
-                }
-            }
-            return home;
-        }
+        return EnginePaths.resolveHome(gameDir(), YumoAiConfig.engineDir(), System.getenv(EnginePaths.ENV_HOME));
     }
 
     /** 游戏根目录。 */
@@ -110,46 +99,47 @@ public final class YumoAiRuntime {
 
     /** {@code models/} 目录。 */
     public static Path modelsDir() {
-        return home().resolve("models");
+        return EnginePaths.resolveModelsDir(home());
     }
 
-    /** 引擎可执行文件路径。 */
-    public static Path serverExe() {
-        return home().resolve("bin").resolve("llama-server.exe");
+    /** 引擎可执行文件：{@code <home>/bin/llama-server.exe}。 */
+    public static Path engineExe() {
+        return EnginePaths.resolveExe(home());
+    }
+
+    /**
+     * 一次路径快照：目录、引擎、模型缺什么，都在这。
+     *
+     * <p>每次现算，改配置立刻生效；缺文件不抛异常，看 {@link EnginePaths.Layout#missing()}。</p>
+     */
+    public static EnginePaths.Layout layout() {
+        return EnginePaths.inspect(gameDir(), YumoAiConfig.engineDir(),
+                System.getenv(EnginePaths.ENV_HOME), YumoAiConfig.engineModelFile());
     }
 
     /**
      * 这次实际要加载的模型文件。
      *
-     * <p>{@code engine.modelFile} 非空就按名字找（大小写不敏感兜底）；
-     * 留空则取 {@code models/} 里按名字排序后的第一个 {@code .gguf}。</p>
+     * <p>解析规则看 {@link EnginePaths#resolveModel}：配置里可以是纯文件名、带分隔符的相对路径，
+     * 也可以是绝对路径；留空取 {@code models/} 里按名字排序后的第一个 {@code .gguf}。</p>
      *
-     * @return 模型文件路径；一个都找不到时返回 {@code models/} 目录本身
-     *         （调用方用 {@code Files.isRegularFile} 一判就知道有没有）
+     * @return 模型路径；一个都找不到时返回 {@code null}
      */
     public static Path modelPath() {
-        String name = resolveModelName();
-        return name.isEmpty() ? modelsDir() : modelsDir().resolve(name);
+        return EnginePaths.resolveModel(home(), YumoAiConfig.engineModelFile());
     }
 
     /**
-     * 这次要用哪个模型文件名（只给文件名，不带目录）。
+     * 这次要用哪个模型（只给文件名 / 末段名字）。
      *
-     * @return 文件名；一个都没有时返回空串
+     * @return 模型名；一个都没有时返回空串
      */
     public static String resolveModelName() {
-        String want = YumoAiConfig.engineModelFile();
-        List<String> all = listModels();
-        if (want != null && !want.isBlank()) {
-            for (String m : all) {
-                if (m.equalsIgnoreCase(want)) {
-                    return m;
-                }
-            }
-            // 不在列表里也照原样返回：可能还没扫到 / 是绝对路径写法，让上层报错说得清楚。
-            return want;
+        Path p = modelPath();
+        if (p == null || p.getFileName() == null) {
+            return "";
         }
-        return all.isEmpty() ? "" : all.get(0);
+        return p.getFileName().toString();
     }
 
     /**
@@ -185,23 +175,9 @@ public final class YumoAiRuntime {
         return out.isEmpty() ? "local-model" : out;
     }
 
-    /** 列出 {@code models/} 下所有 .gguf。 */
+    /** 列出 {@code models/} 下所有 .gguf（解析规则见 {@link EnginePaths#listModels}）。 */
     public static List<String> listModels() {
-        List<String> out = new ArrayList<>();
-        Path dir = modelsDir();
-        if (!Files.isDirectory(dir)) {
-            return out;
-        }
-        try (var stream = Files.list(dir)) {
-            stream.filter(Files::isRegularFile)
-                    .map(p -> p.getFileName().toString())
-                    .filter(n -> n.toLowerCase().endsWith(".gguf"))
-                    .sorted(Comparator.naturalOrder())
-                    .forEach(out::add);
-        } catch (IOException e) {
-            YumoAiMod.LOGGER.warn("[yumoai-ai] 扫描 models/ 失败：{}", e.toString());
-        }
-        return out;
+        return EnginePaths.listModels(modelsDir());
     }
 
     // ------------------------------------------------------------------ 状态
@@ -210,14 +186,32 @@ public final class YumoAiRuntime {
         return state;
     }
 
-    /** 面向玩家的状态词：就绪 / 启动中 / 未启动 / 启动失败 / 已停止。 */
+    /**
+     * 面向玩家的状态词：就绪 / 启动中 / 未启动 / 启动失败 / 已停止。
+     *
+     * <p>文件缺失时（还没启动或启动失败）直接说「未找到引擎 / 未找到模型」，
+     * 别让玩家对着「启动中」干等。</p>
+     */
     public static String stateText() {
+        String missingText = missingText();
+        if (!missingText.isEmpty() && (state == State.FAILED || state == State.NOT_STARTED)) {
+            return missingText;
+        }
         return switch (state) {
             case READY -> "就绪";
             case STARTING -> "启动中";
             case FAILED -> "启动失败";
             case STOPPED -> "已停止";
             case NOT_STARTED -> "未启动";
+        };
+    }
+
+    /** 缺引擎 / 缺模型时给玩家看的状态词；文件齐全时是空串。 */
+    public static String missingText() {
+        return switch (missing) {
+            case HOME_DIR, ENGINE_EXE -> "未找到引擎";
+            case MODELS_DIR, MODEL_FILE -> "未找到模型";
+            case NONE -> "";
         };
     }
 
@@ -261,7 +255,7 @@ public final class YumoAiRuntime {
     public static String modelIdentity() {
         String id = modelId;
         Path p = modelPath();
-        String stamp = p.toAbsolutePath() + "@" + sizeOrZero(p);
+        String stamp = p == null ? "none" : p.toAbsolutePath() + "@" + sizeOrZero(p);
         if (id != null && stamp.equals(modelIdStamp)) {
             return id;
         }
@@ -343,22 +337,23 @@ public final class YumoAiRuntime {
         Process proc = null;
         Path logFile = home().resolve("logs").resolve("llama-server.log");
         try {
-            Path exe = serverExe();
-            if (!Files.isRegularFile(exe)) {
-                fail("没找到本地模型引擎，AI 功能已停用。请把 llama-server.exe 放到 " + exe.toAbsolutePath()
-                        + "（同目录还需要它依赖的 dll），然后重新进游戏。");
+            // 先探一遍路径：缺文件就按情况报中文原因，不去起进程。
+            EnginePaths.Layout layout = layout();
+            missing = layout.missing();
+            if (!layout.ok()) {
+                fail(missingMessage(layout));
                 return;
             }
-            Path model = modelPath();
+            Path exe = layout.exe();
+            Path model = layout.model();
+            if (!Files.isRegularFile(exe)) {
+                missing = EnginePaths.Missing.ENGINE_EXE;
+                fail(missingMessage(layout));
+                return;
+            }
             if (!Files.isRegularFile(model)) {
-                String want = YumoAiConfig.engineModelFile();
-                List<String> all = listModels();
-                String hint = want == null || want.isBlank()
-                        ? "models 目录里一个 .gguf 都没有"
-                        : "指定的模型“" + want + "”不在 models 目录里";
-                fail("没找到模型文件，AI 功能已停用。" + hint + "。请把 .gguf 放到 "
-                        + modelsDir().toAbsolutePath()
-                        + (all.isEmpty() ? "" : "，现在可选的有：" + String.join("、", all)));
+                missing = EnginePaths.Missing.MODEL_FILE;
+                fail(missingMessage(layout));
                 return;
             }
 
@@ -514,12 +509,48 @@ public final class YumoAiRuntime {
         }
     }
 
+    /**
+     * 缺文件时的中文提示。要说清楚三件事：缺什么、该放到哪、整合包里怎么写。
+     *
+     * <p>整合包必须写相对路径：写死别人机器上的绝对路径，装完必然报错。</p>
+     */
+    private static String missingMessage(EnginePaths.Layout layout) {
+        Path defaultHome = gameDir().resolve(EnginePaths.DEFAULT_DIR);
+        return switch (layout.missing()) {
+            case HOME_DIR -> "没找到本地模型引擎，AI 功能已停用。请把引擎文件夹（里面有 bin/llama-server.exe "
+                    + "和它依赖的 dll）放到 " + defaultHome + "，或者在配置的 [engine] dir 里指到实际目录；"
+                    + "当前解析到 " + layout.home() + "。整合包里要写相对路径。";
+            case ENGINE_EXE -> "没找到本地模型引擎，AI 功能已停用。" + layout.exe().toAbsolutePath()
+                    + " 不存在。请把 llama-server.exe 和它依赖的 dll 放到 " + layout.home().resolve("bin")
+                    + "。整合包里要写相对路径。";
+            case MODELS_DIR -> "没找到模型文件，AI 功能已停用。" + layout.modelsDir().toAbsolutePath()
+                    + " 不存在。请把 .gguf 放到这里，或者在配置的 [engine] dir 里指到实际目录；"
+                    + "当前解析到 " + layout.home() + "。整合包里要写相对路径。";
+            case MODEL_FILE -> {
+                String want = layout.detail();
+                List<String> all = EnginePaths.listModels(layout.modelsDir());
+                String hint = want.isEmpty()
+                        ? "models 目录里一个 .gguf 都没有"
+                        : "指定的模型“" + want + "”不在 models 目录里";
+                String options = all.isEmpty() ? "" : "。现在可选的有：" + String.join("、", all);
+                yield "没找到模型文件，AI 功能已停用。" + hint + "。请把 .gguf 放到 " + layout.modelsDir()
+                        + options + "，也可以在 [engine] modelFile 里写模型相对引擎目录的路径（如 ../models/x.gguf）。整合包里要写相对路径。";
+            }
+            case NONE -> "";
+        };
+    }
+
     private static void fail(String friendly) {
-        lastError = friendly == null ? "未知错误" : friendly;
+        String message = friendly == null || friendly.isBlank() ? "本地模型引擎启动失败。" : friendly;
+        boolean repeat = message.equals(lastError);
+        lastError = message;
         state = State.FAILED;
         // 起失败了就别再留着这个端口：baseUrl() 会跟着端口走，留着会让人以为引擎还活着。
         port = -1;
-        YumoAiMod.LOGGER.warn("[yumoai-ai] {}", lastError);
+        if (!repeat) {
+            // 同一个原因别反复刷日志：自动启动、重试、玩家再点一次按钮都会走到这里。
+            YumoAiMod.LOGGER.warn("[yumoai-ai] {}", lastError);
+        }
         List<Consumer<String>> fails = new ArrayList<>(PENDING_FAIL);
         PENDING_READY.clear();
         PENDING_FAIL.clear();
@@ -555,11 +586,12 @@ public final class YumoAiRuntime {
         YumoAiMod.LOGGER.info("[yumoai-ai] 引擎已关闭");
     }
 
-    /** 关掉再允许重新拉起（换模型用）。 */
+    /** 关掉再允许重新拉起（换模型 / 改 engine.dir 用）。 */
     public static void restart() {
         shutdown();
         state = State.NOT_STARTED;
         lastError = "";
+        missing = EnginePaths.Missing.NONE;
     }
 
     private static void killTree(Process p) {

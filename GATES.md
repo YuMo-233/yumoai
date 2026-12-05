@@ -37,7 +37,7 @@ ls ~/.m2/repository/com/yumo233/yumoai/1.0.2/
 前置：`./gradlew runClient`（或把 jar 丢进正式的 mods 目录），并且机器上要有：
 
 - `llama-server.exe`（跟 `llama.cpp` 一起发布的那个二进制）
-- 至少一个 `.gguf` 模型文件，放默认目录（`gameDir/llama/`，见 `YumoAiRuntime` 的模型查找逻辑），或者在 `/yumoai config` 里把 `engine.modelFile` 填成绝对路径
+- 至少一个 `.gguf` 模型文件，放引擎目录下的 `models/`（默认是 `gameDir/yumoai-ai/models/`，目录可以用配置 `[engine] dir` 改），或者在 `/yumoai model` 里写相对引擎目录的路径 / 绝对路径
 
 | # | 怎么验 | 期望 |
 |---|---|---|
@@ -620,6 +620,58 @@ AI 跑在：本机｜按 V 说话
 3. **灌文本前必须把光标顶到末尾**。AUI 1.3.2 的 `setValue("")` 不重置 `cursor`，`AbstractText.insertText` 内部 `value.substring(0, cursor)` 会越界崩客户端 → 先 `setSelectionRange(Integer.MAX_VALUE, Integer.MAX_VALUE, "none")`。
 
 另：输入框与发送按钮的实际元素 id 是 **`#ya-input` / `#ya-send`**（`#wb-*` 是小游戏 mod 的契约，不是这里的）。
+
+## 引擎与模型路径可配置门禁（Item #73，P1–P6）
+
+背景：引擎根目录以前写死在 `YumoAiRuntime`，`HardwareProbe` 又自己拼了一遍，`engineHome()` 和
+`bin/llama-server.exe` 各写一份；模型只能放在 `models/` 里按文件名挑，整合包换盘 / 多实例共用引擎都没法弄。
+现在路径解析只剩**一个入口** `core/EnginePaths.java`，`YumoAiRuntime`、`HardwareProbe`、`YumoAiCommands`、
+`NodeSelector` 全调它，谁都不许再自己拼路径。
+
+> 本节 P1–P6 编号自成一节，和上面「开发性能模组档（P1–P5）」同名不同事，引用时按节内编号。
+
+解析规则：
+
+| 项 | 规则 |
+|---|---|
+| `home()` | `YUMOAI_AI_HOME`（**最高优先级**，验收脚本用）> `[engine] dir` > `yumoai-ai`；相对值相对 `gameDir`，绝对路径原样，`..` 可以 |
+| `engineExe()` | `home()/bin/llama-server.exe` |
+| 模型 | 绝对路径直接用；带 `/` 或 `\` 的相对路径相对 `home()`；纯文件名去 `home()/models/`（大小写不敏感兜底到磁盘真实写法）；`modelFile` 留空 → `models/` 里按名字排序第一个 `.gguf` |
+| 缺文件 | `EnginePaths.inspect()` 只回报 `Missing`（`HOME_DIR` / `ENGINE_EXE` / `MODELS_DIR` / `MODEL_FILE`），不抛异常；调用方拿 `Layout#ok()` 判 |
+
+缺文件时的表现（P4 要看的就这两处，纯逻辑部分已由 P2 覆盖）：
+
+- HUD 状态：`未找到引擎` / `未找到模型`，**不卡在「启动中」**（`YumoAiRuntime.stateText()` 优先回 `missingText()`，`YumoAiUi.hudHint()` 直接显示，不再加「引擎：」前缀叠词）。
+- 聊天面板：一条中文提示，说清「放哪（`<游戏目录>/yumoai-ai/` 或改 `[engine] dir`）、整合包里要写相对路径」；同一原因只提示一次，不覆盖玩家正在打的字，不刷日志、不无限重启引擎。
+
+| # | 命令 / 做法 | 期望 | 结果 |
+|---|---|---|---|
+| P1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL in 10s`；`build/libs/yumoai-1.0.2.jar` **54,768,583 B** / sha256 `f63a2654fd405b8cf27ee859bb0201e8cdb1892e56b17e094bdda6eac53e5ca1` |
+| P2 | `./gradlew test --rerun-tasks` | 全绿；路径解析六类（相对 / 绝对 / `..` / 纯文件名 / 留空 / 目录不存在）各至少一条 | ✅ 整套 **68 tests / 0 failed / 4 skipped**（4 条 E2E 要 `YUMOAI_E2E_MODEL`）；其中 `EnginePathsTest` **12 条全 PASSED**：`relativeDirResolvesAgainstGameDir` / `absoluteDirIsUsedAsIs` / `dotDotCanEscapeGameDir` / `envHomeWinsOverConfigAndDefault` / `plainFileNameLooksInsideModelsAndIgnoresCase` / `relativeModelPathResolvesAgainstEngineHome` / `absoluteModelPathIsUsedAsIs` / `blankModelFileTakesFirstSortedGguf` / `missingModelReturnsNull` / `missingHomeIsReportedNotThrown` / `missingExeIsReported` / `completeLayoutIsOkAndMatchesRuntimePieces` |
+| P3 | `./gradlew runData --console=plain` | `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL in 21s` |
+| P4 | 真机：`[engine] dir` 指到目录联接（或别的盘）→ 能起引擎、能正常对话；再指到不存在的目录 → 出中文提示、客户端不崩 | 两条都符合 | ⏳ **待窗口**（协调者要求：本机空闲内存只有 1.3 GB，跑不了客户端，本 worker 未抢 mcgate visual 槽，实机部分统一由协调者补跑） |
+| P5 | G7–G12 不回退 | 有窗口才跑；没窗口先跑纯逻辑部分 | ⏳ **部分**：自动项 G1–G6、G13 本轮全绿（见上）；G7–G12 是人工项，待窗口 |
+| P6 | `unzip -l build/libs/yumoai-1.0.2.jar \| grep -c "META-INF/jarjar/"` | 仍为 **26** | ✅ 26（与改动前基线一致） |
+
+P4 / G7–G12 补跑步骤（协调者拿到窗口后照做）：
+
+```bash
+# 目录联接当引擎目录（Windows，管理员或开发者模式）
+mklink /J run\yumoai-ai-linked D:\yumoai-ai-shared
+# run/config/yumoai-common.toml 里 [engine] dir = "yumoai-ai-linked"（或绝对路径）
+./gradlew runClient --console=plain
+# 反例：把 dir 改成 "no-such-dir"，看 HUD 是否「未找到引擎」、面板是否一条中文提示、日志是否只打一次、客户端是否还活着
+```
+
+复跑本节 P1–P3、P6：
+
+```bash
+rm -rf src/generated/resources/.cache
+./gradlew build --console=plain
+./gradlew test --rerun-tasks
+./gradlew runData --console=plain
+unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
+```
 
 ## 已知边界（v1 故意不做）
 
