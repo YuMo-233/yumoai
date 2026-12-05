@@ -27,5 +27,15 @@ jobs:
       - name: 去掉本机专用的 org.gradle.java.home
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
-      - name: Build with Gradle
+      # 56 条 JUnit 5 单测（52 条通过 + 4 条 E2E 跳过）；E2E 需要 YUMOAI_E2E_MODEL，未设置环境变量时跳过，不算失败。
+      # --no-build-cache：确保每次 CI 真正执行用例，而不是从 Gradle build cache 直接复用上次的测试结果。
+      - name: Unit tests
+        run: ./gradlew test --no-build-cache --console=plain
+
+      # data() 运行配置：执行数据生成并输出到 src/generated/resources。
+      - name: Datagen
+        run: ./gradlew runData --console=plain
+
+      # 保留原有构建：编译、检查并产出 jar。
+      - name: Build jar
         run: ./gradlew build --console=plain
