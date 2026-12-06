@@ -120,6 +120,31 @@ class AuiPageCssTest {
                 "计划卡片要有确认 / 取消两个按钮");
     }
 
+    @Test
+    @DisplayName("HUD 宽 320、底边给快捷栏让位（CSS 写 26、Java 侧下限同值）")
+    void hudWidthAndHotbarClearance() throws IOException {
+        String css = read(CHAT_CSS);
+        int width = pxNear(css, "--ya-hud-w: ", "HUD 面板宽");
+        assertTrue(width == 320, "HUD 宽应等于原版聊天框宽 320，实际 " + width);
+
+        int bottom = pxNear(css, "--ya-hud-bottom: ", "HUD 底边留白");
+        // 快捷栏 22 高 + 4 留白 = 26；底边比这个还小就会被快捷栏压住。
+        assertTrue(bottom >= 26, "HUD 底边留白 " + bottom + " < 26，会压到快捷栏");
+
+        String panel = blockAfter(css, ".ya-hud-panel {", CHAT_CSS);
+        assertNotNull(panel, "chat.css 里要有 .ya-hud-panel");
+        assertTrue(panel.contains("bottom: var(--ya-hud-bottom)"),
+                "面板要真的用上 --ya-hud-bottom：" + panel);
+        assertTrue(panel.contains("width: min(var(--ya-hud-w), calc(100vw - 8px))"),
+                "宽度要按视口收窄");
+
+        // Java 侧写的 inline style 优先级高于样式表，所以下限必须在代码里也兜一遍。
+        assertTrue(YumoAiUi.HUD_BOTTOM_CLEARANCE_PX >= 26,
+                "positionHud 的下边下限 " + YumoAiUi.HUD_BOTTOM_CLEARANCE_PX + " < 26");
+        assertTrue(YumoAiUi.HUD_BOTTOM_CLEARANCE_PX == bottom,
+                "CSS 与 Java 的下边留白要一致：" + bottom + " vs " + YumoAiUi.HUD_BOTTOM_CLEARANCE_PX);
+    }
+
     // ------------------------------------------------------------------ 工具
 
     private static String read(String resource) throws IOException {

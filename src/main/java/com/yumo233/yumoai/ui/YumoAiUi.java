@@ -60,6 +60,16 @@ public final class YumoAiUi {
     /** 设置页页面逻辑路径。 */
     public static final String CONFIG_PATH = "yumoai/ai/config.html";
 
+    /**
+     * HUD 贴下边时离视口底最少留多少 GUI px：快捷栏 22 高 + 4 留白。
+     *
+     * <p>快捷栏在视口底部居中（3 档实测 gui y=266..288、x=165..347，视口 512×288），
+     * 配置里的 {@code hudOffsetY} 默认只有 10，会让面板底边压在快捷栏上；这里兜住下限。
+     * 样式表里的 {@code --ya-hud-bottom} 也是 26，但 Java 写的 inline style 优先级更高，
+     * 所以真正的下限在 {@link #positionHud()} 里。</p>
+     */
+    static final int HUD_BOTTOM_CLEARANCE_PX = 26;
+
     /** HUD 只显示最近这么多条。 */
     private static final int HUD_LINES = 6;
     /** HUD 刷新节流：每隔这么多 tick 更新一次（20 tick = 1 秒）。 */
@@ -664,7 +674,11 @@ public final class YumoAiUi {
             return;
         }
         int x = YumoAiConfig.hudOffsetX();
-        int y = YumoAiConfig.hudOffsetY();
+        // 下边锚点的 offsetY 不能小于快捷栏高度，否则面板会被快捷栏压住。
+        int y = switch (YumoAiConfig.hudAnchor()) {
+            case BOTTOM_LEFT, BOTTOM_RIGHT -> Math.max(YumoAiConfig.hudOffsetY(), HUD_BOTTOM_CLEARANCE_PX);
+            case TOP_LEFT, TOP_RIGHT -> YumoAiConfig.hudOffsetY();
+        };
         String px = "px;";
         String anchor = switch (YumoAiConfig.hudAnchor()) {
             case TOP_LEFT -> "left:" + x + px + "top:" + y + px + "right:auto;bottom:auto;";

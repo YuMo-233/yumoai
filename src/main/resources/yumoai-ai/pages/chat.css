@@ -28,12 +28,14 @@ body.ya-config-body {
     --ya-panel-h: 250px;
     --ya-panel-margin: 8px;
 
-    /* HUD：宽保持 380（主人说这个大小差不多），只缩字号；
+    /* HUD：宽 320（= 原版聊天框宽，主人给的原版锚点表）；底边 26 给快捷栏让位
+       （快捷栏 22 高 + 4 边距，3 档下快捷栏占 y=266..288，HUD 底边 26 就不压上去）。
        日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。
        视口高 ≤400 时下面有 @media 覆盖成 2 行 + 总高硬上限 100（见「矮视口」那段）。 */
-    --ya-hud-w: 380px;
+    --ya-hud-w: 320px;
     --ya-hud-log-h: 76px;
     --ya-hud-margin: 4px;
+    --ya-hud-bottom: 26px;
 
     /* 设置页：320×220（原版选项屏 / 快捷栏那一档），小视口里 min() 会再收。 */
     --ya-config-w: 320px;
@@ -349,11 +351,13 @@ body.ya-hud {
 }
 
 /* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。
-   宽度同样按「视口 - 留白」收；高度只给上限，矮视口下日志区自己滚动，不会越出视口。 */
+   宽度同样按「视口 - 留白」收；高度只给上限，矮视口下日志区自己滚动，不会越出视口。
+   bottom 用 --ya-hud-bottom（26）而不是 4：3 档实测快捷栏占 gui y=266..288（视口高 288），
+   底边贴 4 会让 182×12 GUI px 的面板压在快捷栏上，截图里肉眼可见。 */
 .ya-hud-panel {
     position: fixed;
     left: var(--ya-hud-margin);
-    bottom: var(--ya-hud-margin);
+    bottom: var(--ya-hud-bottom);
     box-sizing: border-box;
     width: min(var(--ya-hud-w), calc(100vw - 8px));
     max-height: calc(100vh - 6px);
