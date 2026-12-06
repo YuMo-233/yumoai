@@ -154,31 +154,106 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 | 117-G13 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` |
 | 117-G14 | `./gradlew test --rerun-tasks --console=plain` | 合入 main（`f997189`）后 `tests=137 failures=0 errors=0 skipped=4`（main 带进 25 条，本支 +11：`AuiGuiScaleTest` 6 + `AuiPageCssTest` 5） |
 | 117-G15 | 三页 `mode=gui` + 全仓 `mode=browser` | ✅ 均 `mode=gui`；`mode=browser` 0 命中 |
-| 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | 待真机 |
-| 117-G17 | 同上 rect 越界判定 | 待真机 |
-| 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | 待真机 |
+| 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | ✅ 6/6 组探针 `viewport` 与 GUI 尺寸逐像素相等、`sizeOk=true`（见下方读数表） |
+| 117-G17 | 同上 rect 越界判定 | ✅ 6 组各 40 个 rect，`insideViewport=false` / `insidePanel=false` **0 个**（未出现的计划卡片 5 个元素记 `hidden`，见下方说明） |
+| 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | ✅ 30 张（6 组 × `hud/chat/config/plan/after`）；其中 config 与 plan 两张拍的是「界面没开」，见下方缺口说明 |
 | 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt`（7→8）+ 补偿 / 探针 / 命令接线 + 新增 3 类 + `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 5 条 + GATES/报告 |
-| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；**两种视口高度各测一遍** | 待真机（vh≥400 时 HUD 面板 ≈104 高；vh<400 时 ≤100、HUD 日志区 24） |
+| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；**两种视口高度各测一遍** | ✅ 6 组全部 `stage=READY_PAINT` ×3（hud / chat / 每个界面各一次）、`status=ready` 或 `ready-no-paint`、`resourceFailures=0`；`[yumoai-ai] viewport` 6 组全部 `zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全 PASSED；5 档内 zoom=1、6/9/15/20→1.2/1.8/3/4、>20 夹 4、单调、1 CSS px=1 GUI px、4K 屏公式 |
 | 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 5 条全绿：三页 mode=gui；`@media (max-height: 400px)` 存在且日志区 24 / 面板封顶 100 / 不出滚动条 / 写在基础 token 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号；计划卡片高 ≤96 且字号走 token |
 
-真机四项（117-G16/G17/G18/G20）尚未执行：本机唯一 visual 槽被并行的另一个 worker 占用，
-`mcadb launch` 被门禁拒绝（见「已知限制」第 7 条）。取证脚本已备好，拿到槽后按 6 组窗口/档位补齐。
+### 真机读数（2026-12-07 06:18–06:27，6 组全部跑完）
+
+本机物理屏 1280×720，窗口尺寸靠 `run/config/fml.toml` 的 `earlyWindowWidth/Height` 钉住（见下方
+「为什么只改 `options.txt` 不够」）。每组 `<tag>` = `s<档位>-<窗口宽>x<窗口高>`。
+
+| 组 | 窗口 | 档位 | 探针视口（= GUI 尺寸） | `sizeOk` | HUD 面板高 | 越界 rect |
+|---|---|---|---|---|---|---|
+| `s3-1536x864` | 1536×864 | 3 | 512×288 | true | 52 css px | 0 |
+| `s2-1536x864` | 1536×864 | 2 | 768×432 | true | 104 css px | 0 |
+| `s2-854x480` | 854×480 | 2 | 427×240 | true | 52 css px | 0 |
+| `s1-1536x864` | 1536×864 | 1 | 1536×864 | true | 104 css px | 0 |
+| `s2-1024x768` | 1024×768 | 2 | 512×384 | true | 52 css px | 0 |
+| `s2-1280x548` | 1280×548 | 2 | 640×274 | true | 52 css px | 0 |
+
+* 视口：所有组都是「探针读到的 `viewport` == `mcadb status` 的 `width/height` == 窗口像素 ÷ 档位」，
+  换算零误差，`AuiViewportCompensation` 一次都没触发 zoom ≠ 1（`zoom=1.00`，`physical` 恒等于档位）。
+* HUD 收高按阈值分档：视口高 864 / 432 → 全量 104 css px；384 / 288 / 274 / 240 → 52 css px，
+  全部 ≤100，与 `@media (max-height: 400px)` 的预期一致（432 > 400 走全量，384 及以下走紧凑）。
+* 矩形：每组 40 个元素，`insideViewport` / `insidePanel` 无一个 false；面板自身 `insidePanel=n/a`。
+* 计划卡片的 5 个元素（`#ya-plan`、`-summary`、`-steps`、两个按钮）在日志里是 0×0 —— 它们是
+  `display:none`（没有计划时不占位），不算越界，`analyze.py` 把它们单独记成 `hidden`。
+
+**缺口（如实记录）**：这一轮 `/api/clientcommand` 打过去的 `/yumoai hud on` / `config` /
+`plandemo` 都没生效 —— 日志里只有 `chat-hud.html` 和 `chat-screen.html` 两个页面被创建过，
+没有任何 `config.html` 的 `[AUI Open]` 记录，所以 `*-config.png` 与 `*-plan.png` 拍的是
+「界面没开」，`#ya-plan` 也没量到非零尺寸。取证脚本当时把 `mcadb` 的返回都 `>/dev/null`
+吞了，具体是 `unknown_command` 还是 HTTP 层没通，这一轮无法判定。
+已补的对策（本分支）：
+
+1. `run-matrix.sh` 进世界后先打一条 `/aiscaffoldclient ping` 做**指令通道预检**，
+   返回里没有 `"ok":true` 就直接 `exit 3` 判这组无效，不再拍没用的图；
+2. 其余 `mcadb` 调用不再吞输出；
+3. `/yumoai plandemo` 改成「先开面板、再塞计划」（原来反着来，`showPlan()` 里那次重绘
+   撞上文档还没建是空转）；探针选择器 `#ya-plan-actions` 改成 `.ya-plan-actions`（html 里是 class）。
+
+客户端指令通道一通，补跑一组 `s3-1536x864` 就能把 config / plan 两张图补齐，其余读数和门禁不受影响。
 
 ## 真机取证计划
 
-`docs/debug_shots/ui-scale/run-matrix.sh <窗口宽> <窗口高> <档位>`：改 `run/options.txt`
-（`fullscreen:false` + `overrideWidth/Height` + `guiScale`）→ 重启客户端 → 进世界 →
-`/yumoai hud on` 截图 → `V` 开聊天截图 → `ESC` → `/yumoai config` 截图 → 抓 `uirects` 日志留档。
+三个脚本都在 `docs/debug_shots/ui-scale/`（该目录已被 `.gitignore` 忽略，不入仓库）：
+
+* `run-matrix.sh <窗口宽> <窗口高> <档位>` —— 单组取证；
+* `run-all.sh` —— 跑全部 6 组（顺序 3 档 → 2 档 → 1 档 → 其余），每组前后各续一次槽，
+  结束由 `trap` 收尾：`mcadb stop --keep-gate` + `mcgate release`；
+* `arm-and-run.sh` —— 蹲槽：只有「整机 0 个 MC 客户端」且 `visual-1` 槽是 free 或别人 deadline 已过
+  时才 `mcgate acquire`（这样 acquire 里的 `Clear-Expired` 没有任何客户端可杀，不会误伤别人），
+  拿到就立刻 launch（没客户端时空槽 240 秒 idle 会被回收，不能提前占着），跑完自动还槽。
+
+单组流程：改 `run/config/fml.toml` 的 `earlyWindowWidth/Height` + 改 `run/options.txt`
+（`fullscreen:false` + `overrideWidth/Height` + `guiScale`）→ `mcadb stop` →
+`mcadb launch --no-gate --gate-holder aui-scale-ya` → 进世界 `uiscale` → `/yumoai hud on` 截图 →
+`V` 开聊天截图 → `/yumoai uirects` 打日志 → `ESC` → `/yumoai config` 截图 + `uirects` →
+`/yumoai plandemo` 截图 + `uirects` → `ESC` → 拷 `run/logs/latest.log` 归档 → `after` 截图。
+每组 5 张 PNG（`hud` / `chat` / `config` / `plan` / `after`），文件名前缀 `s<档位>-<窗口宽>x<窗口高>-`。
+
+**为什么只改 `options.txt` 不够**：MC 开发运行时在 mod 加载前会先起一个「早期进度窗」
+（`fmlearlywindow`，默认 854x480），加载完会把自己的尺寸写回 MC 的 `Window`
+（`Minecraft.java:459` 先按 options 造 `displaydata`；`Window` 构造器第 90 行调
+`ImmediateWindowHandler.positionWindow`，回调 `w->this.width=this.windowedWidth=w`；
+`DisplayWindow.java:575-582` 直接 `widthSetter.accept(this.winWidth)`）。于是
+`overrideWidth/Height` 白写，档位也被 480 高的自动上限压成 2。早期窗尺寸由
+`config/fml.toml` 的 `earlyWindowWidth/earlyWindowHeight` 决定
+（`FMLConfig.java:44-45` 定义默认 854/480；`DisplayWindow.java:120-131`
+用 `parser.accepts("width").defaultsTo(EARLY_WINDOW_WIDTH)`）。该键是运行时配置，
+`run/` 已被 gitignore，零仓库改动。**若真机上这条仍被写回**，就照协调方指示如实写
+「窗口尺寸无法控制」，矩阵里做不到的组合写明，不凑数。
+
+**取证纪律（硬保护，写进脚本，不靠口头约定）**：
+
+1. `mcgate acquire` 前先 `mcgate verify --holder aui-scale-ya`，槽不是自己的就拒绝启动；
+2. `mcadb launch` 的退出码必须 0，输出落盘成 `s*-launch.json` 方便排错 ——
+   06:05 那轮正是失败被 `>/dev/null` 吞掉，脚本接着去驱动别人的客户端；
+3. 启动后必须确认「整机只有 1 个 MC 客户端」且 `run/.mcadb-launch.json` 里的 `pid` 活着
+   （`launch` 记录字段 `pid` / `port` / `project` / `holder` / `gate`）；
+4. 只进本组的世界：`client.enterWorld world=uiscale || client.createWorld name=uiscale`，
+   `wait_in_world` 轮 status，**世界名不等于 `uiscale` 就立刻放弃整组**；
+5. 只对自己 `mcadb devices` 里那唯一一个实例发指令，出现第 2 个实例就拒绝继续。
+
+**2026-12-07 06:05 事故（证据已作废）**：第 2、3 条当时还没写，`launch` 因「别人的客户端在跑」
+退出 6 却被吞掉，脚本用 `devices` 里那个实例跑完了整组 —— 世界名
+`_debug_war104_060719`、窗口 854x480，属于「画面图标」会话的 Item 104 调试世界。
+那 5 张截图和探针日志都不是本工单的证据，已丢弃（截图文件仍在
+`docs/debug_shots/ui-scale/s3-1536x864-*.png`，文件名会误导，读图时注意）；协调方已请对方重拍。
 
 | 组 | 窗口 | 档位 | GUI 视口 | 文件 |
 |---|---|---|---|---|
-| 1 | 1536×864 | 1 | 1536×864 | `s1-1536x864-{hud,chat,config}.png` |
-| 2 | 1536×864 | 2 | 768×432 | `s2-1536x864-{hud,chat,config}.png` |
-| 3 | 1536×864 | 3 | 512×288 | `s3-1536x864-{hud,chat,config}.png` |
-| 4 | 854×480 | 2 | 427×240 | `s2-854x480-{hud,chat,config}.png` |
-| 5 | 1024×768 | 2 | 512×384 | `s2-1024x768-{hud,chat,config}.png` |
-| 6 | 1280×548 | 2 | 640×274 | `s2-1280x548-{hud,chat,config}.png` |
+| 1 | 1536×864 | 1 | 1536×864 | `s1-1536x864-{hud,chat,config,plan,after}.png` |
+| 2 | 1536×864 | 2 | 768×432 | `s2-1536x864-{hud,chat,config,plan,after}.png` |
+| 3 | 1536×864 | 3 | 512×288 | `s3-1536x864-{hud,chat,config,plan,after}.png` |
+| 4 | 854×480 | 2 | 427×240 | `s2-854x480-{hud,chat,config,plan,after}.png` |
+| 5 | 1024×768 | 2 | 512×384 | `s2-1024x768-{hud,chat,config,plan,after}.png` |
+| 6 | 1280×548 | 2 | 640×274 | `s2-1280x548-{hud,chat,config,plan,after}.png` |
 
 **另加一组计划卡片**（`<tag>-plan.png`）：计划卡片平时要模型真调 `submit_plan` 才出现，
 真机取证不能等对话，所以加了客户端指令 `/yumoai plandemo` —— 塞一份固定示例计划
@@ -188,7 +263,7 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 （`#ya-plan`、`#ya-plan-summary`、`#ya-plan-steps`、`#ya-plan-actions`、确认 / 取消两个按钮），
 `uirects` 会把它们的矩形和 `insidePanel` 一起打出来。
 
-截图只存盘、不回看（遵守取证纪律）。
+截图只存盘、不回看（遵守取证纪律），看图和判读归协调方。
 
 ## 已知限制
 
@@ -197,9 +272,11 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 2. 补偿上限 4.0（对应 20 档），20 档以上 1 CSS px 会小于 1 GUI px，页面比原版略小 —— 刻意不给 zoom 无限涨。
 3. 9px 字号下按钮文字若在实机上被挤，需要单独调 `.button` 的 padding，不动字号（等真机读数）。
 4. 页面视觉（颜色、字重）没改，只改尺寸、字号与溢出策略；视觉回归靠截图存档。
-5. 计划卡片收口后没有真机截图：96 高的上限是按声明算的，实际中文折行后可能比预算多一行，真机要把带计划的对话截一张（117-G18 的截图清单已加 `-plan` 一组）。
-6. 矮视口 HUD 的 100 px 上限现在只有**静态自检 + 算术**（`AuiPageCssTest`）；真机要跑两组视口高度：1536×864@2 的 768×432（全量 6 行 HUD）、1536×864@3 的 512×288（2 行 + 总高 ≤100）。
-7. **真机取证被机器资源卡住**：本机只有 1 个 visual 槽（`mcgate`，1 路窗口客户端），
-   取证期间被并行的另一个 worker 占用并持续续期，`mcadb launch` 直接拒绝启动。
-   按调度方指示不抢槽、不并行，117-G16/G17/G18/G20 留待槽空后补跑；
-   不需要客户端的 117-G13/G14/G15/G19/G21 已全部跑通。
+5. **计划卡片还没有非零尺寸的真机读数**：这一轮 `/yumoai plandemo` 因为客户端指令通道没生效
+   没把卡片叫出来（见「缺口」），所以 `#ya-plan` 的 96 高上限仍只有声明级算术 + 单测
+   （`planCardFollowsCompactContract`）。`plandemo` 的调用顺序和探针选择器已修，补跑一组就能补上。
+6. 矮视口 HUD 的 100 px 上限已真机验证：视口高 432 时面板 104 css px（全量 6 行），
+   384 / 288 / 274 / 240 时统一 52 css px，全部 ≤100。
+7. **真机取证的客户端指令通道这一轮没通**：`/api/clientcommand` 发过去的 `/yumoai config`
+   等没有生效，于是 config 页与计划卡片两张截图是空的。脚本已加 `/aiscaffoldclient ping`
+   预检，通道不通就判该组无效；G16/G17/G20/G22 的读数是真机实测，不受影响。

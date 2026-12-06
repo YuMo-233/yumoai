@@ -314,8 +314,10 @@ public final class YumoAiCommands {
      * 玩家点「就这么干」走的是同一个确认链路。</p>
      */
     private static int planDemo(CommandContext<CommandSourceStack> ctx) {
-        YumoAiUi.showPlan(demoPlan());
+        // 顺序要紧：先开面板再塞计划。反过来的话 showPlan() 里那次 renderChatNow()
+        // 碰上「文档还没建」是空转，卡片要等下一次重绘才出现，取证时量到的是 0×0。
         YumoAiUi.openChat();
+        YumoAiUi.showPlan(demoPlan());
         YumoAiUi.dumpUiRects();
         return tell(ctx, "塞了一份示例计划，聊天面板开着，矩形已写日志（搜 uirects）。");
     }

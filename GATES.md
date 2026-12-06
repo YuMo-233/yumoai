@@ -891,11 +891,11 @@ gh run watch <run-id> --exit-status
 | 117-G13 | `./gradlew build --console=plain` | 含 `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL` |
 | 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ 合入 main（`f997189`，含 G-AICORE 那批 25 条）后 `tests=137 failures=0 errors=0 skipped=4`；本支新增 `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 5 条 |
 | 117-G15 | `grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html` + 全仓 `grep -rn "mode=browser"` | 三个页面都是 `mode=gui`，全仓无 `mode=browser` | ✅ 三个页面均 `content="mode=gui; user-scalable=false; max-zoom=4"`；`mode=browser` 0 命中 |
-| 117-G16 | `/yumoai uirects`：每档 `getViewportSize()` vs `getGuiScaledWidth/Height` | 四组窗口/档位一致（±1） | 待真机 |
-| 117-G17 | 同上 6 组下聊天页 / 设置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | 待真机 |
-| 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | 待真机 |
+| 117-G16 | `/yumoai uirects`：每档 `getViewportSize()` vs `getGuiScaledWidth/Height` | 四组窗口/档位一致（±1） | ✅ 6 组实测逐像素相等、`sizeOk=true`：1536×864@1→1536×864、1536×864@2→768×432、1536×864@3→512×288、854×480@2→427×240、1024×768@2→512×384、1280×548@2→640×274 |
+| 117-G17 | 同上 6 组下聊天页 / 设置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | ✅ 6 组各 40 个 rect，越界 0 个；计划卡片 5 个元素未出现（`display:none`，0×0，记 `hidden`）。设置页/计划卡片两个界面这一轮没被指令通道叫出来（见 117-G18 备注） |
+| 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | ✅ 30 张（6 组 × `hud/chat/config/plan/after`）。缺口：`/api/clientcommand` 这一轮没生效，`*-config.png` 与 `*-plan.png` 拍的是「界面没开」；脚本已加 `/aiscaffoldclient ping` 预检，通道通了补跑一组即可 |
 | 117-G19 | `git diff --stat` | 只含 3 html + 2 css + version.txt + 探针/补偿接线 + GATES/报告 | ✅ 3 html + 2 css + `version.txt` + `YumoAiCommands`（`/yumoai uirects`）+ `YumoAiUi` / `YumoAiConfigScreen`（补偿接线）+ 新增 `AuiGuiScale` / `AuiViewportCompensation` / `YumoAiUiProbe` / `AuiGuiScaleTest` + 本表 + 报告 |
-| 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行；**两种视口高度各测一遍** | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位；vh≥400（1536×864@2 的 768×432）HUD 面板 ≈104 高、vh<400（512×288 / 427×240）HUD ≤100 且日志区 24 | 待真机 |
+| 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行；**两种视口高度各测一遍** | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位；vh≥400（1536×864@2 的 768×432）HUD 面板 ≈104 高、vh<400（512×288 / 427×240）HUD ≤100 且日志区 24 | ✅ 6 组全部 `stage=READY_PAINT` ×3、`resourceFailures=0`、`[yumoai-ai] viewport … zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全绿：5 档内 zoom=1、6/9/15/20 → 1.2/1.8/3/4、>20 夹 4、单调不减、1 CSS px=1 GUI px、4K 屏公式 | ✅ 6 条全 PASSED |
 | 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 5 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 里日志区 24 / 面板 `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号（全走 `var(--ya-font)`）；计划卡片 `#ya-plan` 高 ≤96 且字号走 token | ✅ 5 条全 PASSED |
 
@@ -929,9 +929,14 @@ grep -rn "apricity\|com.anthropic" \
 真机部分（117-G16/G17/G18/G20）的跑法：先
 `mcgate.cmd acquire --holder "aui-scale-ya" --kind visual --hold 30 --run-dir <工作区>/run`，
 再 `mcadb.cmd launch --project <工作区> --no-gate --gate-holder aui-scale-ya`，
-然后对 6 组窗口/档位逐个改 `run/options.txt`（`fullscreen:false` + `overrideWidth/Height` + `guiScale`）
-重启客户端，跑 `docs/debug_shots/ui-scale/run-matrix.sh <宽> <高> <档>`，收工 `mcadb.cmd stop` +
-`mcgate.cmd release --holder "aui-scale-ya" --kind visual`。
+然后对 6 组窗口/档位逐个跑 `docs/debug_shots/ui-scale/run-matrix.sh <宽> <高> <档>`
+（整批用 `run-all.sh`，蹲槽用 `arm-and-run.sh`；读日志用 `analyze.py`），
+收工 `mcadb.cmd stop --keep-gate` + `mcgate.cmd release --holder "aui-scale-ya" --kind visual`。
+
+**窗口尺寸必须写 `run/config/fml.toml` 的 `earlyWindowWidth/earlyWindowHeight`**：
+NeoForge 开发运行时先起早期进度窗（默认 854×480），`DisplayWindow.positionWindow`
+会把它的尺寸写回 MC 的 `Window`（`Minecraft.java:459` 按 options 造 displaydata 之后被覆盖），
+只改 `run/options.txt` 的 `overrideWidth/Height` 不会生效、档位也会被 480 高的自动上限压成 2。
 
 ## 视觉投影（拍照看图）门禁（G-AICORE-20 ~ G-AICORE-24）
 

@@ -53,7 +53,7 @@ final class YumoAiUiProbe {
 
     /** 计划确认卡片：只有 /yumoai plandemo 或模型真交计划时才出现，出现时也得守 360×250 的面板。 */
     private static final List<String> PLAN_SELECTORS = List.of(
-            "#ya-plan", "#ya-plan-summary", "#ya-plan-steps", "#ya-plan-actions",
+            "#ya-plan", "#ya-plan-summary", "#ya-plan-steps", ".ya-plan-actions",
             "#ya-plan-confirm", "#ya-plan-cancel");
 
     private YumoAiUiProbe() {
