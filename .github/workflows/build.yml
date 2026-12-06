@@ -68,19 +68,29 @@ jobs:
       - name: 去掉本机专用的 org.gradle.java.home
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
-      # 同一 build b12972（commit 8c9895f1b）；Linux CPU 资产名带 .tar.gz，解压出 llama-b12972/{bin,lib}。
+      # 同一 build b12972（commit 8c9895f1b）；Linux CPU 资产名带 .tar.gz。
+      # 注意：b12972 这个资产解压后是**扁平**的 llama-b12972/（llama-server 和 libggml*.so 同层，
+      # 没有 bin/、lib/ 子目录），所以用 find 定位，别写死 bin/ 路径。
       - name: 下载并解压 llama.cpp b12972
         run: |
           curl -fsSL --retry 3 --retry-delay 2 -o llama-b12972.tar.gz \
             "https://github.com/ggml-org/llama.cpp/releases/download/b12972/llama-b12972-bin-ubuntu-x64.tar.gz"
           tar -xzf llama-b12972.tar.gz
-          ls -R llama-b12972 | head -n 40
-          if [ ! -x llama-b12972/bin/llama-server ]; then
-            echo "解压结构不对：没有 llama-b12972/bin/llama-server"
+          ls -R llama-b12972 | head -n 80
+          LLAMA_BIN="$(find llama-b12972 -type f -name llama-server | head -n 1)"
+          if [ -z "$LLAMA_BIN" ]; then
+            echo "解压后找不到 llama-server"
             exit 1
           fi
-          # 运行时库在 lib/，后面的步骤（测试）也要能加载
-          echo "LD_LIBRARY_PATH=$PWD/llama-b12972/lib" >> "$GITHUB_ENV"
+          chmod +x "$LLAMA_BIN"
+          LLAMA_DIR="$(cd "$(dirname "$LLAMA_BIN")" && pwd)"
+          # 运行时库和可执行文件同层；若发行版另有 lib/ 子目录也一并带上
+          echo "LLAMA_SERVER=$LLAMA_DIR/llama-server" >> "$GITHUB_ENV"
+          if [ -d "$LLAMA_DIR/lib" ]; then
+            echo "LD_LIBRARY_PATH=$LLAMA_DIR/lib:$LLAMA_DIR" >> "$GITHUB_ENV"
+          else
+            echo "LD_LIBRARY_PATH=$LLAMA_DIR" >> "$GITHUB_ENV"
+          fi
 
       - name: 下载 Qwen2.5-0.5B-Instruct q4_k_m 模型
         run: |
@@ -94,8 +104,8 @@ jobs:
       # /health 是 public endpoint，不带 key 也能 200，正好给 NodeSelector.probeHealth 用。
       - name: 启动 llama-server 并等 /health 就绪
         run: |
-          export LD_LIBRARY_PATH="$PWD/llama-b12972/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-          nohup ./llama-b12972/bin/llama-server \
+          export LD_LIBRARY_PATH="$(dirname "$LLAMA_SERVER")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          nohup "$LLAMA_SERVER" \
             -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
             --alias qwen3.5-4b \
             --host 127.0.0.1 --port 11437 \
