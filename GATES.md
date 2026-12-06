@@ -935,7 +935,7 @@ git diff --stat
 | G-AICORE-25 | `./gradlew test --console=plain --tests '*ContextInjectionTest'` | 4 条全绿：provider 文本进 system 字段、历史不增长、provider 抛异常照发且无该段、换值下一轮跟着变 | 通过：`ContextInjectionTest` 4/4 绿（含抛异常时请求照发） |
 | G-AICORE-26 | `./gradlew test --console=plain --tests '*ToolObserverTest'` | 全绿：一次执行收到 start→result 两次回调、参数对、brief ≤ 60 字一行；不挂 observer 不炸 | 通过：`ToolObserverTest` 3/3 绿 |
 | G-AICORE-27 | `./gradlew test --console=plain --tests '*PlanCardTest'` | 全绿：页面有卡片骨架与两个按钮、steps 最多 6 行且标题粗体、有 risk 才显示、确认调一次 handler、取消不调 handler、新计划替换旧卡、没处理方不丢卡 | 通过：`PlanCardTest` 10/10 绿（含空确认/取消空操作） |
-| G-AICORE-28 | `./gradlew build --console=plain` + `./gradlew publishToMavenLocal --console=plain` + 查 `~/.m2` + `gh pr create -R YuMo-233/yumoai --base docs-tidy` 后盯 GitHub Actions | `gradle.properties` 为 1.1.2；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下有 jar 与 pom；PR CI（build + test）全绿 | 待填（发布与 PR 完成后回填） |
+| G-AICORE-28 | `./gradlew build --console=plain` + `./gradlew publishToMavenLocal --console=plain` + 查 `~/.m2` + `gh pr create -R YuMo-233/yumoai --base docs-tidy` 后盯 GitHub Actions | `gradle.properties` 为 1.1.2；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下有 jar 与 pom；PR CI（build + test）全绿 | 通过：`mod_version=1.1.2`；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下 `yumoai-1.1.2.jar`、`.pom`、`.module` 齐全；PR #9 的 Build 工作流 `completed success`（build job 59s，含 Unit tests / Datagen / Build jar），e2e job 按设计只在 main 推送或手动触发，PR 上为 skipped |
 
 复跑：
 
