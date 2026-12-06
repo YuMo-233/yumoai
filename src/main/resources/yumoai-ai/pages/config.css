@@ -2,7 +2,7 @@
    和 chat.css 一起用，颜色字体同样走 Ore 主题 token。
 
    尺寸契约同 chat.css（item 117）：mode=gui，1 CSS px = 1 个 GUI px，字号统一 9 / 行高 11，
-   面板 420×280 按 GUI px 量（参考原版背包 176×166 的量级），小视口由 min() 收到视口里；
+   面板 320×220 按 GUI px 量（原版选项屏 / 快捷栏那一档），小视口由 min() 收到视口里；
    滚动区 flex:1 + min-height:0 自己滚，「保存」永远留在面板底部。 */
 
 body.ya-config-body {
