@@ -1,5 +1,9 @@
 /* Yumo AI —— 设置页（config.html）专用样式。
-   和 chat.css 一起用，颜色字体同样走 Ore 主题 token。 */
+   和 chat.css 一起用，颜色字体同样走 Ore 主题 token。
+
+   视口契约同 chat.css：mode=gui，1 CSS px = 1 GUI px；面板尺寸一律
+   min(设计值, 视口 - 边距)，滚动区 flex:1 1 auto + min-height:0 自己滚，
+   任何 GUI 视口都不会把「保存」挤出面板。 */
 
 body.ya-config-body {
     box-sizing: border-box;
@@ -14,10 +18,10 @@ body.ya-config-body {
 }
 
 .ya-config-panel {
-    width: 660px;
-    height: 540px;
-    max-width: calc(100vw - 40px);
-    max-height: calc(100vh - 40px);
+    /* 设计尺寸 660×540；视口更小时整块跟着缩，内部靠 .ya-config-scroll 滚动。 */
+    box-sizing: border-box;
+    width: min(660px, calc(100vw - 40px));
+    height: min(540px, calc(100vh - 40px));
     display: flex;
     flex-direction: column;
     overflow: hidden;

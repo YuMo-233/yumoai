@@ -1,0 +1,201 @@
+package com.yumo233.yumoai.ui;
+
+import java.util.List;
+import java.util.Locale;
+
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
+import com.sighs.apricityui.viewport.ApricityViewport;
+import com.yumo233.yumoai.YumoAiMod;
+
+import net.minecraft.client.Minecraft;
+
+/**
+ * AUI 页面视口 / 元素矩形的只读探针，给界面缩放门禁（item 117 / G16、G17）取证用。
+ *
+ * <p>指令入口：{@code /yumoai uirects}。每行都带 {@code [yumoai-ai] uirects} 前缀写进客户端日志
+ * （{@code run/logs/latest.log}），门禁脚本直接 grep；聊天框只回一句「写进日志了」，
+ * 免得把一屏数据糊到玩家脸上。</p>
+ *
+ * <p>输出口径：矩形来自 {@code Element#getBoundingClientRect()}，单位是文档 CSS px；
+ * mode=gui 下 1 CSS px = 1 个 GUI px，所以和 {@code getGuiScaledWidth/Height} 是同一套坐标。
+ * {@code insideViewport} / {@code insidePanel} 是探针自己算的越界判定，门禁只看这两个布尔。</p>
+ *
+ * <p>只读：不动 DOM、不改样式、不触发重排（{@code getBoundingClientRect} 会按需算几何，
+ * 这是 AUI 自己的查询路径）。</p>
+ */
+final class YumoAiUiProbe {
+
+    private static final String PREFIX = "[yumoai-ai] uirects";
+
+    /** 自动打印的间隔（tick）：只在 {@link #autoOn()} 打开时走，2 秒一条够门禁抓。 */
+    private static final int AUTO_INTERVAL_TICKS = 40;
+
+    /** 开关重读的间隔（tick）：100 tick = 5 秒，删文件 / 改环境变量很快能生效。 */
+    private static final int AUTO_CHECK_INTERVAL_TICKS = 100;
+
+    private static int autoTicker;
+    private static int autoCheckTicker;
+    private static boolean autoEnabled;
+
+    /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、发送按钮、关闭按钮。 */
+    private static final List<String> CHAT_SELECTORS = List.of(
+            ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close");
+
+    /** 设置页：面板、滚动区、底部状态、保存、关闭。 */
+    private static final List<String> CONFIG_SELECTORS = List.of(
+            ".ya-config-panel", ".ya-config-scroll", "#ya-config-status", "#ya-save", "#ya-config-close");
+
+    /** HUD：面板、日志区、提示行。 */
+    private static final List<String> HUD_SELECTORS = List.of(
+            ".ya-hud-panel", "#ya-hud-log", "#ya-hud-hint");
+
+    private YumoAiUiProbe() {
+    }
+
+    /** 打一份当前所有 AUI 页面的视口 / 矩形。渲染线程外调用会自动转回渲染线程。 */
+    static void dump() {        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        if (!mc.isSameThread()) {
+            mc.execute(YumoAiUiProbe::dump);
+            return;
+        }
+        try {
+            dumpNow(mc);
+        } catch (Throwable t) {
+            // 探针不能把客户端搞崩：出异常就打一行，门禁判失败即可。
+            YumoAiMod.LOGGER.warn(PREFIX + " failed=" + t, t);
+        }
+    }
+
+    /** 每 tick 由 {@link YumoAiUi} 调：开关打开时每 {@link #AUTO_INTERVAL_TICKS} tick 打一份。 */
+    static void tickAuto() {
+        // 开关每 AUTO_CHECK_INTERVAL_TICKS 个 tick 重读一次：删了文件、加了环境变量都能生效，
+        // 又不用每 tick 做一次磁盘探测。
+        if (++autoCheckTicker >= AUTO_CHECK_INTERVAL_TICKS) {
+            autoCheckTicker = 0;
+            autoEnabled = autoOn();
+        }
+        if (!autoEnabled) {
+            return;
+        }
+        if (++autoTicker >= AUTO_INTERVAL_TICKS) {
+            autoTicker = 0;
+            dump();
+        }
+    }
+
+    /**
+     * 自动打印开关：和布局 dump 一样支持三种写法 —— 环境变量 {@code YUMOAI_DEBUG_UIRECTS=1}、
+     * JVM 参数 {@code -Dyumoai.debugUirects=true}、或游戏目录（run/）里放个空文件
+     * {@code yumoai-debug-uirects.on}。
+     *
+     * <p>为什么要有这条：聊天页的文档只在面板开着时存在，门禁抓矩形得趁面板没关；
+     * 文件开关只要在 run/ 里 touch 一下，重启客户端就生效，比在开着面板时敲指令稳。</p>
+     */
+    static boolean autoOn() {
+        String flag = System.getenv("YUMOAI_DEBUG_UIRECTS");
+        if (flag != null && !flag.isEmpty() && !"0".equals(flag) && !"false".equalsIgnoreCase(flag)) {
+            return true;
+        }
+        if (Boolean.getBoolean("yumoai.debugUirects")) {
+            return true;
+        }
+        return new java.io.File("yumoai-debug-uirects.on").isFile();
+    }
+
+    private static void dumpNow(Minecraft mc) {
+        int guiScale = Math.max(1, (int) Math.round(mc.getWindow().getGuiScale()));
+        int guiWidth = mc.getWindow().getGuiScaledWidth();
+        int guiHeight = mc.getWindow().getGuiScaledHeight();
+        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                "%s window=%dx%d guiScale=%d gui=%dx%d",
+                PREFIX,
+                mc.getWindow().getScreenWidth(),
+                mc.getWindow().getScreenHeight(),
+                guiScale,
+                guiWidth,
+                guiHeight));
+
+        dumpPage(YumoAiUi.HUD_PATH, HUD_SELECTORS, ".ya-hud-panel", guiWidth, guiHeight);
+        dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
+        dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
+    }
+
+    private static void dumpPage(String path, List<String> selectors, String panelSelector,
+                                 int guiWidth, int guiHeight) {
+        List<Document> docs = Document.get(path);
+        if (docs.isEmpty()) {
+            YumoAiMod.LOGGER.info(PREFIX + " doc=" + path + " state=absent");
+            return;
+        }
+        for (Document doc : docs) {
+            if (doc == null || doc.isDisposed()) {
+                YumoAiMod.LOGGER.info(PREFIX + " doc=" + path + " state=disposed");
+                continue;
+            }
+            Size size = doc.getViewportSize();
+            ApricityViewport viewport = doc.getViewport();
+            int width = size == null ? -1 : (int) Math.round(size.width());
+            int height = size == null ? -1 : (int) Math.round(size.height());
+            YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                    "%s doc=%s viewport=%dx%d gui=%dx%d zoom=%.2f sizeOk=%b",
+                    PREFIX,
+                    path,
+                    width,
+                    height,
+                    guiWidth,
+                    guiHeight,
+                    viewport == null ? -1.0d : viewport.zoom(),
+                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1));
+
+            Element panel = doc.querySelector(panelSelector);
+            emitRect(path, panelSelector, panel, guiWidth, guiHeight, null);
+            for (String selector : selectors) {
+                if (selector.equals(panelSelector)) {
+                    continue;
+                }
+                emitRect(path, selector, doc.querySelector(selector), guiWidth, guiHeight, panel);
+            }
+        }
+    }
+
+    private static void emitRect(String path, String selector, Element element,
+                                 int guiWidth, int guiHeight, Element panel) {
+        if (element == null) {
+            YumoAiMod.LOGGER.info(PREFIX + " rect doc=" + path + " sel=" + selector + " state=absent");
+            return;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null) {
+            YumoAiMod.LOGGER.info(PREFIX + " rect doc=" + path + " sel=" + selector + " state=no-rect");
+            return;
+        }
+        boolean insideViewport = rect.x >= -0.5d && rect.y >= -0.5d
+                && rect.right <= guiWidth + 0.5d && rect.bottom <= guiHeight + 0.5d
+                && rect.width > 0 && rect.height > 0;
+        String insidePanel = "n/a";
+        if (panel != null && panel != element) {
+            Element.DOMRect outer = panel.getBoundingClientRect();
+            insidePanel = outer != null && rect.x >= outer.x - 0.5d && rect.y >= outer.y - 0.5d
+                    && rect.right <= outer.right + 0.5d && rect.bottom <= outer.bottom + 0.5d
+                    ? "true" : "false";
+        }
+        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                "%s rect doc=%s sel=%s x=%d y=%d w=%d h=%d right=%d bottom=%d insideViewport=%b insidePanel=%s",
+                PREFIX,
+                path,
+                selector,
+                Math.round(rect.x),
+                Math.round(rect.y),
+                Math.round(rect.width),
+                Math.round(rect.height),
+                Math.round(rect.right),
+                Math.round(rect.bottom),
+                insideViewport,
+                insidePanel));
+    }
+}

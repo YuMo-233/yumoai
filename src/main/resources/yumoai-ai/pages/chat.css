@@ -1,6 +1,12 @@
 /* Yumo AI —— chat-screen.html / chat-hud.html 共用样式。
    颜色与字体走 Ore 主题 token（--ore-*），主题文件：/apricityui/theme/ore/ore.css。
-   AUI 没有 UA 默认样式，所以这里把需要的全都显式写出来。 */
+   AUI 没有 UA 默认样式，所以这里把需要的全都显式写出来。
+
+   视口契约（item 117）：页面 meta 是 mode=gui，1 CSS px = 1 个 MC GUI px，
+   物理尺寸 = CSS px × 界面缩放倍率，字号保持 px 就会跟着档位一起变大。
+   因此这里不许写死分辨率/档位：面板尺寸一律 min(设计值, 视口 - 边距)，
+   日志区 flex:1 1 auto + min-height:0 吃掉剩余高度并自己滚动 —— 视口再矮，
+   输入行和发送按钮也留在面板里，可见元素不越出视口。 */
 
 html,
 body {
@@ -24,10 +30,10 @@ body.ya-screen {
 }
 
 .ya-panel {
-    width: 720px;
-    height: 520px;
-    max-width: calc(100vw - 48px);
-    max-height: calc(100vh - 48px);
+    /* 设计尺寸 720×520；视口比这小时按「视口 - 两侧边距」缩，任何 GUI 视口都不会撑破。 */
+    box-sizing: border-box;
+    width: min(720px, calc(100vw - 48px));
+    height: min(520px, calc(100vh - 48px));
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -64,13 +70,12 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
-/* 消息区：固定最大高度，内容超出时内部滚动（Java 侧负责把 scrollTop 拉到最底）。 */
+/* 消息区：吃掉面板里除头/状态行/输入行以外的全部高度，内容超出时内部滚动
+   （Java 侧负责把 scrollTop 拉到最底）。不再写死高度 —— 写死的高度在矮视口里
+   会把输入行挤出面板。 */
 #ya-log {
     flex: 1 1 auto;
     min-height: 0;
-    height: 352px;
-    /* 上限吃掉面板 520px 减去头部/状态行/输入行后的余量，避免输入行下方留空档 */
-    max-height: 365px;
     overflow-x: hidden;
     overflow-y: auto;
     display: flex;
@@ -180,13 +185,18 @@ body.ya-hud {
     user-select: none;
 }
 
-/* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。 */
+/* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。
+   宽度同样按「视口 - 边距」收；高度只给上限，矮视口下日志区自己滚动，不会越出视口。 */
 .ya-hud-panel {
     position: fixed;
     left: 10px;
     bottom: 10px;
-    width: 380px;
-    max-width: calc(100vw - 32px);
+    box-sizing: border-box;
+    width: min(380px, calc(100vw - 24px));
+    max-height: calc(100vh - 16px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     padding: 10px 12px;
     background: rgba(0, 0, 0, 0.45);
     border: 3px solid var(--ore-edge);
@@ -195,15 +205,19 @@ body.ya-hud {
     pointer-events: none;
 }
 
-/* 最近 6 行：13px * 1.45 * 6 + 5 * 2px 间距 ≈ 123px，留 126px。 */
+/* 最近 6 行：126px 是设计高度（13px * 1.45 * 6 + 5 * 2px 间距 ≈ 123px）；
+   视口太矮时 flex-shrink 会把这块压短并打开滚动条，提示行始终留着。 */
 #ya-hud-log {
+    flex: 0 1 auto;
+    min-height: 0;
+    height: 126px;
+    max-height: 126px;
+    overflow-x: hidden;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     gap: 2px;
-    height: 126px;
-    max-height: 126px;
-    overflow: hidden;
     color: var(--ore-ink);
     font-size: 13px;
     line-height: 1.45;

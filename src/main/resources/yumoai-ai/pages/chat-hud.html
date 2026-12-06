@@ -2,7 +2,10 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <meta name="aui-viewport" content="mode=browser">
+    <!-- 1 CSS px = 1 个 MC GUI px（跟随游戏界面缩放）；滚轮缩放关掉，档位补偿由 Java 端
+         AuiGuiScale / AuiViewportCompensation 在文档创建后 setViewportZoom 写入，
+         max-zoom 给到 4 是为了 5 档以上的大屏（AUI 的 gui 模式自己封顶 5 档）。 -->
+    <meta name="aui-viewport" content="mode=gui; user-scalable=false; max-zoom=4">
     <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
     <link rel="stylesheet" href="chat.css">
     <title>Yumo AI 对话 HUD</title>

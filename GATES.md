@@ -863,3 +863,37 @@ gh run watch <run-id> --exit-status
 - 本地跑法不变（一行命令，不依赖 CI）：11437 上有 llama-server 时，
   `YUMOAI_E2E_MODEL=<模型路径> ./gradlew test --tests '*ManualNodeE2ETest'`。
 
+
+## 界面缩放（item 117 / 方案 B：AUI `mode=gui` + 响应式 CSS）
+
+> 编号沿用工单 item 117 的 G13–G21。**注意 G13 与上文自动项 G13（runData）同号**，
+> 引用本表时写全 `117-G13`。报告：`docs/reports/item117-aui-gui-scale.md`。
+
+| # | 命令 / 操作 | 期望 | 结果 |
+|---|---|---|---|
+| 117-G13 | `./gradlew build --console=plain` | 含 `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL` |
+| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ `tests=106 failures=0 errors=0 skipped=4`；main 基线 101（本次新增 `AuiGuiScaleTest` 5 条） |
+| 117-G15 | `grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html` + 全仓 `grep -rn "mode=browser"` | 三个页面都是 `mode=gui`，全仓无 `mode=browser` | ✅ 三个页面均 `content="mode=gui; user-scalable=false; max-zoom=4"`；`mode=browser` 0 命中 |
+| 117-G16 | `/yumoai uirects` 探针：每档 `getViewportSize()` vs `getGuiScaledWidth/Height` | 1536×864 / 768×432 / 512×288 / 427×240（±1） | 待真机 |
+| 117-G17 | 同上 4 组下聊天页 / 配置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | 待真机 |
+| 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | 待真机 |
+| 117-G19 | `git diff --stat` | 只含 3 html + 2 css + version.txt + 探针/补偿接线 + GATES/报告 | ✅ 3 html + 2 css + `version.txt` + `YumoAiCommands.java`（`/yumoai uirects`）+ `YumoAiUi.java` / `YumoAiConfigScreen.java`（补偿接线）+ 新增 `AuiGuiScale.java` / `AuiViewportCompensation.java` / `YumoAiUiProbe.java` / `AuiGuiScaleTest.java` + 本表 + 报告 |
+| 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行 | 页面加载无资源失败；本机 1/2/3 档 zoom 都是 1.0 | 待真机 |
+| 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 1/3/5/6/9/15/20/21 → 1,1,1,1.2,1.8,3,4,4 | ✅ 5 条全 PASSED（含单调性与「4K 屏 CSS 视口 = round(窗口/档位)、renderScale 回 1」公式核对） |
+
+复跑命令：
+
+```bash
+./gradlew build --console=plain
+./gradlew test --rerun-tasks --console=plain
+grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html
+git grep -n "mode=browser" -- ':!build' || echo "0 命中"
+./gradlew test --tests '*AuiGuiScaleTest' --console=plain
+```
+
+真机部分（117-G16/G17/G18/G20）的跑法：先
+`mcgate.cmd acquire --holder "aui-scale-ya" --kind visual --hold 30 --run-dir <工作区>/run`，
+再 `mcadb.cmd launch --project <工作区> --no-gate --gate-holder aui-scale-ya`，
+然后对 6 组窗口/档位逐个改 `run/options.txt`（`fullscreen:false` + `overrideWidth/Height` + `guiScale`）
+重启客户端，跑 `docs/debug_shots/ui-scale/run-matrix.sh <宽> <高> <档>`，收工 `mcadb.cmd stop` +
+`mcgate.cmd release --holder "aui-scale-ya" --kind visual`。
