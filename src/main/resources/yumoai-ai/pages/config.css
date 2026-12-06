@@ -1,5 +1,9 @@
 /* Yumo AI —— 设置页（config.html）专用样式。
-   和 chat.css 一起用，颜色字体同样走 Ore 主题 token。 */
+   和 chat.css 一起用，颜色字体同样走 Ore 主题 token。
+
+   尺寸契约同 chat.css（item 117）：mode=gui，1 CSS px = 1 个 GUI px，字号统一 9 / 行高 11，
+   面板 420×280 按 GUI px 量（参考原版背包 176×166 的量级），小视口由 min() 收到视口里；
+   滚动区 flex:1 + min-height:0 自己滚，「保存」永远留在面板底部。 */
 
 body.ya-config-body {
     box-sizing: border-box;
@@ -7,48 +11,52 @@ body.ya-config-body {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 20px;
+    padding-top: var(--ya-config-margin);
+    padding-right: var(--ya-config-margin);
+    padding-bottom: var(--ya-config-margin);
+    padding-left: var(--ya-config-margin);
     color: var(--ore-ink);
     font-family: OreRegular, "Microsoft YaHei";
-    font-size: 15px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 .ya-config-panel {
-    width: 660px;
-    height: 540px;
-    max-width: calc(100vw - 40px);
-    max-height: calc(100vh - 40px);
+    /* 设计尺寸走 token；视口更小时整块跟着缩，内部靠 .ya-config-scroll 滚动。 */
+    box-sizing: border-box;
+    width: min(var(--ya-config-w), calc(100vw - 16px));
+    height: min(var(--ya-config-h), calc(100vh - 16px));
     display: flex;
     flex-direction: column;
     overflow: hidden;
     background: rgba(0, 0, 0, 0.62);
-    border: 3px solid var(--ore-edge);
-    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.10),
-                inset -2px -2px rgba(0, 0, 0, 0.35);
+    border: 2px solid var(--ore-edge);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
+                inset -1px -1px rgba(0, 0, 0, 0.35);
 }
 
 .ya-config-header {
     flex: 0 0 auto;
-    min-height: 46px;
+    min-height: 16px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px 8px 16px;
+    gap: 4px;
+    padding: 2px 4px 2px 6px;
     background: rgba(0, 0, 0, 0.25);
-    border-bottom: 2px solid var(--ore-edge);
+    border-bottom: 1px solid var(--ore-edge);
 }
 
 .ya-config-title {
     font-family: OreDisplay, "Microsoft YaHei";
-    font-size: 19px;
-    line-height: 1.2;
-    text-shadow: 2px 2px rgba(0, 0, 0, 0.5);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+    text-shadow: 1px 1px rgba(0, 0, 0, 0.5);
 }
 
 #ya-config-close {
     width: auto;
-    min-width: 68px;
+    min-width: 24px;
     flex: 0 0 auto;
 }
 
@@ -57,57 +65,59 @@ body.ya-config-body {
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    padding: 12px 16px 0;
+    padding: 4px 6px 0;
     scrollbar-width: thin;
     scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
 }
 
 .ya-group {
-    margin-bottom: 14px;
-    padding: 10px 12px;
+    margin-bottom: 4px;
+    padding: 3px 4px;
     background: rgba(0, 0, 0, 0.22);
-    border: 2px solid rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.10);
 }
 
 .ya-group-title {
-    margin-bottom: 8px;
+    margin-bottom: 2px;
     color: var(--ore-gold);
-    font-size: 14px;
-    letter-spacing: 1px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 .ya-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-height: 34px;
-    padding: 3px 0;
+    gap: 4px;
+    min-height: 14px;
+    padding: 1px 0;
 }
 
 .ya-row-block {
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
+    gap: 2px;
 }
 
 .ya-label {
     flex: 0 0 auto;
-    min-width: 104px;
+    min-width: 56px;
     color: var(--ore-ink-muted);
-    font-size: 14px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 .ya-value {
     flex: 1 1 auto;
-    font-size: 14px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .ya-number {
-    width: 88px;
+    width: 48px;
     flex: 0 0 auto;
 }
 
@@ -115,8 +125,8 @@ body.ya-config-body {
    挤出行外、裁掉后既看不见也点不到（rect 还留在布局里，hitTest 命中不到）。id 选择器优先级更高，
    把输入框钉回窄框，按钮才回到行内。 */
 #ya-port {
-    width: 88px;
-    flex: 0 0 88px;
+    width: 44px;
+    flex: 0 0 44px;
 }
 
 .ya-row-block .form-input {
@@ -126,12 +136,13 @@ body.ya-config-body {
 .ya-anchors {
     display: flex;
     flex-direction: row;
-    gap: 8px;
+    gap: 3px;
     flex-wrap: wrap;
 }
 
 .ya-anchors .button {
     width: auto;
+    min-width: 0;
 }
 
 /* 模型列表：每个候选一个按钮，点一下就填进上面的输入框。 */
@@ -139,18 +150,20 @@ body.ya-config-body {
     display: flex;
     flex-direction: row;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 4px;
+    gap: 2px;
+    margin-top: 2px;
 }
 
 .ya-models .button {
     width: auto;
-    font-size: 13px;
+    min-width: 0;
+    font-size: var(--ya-font);
 }
 
 .ya-models .ya-models-empty {
     color: var(--ore-ink-muted);
-    font-size: 13px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 .ya-config-footer {
@@ -159,16 +172,17 @@ body.ya-config-body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 0 12px;
+    gap: 4px;
+    padding: 2px 0 3px;
     background: rgba(0, 0, 0, 0.45);
-    border-top: 2px solid var(--ore-edge);
+    border-top: 1px solid var(--ore-edge);
 }
 
 .ya-config-status {
     flex: 1 1 auto;
     color: var(--ore-ink-muted);
-    font-size: 13px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -176,7 +190,7 @@ body.ya-config-body {
 
 #ya-save {
     width: auto;
-    min-width: 88px;
+    min-width: 30px;
     flex: 0 0 auto;
 }
 

@@ -1,12 +1,77 @@
 /* Yumo AI —— chat-screen.html / chat-hud.html 共用样式。
    颜色与字体走 Ore 主题 token（--ore-*），主题文件：/apricityui/theme/ore/ore.css。
-   AUI 没有 UA 默认样式，所以这里把需要的全都显式写出来。 */
+   AUI 没有 UA 默认样式，所以这里把需要的全都显式写出来。
+
+   尺寸契约（item 117）：页面 meta 是 mode=gui，1 CSS px = 1 个 MC GUI px。
+   尺寸一律按 GUI px 量（原版聊天框宽 320、背包 176×166、快捷栏 182×22），
+   字号统一 9 / 行高 11 —— 跟原版那一行提示字一样大（主人拍的板：大小参考原版控件）。
+   界面缩放由游戏自己放大整页，页面里不许再写死物理像素或档位；
+   面板一律 min(设计值, 视口 - 留白)，日志区 flex 吃掉剩余高度并自己滚动，
+   视口再矮，输入行和发送按钮也不会被挤出面板。 */
+
+/* ==================== 设计尺寸 token ====================
+   整页的「面板宽高 + 字号 + 留白」只在这里定义一次，下面规则一律走 var(--ya-*)。
+   CSS px 就是 GUI px，实际物理大小 = GUI px × 界面缩放档位，由游戏统一放大；
+   AUI 的 gui 模式把文档档位封顶在 5，档位更高的屏由 Java 侧
+   AuiViewportCompensation 把 zoom 设成 档位/5（见 AuiGuiScale）补回来。
+   注意：AUI 的 calc() 只吃加减不吃乘除，所以 token 之间不做倍率运算。 */
+body.ya-screen,
+body.ya-hud,
+body.ya-config-body {
+    /* 字号：原版一行字就是 9，行高 11 */
+    --ya-font: 9px;
+    --ya-line: 11px;
+
+    /* 对话屏：原版聊天框 320 宽、背包 176×166 —— 360×250 约等于背包两倍宽，
+       就是「一个对话框」的量级（3 档下 1080×750 物理像素）。 */
+    --ya-panel-w: 360px;
+    --ya-panel-h: 250px;
+    --ya-panel-margin: 8px;
+
+    /* HUD：宽保持 380（主人说这个大小差不多），只缩字号；
+       日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。 */
+    --ya-hud-w: 380px;
+    --ya-hud-log-h: 76px;
+    --ya-hud-margin: 4px;
+
+    /* 设置页：320×220（原版选项屏 / 快捷栏那一档），小视口里 min() 会再收。 */
+    --ya-config-w: 320px;
+    --ya-config-h: 220px;
+    --ya-config-margin: 8px;
+}
 
 html,
 body {
     margin: 0;
     padding: 0;
     background: transparent;
+}
+
+/* ==================== 通用：9px 控件 ==================== */
+/* 主题的 .button / .form-input 是给 16px 正文设计的（min-height 42、padding 7/16），
+   这里按 9px 字号收一档；选择器权重和主题相同，靠加载顺序（本文件在 ore.css 之后）生效。 */
+.ya-panel .button,
+.ya-config-panel .button {
+    min-height: 16px;
+    padding: 1px 5px 3px;
+    border-width: 2px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+}
+
+.ya-panel .button:active,
+.ya-config-panel .button:active {
+    padding-top: 2px;
+    padding-bottom: 2px;
+}
+
+.ya-panel .form-input,
+.ya-config-panel .form-input {
+    min-height: 16px;
+    padding: 1px 4px;
+    border-width: 2px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 /* ==================== 对话屏（ApricityScreen） ==================== */
@@ -17,66 +82,69 @@ body.ya-screen {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding-top: var(--ya-panel-margin);
+    padding-right: var(--ya-panel-margin);
+    padding-bottom: var(--ya-panel-margin);
+    padding-left: var(--ya-panel-margin);
     color: var(--ore-ink);
     font-family: OreRegular, "Microsoft YaHei";
-    font-size: 16px;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 .ya-panel {
-    width: 720px;
-    height: 520px;
-    max-width: calc(100vw - 48px);
-    max-height: calc(100vh - 48px);
+    /* 设计尺寸走 token；视口比这小时按「视口 - 两侧留白」缩，任何 GUI 视口都不会撑破。 */
+    box-sizing: border-box;
+    width: min(var(--ya-panel-w), calc(100vw - 16px));
+    height: min(var(--ya-panel-h), calc(100vh - 16px));
     display: flex;
     flex-direction: column;
     overflow: hidden;
     color: var(--ore-ink);
     background: rgba(0, 0, 0, 0.55);
-    border: 3px solid var(--ore-edge);
-    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.10),
-                inset -2px -2px rgba(0, 0, 0, 0.35);
+    border: 2px solid var(--ore-edge);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
+                inset -1px -1px rgba(0, 0, 0, 0.35);
 }
 
 .ya-header {
     flex: 0 0 auto;
-    min-height: 48px;
+    min-height: 16px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px 8px 16px;
+    gap: 4px;
+    padding: 2px 4px 2px 6px;
     background: rgba(0, 0, 0, 0.25);
-    border-bottom: 2px solid var(--ore-edge);
+    border-bottom: 1px solid var(--ore-edge);
 }
 
 .ya-title {
     font-family: OreDisplay, "Microsoft YaHei";
-    font-size: 20px;
-    line-height: 1.2;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     color: var(--ore-ink);
-    text-shadow: 2px 2px rgba(0, 0, 0, 0.5);
+    text-shadow: 1px 1px rgba(0, 0, 0, 0.5);
 }
 
 #ya-close {
     width: auto;
-    min-width: 72px;
+    min-width: 24px;
     flex: 0 0 auto;
 }
 
-/* 消息区：固定最大高度，内容超出时内部滚动（Java 侧负责把 scrollTop 拉到最底）。 */
+/* 消息区：吃掉面板里除头/状态行/输入行以外的全部高度，内容超出时内部滚动
+   （Java 侧负责把 scrollTop 拉到最底）。不再写死高度 —— 写死的高度在矮视口里
+   会把输入行挤出面板。 */
 #ya-log {
     flex: 1 1 auto;
     min-height: 0;
-    height: 352px;
-    /* 上限吃掉面板 520px 减去头部/状态行/输入行后的余量，避免输入行下方留空档 */
-    max-height: 365px;
     overflow-x: hidden;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px;
+    gap: 3px;
+    padding: 4px 6px;
     scrollbar-width: thin;
     scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
 }
@@ -89,16 +157,16 @@ body.ya-screen {
        这个宽度既进布局又当折行上界，文字和灰底一样宽。 */
     width: 78%;
     max-width: 78%;
-    padding: 8px 12px;
-    border: 3px solid var(--ore-edge);
+    padding: 2px 4px;
+    border: 2px solid var(--ore-edge);
     color: var(--ore-ink);
     background: var(--ore-surface-deep);
-    font-size: 15px;
-    line-height: 1.55;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
-    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.08);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.08);
 }
 
 /* 行内加粗：AUI 没有 UA 默认样式表，<strong> 得自己给重量。 */
@@ -134,19 +202,19 @@ body.ya-screen {
 #ya-log .ya-empty {
     align-self: center;
     color: var(--ore-ink-muted);
-    font-size: 14px;
-    line-height: 1.6;
+    font-size: var(--ya-font);
+    line-height: 13px;
     text-align: center;
 }
 
 #ya-status {
     flex: 0 0 auto;
-    padding: 5px 16px 7px;
+    padding: 1px 6px 2px;
     color: var(--ore-ink-muted);
     background: rgba(0, 0, 0, 0.22);
-    border-top: 2px solid rgba(0, 0, 0, 0.35);
-    font-size: 13px;
-    line-height: 1.4;
+    border-top: 1px solid rgba(0, 0, 0, 0.35);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -155,16 +223,17 @@ body.ya-screen {
 .ya-input-row {
     flex: 0 0 auto;
     align-items: center;
-    gap: 8px;
-    padding: 10px 16px 14px;
+    gap: 4px;
+    padding: 3px 6px 4px;
 }
 
 #ya-input {
-    font-size: 15px;
+    font-size: var(--ya-font);
 }
 
 #ya-send {
     width: auto;
+    min-width: 0;
     flex: 0 0 auto;
 }
 
@@ -178,35 +247,47 @@ body.ya-hud {
     overflow: hidden;
     pointer-events: none;
     user-select: none;
+    font-family: OreRegular, "Microsoft YaHei";
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
-/* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。 */
+/* 具体贴哪个角由 Java 端按配置写 inline style 覆盖 left/top/right/bottom，这里只是默认值。
+   宽度同样按「视口 - 留白」收；高度只给上限，矮视口下日志区自己滚动，不会越出视口。 */
 .ya-hud-panel {
     position: fixed;
-    left: 10px;
-    bottom: 10px;
-    width: 380px;
-    max-width: calc(100vw - 32px);
-    padding: 10px 12px;
+    left: var(--ya-hud-margin);
+    bottom: var(--ya-hud-margin);
+    box-sizing: border-box;
+    width: min(var(--ya-hud-w), calc(100vw - 8px));
+    max-height: calc(100vh - 6px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 3px 5px;
     background: rgba(0, 0, 0, 0.45);
-    border: 3px solid var(--ore-edge);
-    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.10),
-                inset -2px -2px rgba(0, 0, 0, 0.35);
+    border: 2px solid var(--ore-edge);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
+                inset -1px -1px rgba(0, 0, 0, 0.35);
     pointer-events: none;
 }
 
-/* 最近 6 行：13px * 1.45 * 6 + 5 * 2px 间距 ≈ 123px，留 126px。 */
+/* 最近 6 行：76px = 6 × 11px 行高 + 5 × 2px 间距；
+   视口太矮时 flex-shrink 会把这块压短并打开滚动条，提示行始终留着。 */
 #ya-hud-log {
+    flex: 0 1 auto;
+    min-height: 0;
+    height: var(--ya-hud-log-h);
+    max-height: var(--ya-hud-log-h);
+    overflow-x: hidden;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     justify-content: flex-end;
     gap: 2px;
-    height: 126px;
-    max-height: 126px;
-    overflow: hidden;
     color: var(--ore-ink);
-    font-size: 13px;
-    line-height: 1.45;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: pre-wrap;
 }
 
@@ -216,18 +297,18 @@ body.ya-hud {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    text-shadow: 2px 2px rgba(0, 0, 0, 0.65);
+    text-shadow: 1px 1px rgba(0, 0, 0, 0.65);
 }
 
 #ya-hud-hint {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 2px solid rgba(255, 255, 255, 0.12);
+    margin-top: 3px;
+    padding-top: 3px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
     color: var(--ore-gold);
-    font-size: 13px;
-    line-height: 1.4;
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    text-shadow: 2px 2px rgba(0, 0, 0, 0.65);
+    text-shadow: 1px 1px rgba(0, 0, 0, 0.65);
 }

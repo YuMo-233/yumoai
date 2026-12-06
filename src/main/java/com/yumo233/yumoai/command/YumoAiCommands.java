@@ -45,6 +45,7 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
  * /yumoai hud pos &lt;锚点&gt; &lt;x&gt; &lt;y&gt;
  * /yumoai config
  * /yumoai hardware
+ * /yumoai uirects
  * </pre>
  */
 public final class YumoAiCommands {
@@ -81,6 +82,8 @@ public final class YumoAiCommands {
                                                         .executes(YumoAiCommands::hudPos))))))
                 .then(Commands.literal("config").executes(YumoAiCommands::config))
                 .then(Commands.literal("hardware").executes(YumoAiCommands::hardware))
+                // 只读探针：把三个页面的视口 / 元素矩形写进客户端日志（界面缩放门禁取证用）。
+                .then(Commands.literal("uirects").executes(YumoAiCommands::uirects))
                 .then(Commands.literal("node").executes(YumoAiCommands::node));
 
         event.getDispatcher().register(root);
@@ -288,6 +291,14 @@ public final class YumoAiCommands {
     private static int config(CommandContext<CommandSourceStack> ctx) {
         YumoAiUi.openConfig();
         return 1;
+    }
+
+    // ------------------------------------------------------------------ 界面探针
+
+    /** 只读：三个 AUI 页面的视口 / 元素矩形写进客户端日志，给界面缩放门禁取证。 */
+    private static int uirects(CommandContext<CommandSourceStack> ctx) {
+        YumoAiUi.dumpUiRects();
+        return tell(ctx, "视口/矩形已写进客户端日志（搜 uirects）。");
     }
 
     // ------------------------------------------------------------------ 小工具
