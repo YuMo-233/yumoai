@@ -39,6 +39,16 @@ public interface AiTool {
     String inputSchemaJson();
 
     /**
+     * 给玩家看的一句话（比如「正在查局势」），工具执行时显示在界面上。
+     *
+     * <p>默认用「正在调用 工具名」，实现方觉得不顺口就覆盖掉。
+     * 这个方法在后台线程被调用，实现要快、不要抛异常。</p>
+     */
+    default String humanLabel() {
+        return "正在调用 " + name();
+    }
+
+    /**
      * 执行工具。
      *
      * @param inputJson 模型给的参数，是 JSON 原文（可能是空对象 {@code {}}）

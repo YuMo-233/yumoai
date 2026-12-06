@@ -21,6 +21,7 @@ import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
 
@@ -120,6 +121,11 @@ public final class YumoAiUi {
     private static boolean scrollPending;
     /** 上一次渲染 log 用的「内容指纹」，变了才重建 DOM。 */
     private static String logKey = "";
+
+    // ------------------------------------------------------------------ 计划卡片状态
+
+    /** 卡片内容指纹：变了才重写卡片里的文字，避免每帧重排。卡片内容本身在 {@link PlanCard} 里。 */
+    private static String planKey = "";
 
     /** 进游戏后自动拉起引擎只做一次。 */
     private static boolean autoStartDone;
@@ -244,6 +250,9 @@ public final class YumoAiUi {
         errorText = null;
         busy = true;
         statusText = "AI 正在想…";
+        // 新一轮开始，「已取消」这类一次性提示就收掉；计划卡片本身留着，
+        // 等玩家确认/取消，或者被下一份计划替换。
+        PlanCard.clearNotice();
         logKey = "";
         renderChatNow();
     }
@@ -315,6 +324,93 @@ public final class YumoAiUi {
         statusText = "按 Enter 发送，Esc 关闭";
         logKey = "";
         hudKey = "";
+        PlanCard.clear();
+        planKey = "";
+    }
+
+    // ================================================================== 计划卡片
+
+    /**
+     * 收到一份计划：交给 {@link PlanCard} 记下（卡片显示、替换旧卡、收掉旧提示那套逻辑都在那边），
+     * 这里只负责让界面重画。
+     *
+     * <p>由 {@code YumoAiTools} 在客户端线程回调；面板没开时只存状态，
+     * 下次打开面板会直接画出来。</p>
+     */
+    public static void showPlan(AiPlan plan) {
+        if (plan == null) {
+            return;
+        }
+        PlanCard.show(plan);
+        planKey = "";
+        logKey = "";
+        renderChatNow();
+    }
+
+    /** 玩家点了「就这么干」：把计划交给注册的确认处理方，然后收起卡片。 */
+    public static void confirmCurrentPlan() {
+        PlanCard.ConfirmOutcome outcome = PlanCard.confirm();
+        planKey = "";
+        switch (outcome) {
+            case NO_PLAN -> statusText = "现在没有要确认的计划。";
+            case NO_HANDLER -> statusText = "这份计划没人接手（没注册确认处理方）。";
+            case ACCEPTED -> {
+                statusText = "开始执行计划了。";
+                logKey = "";
+            }
+        }
+        renderChatNow();
+    }
+
+    /** 玩家点了「算了」：收起卡片，并在聊天里追加一条「已取消」。 */
+    public static void cancelCurrentPlan() {
+        if (!PlanCard.cancel()) {
+            return;
+        }
+        planKey = "";
+        statusText = "计划取消了，有事再说。";
+        logKey = "";
+        renderChatNow();
+    }
+
+    /** 把当前计划画进卡片；没有计划时收起卡片。 */
+    private static void renderPlanCard(Document doc) {
+        Element card = doc.getElementById("ya-plan");
+        if (card == null) {
+            return;
+        }
+        AiPlan plan = PlanCard.current();
+        if (plan == null) {
+            card.setInlineStyleProperty("display", "none");
+            planKey = "";
+            return;
+        }
+        card.setInlineStyleProperty("display", "flex");
+
+        String riskHtml = PlanCard.riskHtml(plan);
+        String key = PlanCard.key(plan);
+        if (key.equals(planKey)) {
+            return;
+        }
+        planKey = key;
+
+        Element summary = doc.getElementById("ya-plan-summary");
+        if (summary != null) {
+            summary.setInnerHTML(PlanCard.summaryHtml(plan));
+        }
+        Element steps = doc.getElementById("ya-plan-steps");
+        if (steps != null) {
+            steps.setInnerHTML(PlanCard.stepsHtml(plan));
+        }
+        Element risk = doc.getElementById("ya-plan-risk");
+        if (risk != null) {
+            if (riskHtml.isEmpty()) {
+                risk.setInlineStyleProperty("display", "none");
+            } else {
+                risk.setInlineStyleProperty("display", "block");
+                risk.setInnerHTML(riskHtml);
+            }
+        }
     }
 
     public static boolean isBusy() {
@@ -707,6 +803,22 @@ public final class YumoAiUi {
             });
         }
 
+        // 计划卡片上的两个按钮：显不显示都在 DOM 里，先绑上。
+        Element planConfirm = doc.getElementById("ya-plan-confirm");
+        if (planConfirm != null) {
+            planConfirm.addEventListener("click", e -> {
+                e.preventDefault();
+                confirmCurrentPlan();
+            });
+        }
+        Element planCancel = doc.getElementById("ya-plan-cancel");
+        if (planCancel != null) {
+            planCancel.addEventListener("click", e -> {
+                e.preventDefault();
+                cancelCurrentPlan();
+            });
+        }
+
         Element input = doc.getElementById("ya-input");
         if (input != null) {
             // 点输入框就聚焦（AUI 一般自己会处理，这里兜个底）。
@@ -812,7 +924,8 @@ public final class YumoAiUi {
         String key = snapshot.size()
                 + "\u0001" + (snapshot.isEmpty() ? "" : snapshot.get(snapshot.size() - 1).text)
                 + "\u0001" + pendingUser
-                + "\u0001" + errorText;
+                + "\u0001" + errorText
+                + "\u0001" + PlanCard.notice();
         if (!key.equals(logKey)) {
             logKey = key;
             rebuildLog(log, snapshot, liveText);
@@ -833,6 +946,7 @@ public final class YumoAiUi {
         }
 
         setStatus(doc, statusText);
+        renderPlanCard(doc);
         scrollLogToBottom();
         scrollPending = true;
     }
@@ -849,7 +963,8 @@ public final class YumoAiUi {
      */
     private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
         StringBuilder sb = new StringBuilder(256);
-        if (snapshot.isEmpty() && pendingUser == null && errorText == null) {
+        String notice = PlanCard.notice();
+        if (snapshot.isEmpty() && pendingUser == null && errorText == null && notice == null) {
             sb.append("<div class=\"ya-empty\">").append(EMPTY_HINT).append("</div>");
         }
         for (YumoAiHistory.Entry e : snapshot) {
@@ -860,6 +975,9 @@ public final class YumoAiUi {
         }
         if (errorText != null) {
             appendBubbleHtml(sb, "ya-error", errorText);
+        }
+        if (notice != null) {
+            appendBubbleHtml(sb, "ya-ai", notice);
         }
         if (liveText != null && !liveText.isEmpty()) {
             sb.append("<div id=\"ya-live\" class=\"ya-msg ya-ai ya-live\">")

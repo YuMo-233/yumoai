@@ -32,6 +32,9 @@ class ToolAbilitiesTest {
     void cleanup() {
         YumoAiTools.clear();
         YumoAiTools.setPlanListener(null);
+        YumoAiTools.setPlanCardListener(null);
+        YumoAiTools.setPlanConfirmHandler(null);
+        YumoAiTools.setToolObserver(null);
     }
 
     /** 一个最小工具。 */
