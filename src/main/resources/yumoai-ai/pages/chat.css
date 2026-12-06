@@ -168,6 +168,99 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
+/* ==================== 计划确认卡片 ==================== */
+
+/* 默认隐藏，Java 侧收到计划时把 inline display 改成 flex 才出现。
+   卡片在 log 和 status 之间，出现时 #ya-log 靠 flex-shrink 自动让出高度。
+   宽度用 margin + stretch 跟面板对齐；子元素一律 width:100% + box-sizing，
+   沿用 .ya-msg 那套折行属性，中文才不会冲出边框。 */
+#ya-plan {
+    display: none;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 6px;
+    box-sizing: border-box;
+    max-height: 206px;
+    margin: 0 16px 10px;
+    padding: 9px 12px 10px;
+    overflow: hidden;
+    color: var(--ore-ink);
+    background: rgba(0, 0, 0, 0.55);
+    border: 3px solid var(--ore-gold);
+    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.08);
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+#ya-plan-summary {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ore-gold);
+    font-size: 15px;
+    font-weight: 700;
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+/* 步骤最多 6 行，再多就内部滚动，别把输入框挤没。 */
+#ya-plan-steps {
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 0;
+    max-height: 104px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
+}
+
+.ya-plan-step {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+/* AUI 没有 UA 默认样式，粗体得自己给重量；step 标题和 detail 之间留个空格。 */
+.ya-plan-step-title {
+    font-weight: 700;
+}
+
+.ya-plan-step-detail {
+    color: var(--ore-ink-muted);
+    font-size: 12px;
+}
+
+#ya-plan-risk {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: #f6c9c5;
+    font-size: 12px;
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+.ya-plan-actions {
+    flex: 0 0 auto;
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.ya-plan-actions .button {
+    width: auto;
+}
+
 /* ==================== HUD（Overlay，只读） ==================== */
 
 /* 根节点完全透明；不接收鼠标，免得挡住玩家操作。 */
