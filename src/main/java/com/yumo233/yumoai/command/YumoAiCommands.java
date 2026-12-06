@@ -17,6 +17,7 @@ import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.EnginePaths;
@@ -212,9 +213,9 @@ public final class YumoAiCommands {
         tell(ctx, "判定：自动启动 " + onOff(p.engineAutoStart())
                 + "，共享 " + onOff(p.shareEnabled())
                 + "，并发槽 " + p.shareSlots()
-                + "｜当前配置：自动启动 " + onOff(YumoAiConfig.engineAutoStart())
-                + "，共享 " + onOff(YumoAiConfig.shareEnabled())
-                + "，并发槽 " + YumoAiConfig.shareMaxSlots());
+                + "｜当前配置：自动启动 " + onOff(YumoAiHardwareConfig.engineAutoStart())
+                + "，共享 " + onOff(YumoAiHardwareConfig.shareEnabled())
+                + "，并发槽 " + YumoAiHardwareConfig.shareMaxSlots());
         return 1;
     }
 
@@ -240,10 +241,10 @@ public final class YumoAiCommands {
      * <p>密钥只打前 4 位，节点表里别人那条也只打码后的形状。</p>
      */
     private static int node(CommandContext<CommandSourceStack> ctx) {
-        boolean sharing = YumoAiConfig.shareEnabled();
+        boolean sharing = YumoAiHardwareConfig.shareEnabled();
         tell(ctx, "本机共享：" + onOff(sharing)
                 + "｜端口 " + YumoAi.enginePort()
-                + "｜槽 " + (sharing ? YumoAiConfig.shareMaxSlots() : 1)
+                + "｜槽 " + (sharing ? YumoAiHardwareConfig.shareMaxSlots() : 1)
                 + "｜密钥 " + NodeKey.mask(YumoAiRuntime.nodeKey())
                 + "｜模型标识 " + YumoAiRuntime.modelIdentity());
 
