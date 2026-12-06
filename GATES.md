@@ -925,6 +925,30 @@ git diff --stat
 
 ---
 
+## AI 参谋底层三件套门禁（G-AICORE-25 ~ G-AICORE-28，2026-12-07）
+
+覆盖 1.1.2：世界状态上下文注入（每轮刷新、不进历史）、工具过程可见（observer）、
+计划确认卡片（展示 + 确认/取消回调）。三件都是纯新增钩子，不注册时行为与 1.1.1 逐位一致。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-07） |
+|---|---|---|---|
+| G-AICORE-25 | `./gradlew test --console=plain --tests '*ContextInjectionTest'` | 4 条全绿：provider 文本进 system 字段、历史不增长、provider 抛异常照发且无该段、换值下一轮跟着变 | 通过：`ContextInjectionTest` 4/4 绿（含抛异常时请求照发） |
+| G-AICORE-26 | `./gradlew test --console=plain --tests '*ToolObserverTest'` | 全绿：一次执行收到 start→result 两次回调、参数对、brief ≤ 60 字一行；不挂 observer 不炸 | 通过：`ToolObserverTest` 3/3 绿 |
+| G-AICORE-27 | `./gradlew test --console=plain --tests '*PlanCardTest'` | 全绿：页面有卡片骨架与两个按钮、steps 最多 6 行且标题粗体、有 risk 才显示、确认调一次 handler、取消不调 handler、新计划替换旧卡、没处理方不丢卡 | 通过：`PlanCardTest` 10/10 绿（含空确认/取消空操作） |
+| G-AICORE-28 | `./gradlew build --console=plain` + `./gradlew publishToMavenLocal --console=plain` + 查 `~/.m2` + `gh pr create -R YuMo-233/yumoai --base docs-tidy` 后盯 GitHub Actions | `gradle.properties` 为 1.1.2；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下有 jar 与 pom；PR CI（build + test）全绿 | 通过：`mod_version=1.1.2`；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下 `yumoai-1.1.2.jar`、`.pom`、`.module` 齐全；PR #9 的 Build 工作流 `completed success`（build job 59s，含 Unit tests / Datagen / Build jar），e2e job 按设计只在 main 推送或手动触发，PR 上为 skipped |
+
+复跑：
+
+```bash
+./gradlew test --console=plain
+./gradlew build --console=plain
+./gradlew publishToMavenLocal --console=plain
+ls ~/.m2/repository/com/yumo233/yumoai/1.1.2/
+grep -n "mod_version" gradle.properties
+```
+
+---
+
 ## 文档归位门禁（G14 ~ G27，2026-12-06）
 
 三仓（世界盒子、yumoai、mc-ai-scaffold）的报告统一搬进 `docs/reports/`、统一命名；本组门禁三仓各跑一遍，只按仓库前缀换编号。实测机位：win32 / Git Bash，三仓检出分别是 `C:/Users/Administrator/orca/workspaces/小游戏mod/porcupinefish`、`D:/app/yumoai-docs-tidy`、`D:/app/mc-ai-scaffold-docs-tidy`（后两个是 `git worktree add -b docs-tidy` 的临时检出，主检出没动）。

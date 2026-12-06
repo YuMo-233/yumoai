@@ -1,12 +1,17 @@
 package com.yumo233.yumoai;
 
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiScreenshot;
 import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.YumoAiTools;
+import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.plan.PlanListener;
 import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.tool.ToolObserver;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -296,10 +301,50 @@ public final class YumoAi {
      * 它把结构化计划交出来时回调 {@link PlanListener#onPlan(AiPlan)}。
      *
      * <p>传 {@code null} 取消监听，{@code submit_plan} 也随之消失。
-     * 本单只负责「收计划」，执行和确认卡片是后续版本的事。</p>
+     * 内置聊天界面会同时把计划画成确认卡片，玩家点「就这么干」的动作走
+     * {@link #setPlanConfirmHandler(Consumer)}。</p>
      */
     public static void setPlanListener(PlanListener listener) {
         YumoAiTools.setPlanListener(listener);
+    }
+
+    /**
+     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link AiPlan} 原样交给它。
+     *
+     * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
+     * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
+     */
+    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
+        YumoAiTools.setPlanConfirmHandler(handler);
+    }
+
+    // ================================================================== 工具过程
+
+    /**
+     * 设置工具过程观察者：模型调工具时，前后各回调一次，方便把「在查什么」摊给玩家看。
+     *
+     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。
+     * 没设置时工具执行路径和 1.1.1 完全一致，不会有任何多余回调。</p>
+     */
+    public static void setToolObserver(ToolObserver observer) {
+        YumoAiTools.setToolObserver(observer);
+    }
+
+    // ================================================================== 世界上下文
+
+    /**
+     * 设置世界状态钩子：每次发请求前调用一次，把返回的文本作为独立段落
+     * 拼在系统提示词后面（标题「## 当前世界状态（每轮刷新，不是历史）」）。
+     *
+     * <p>这段文本不进对话历史（{@link #historyTurns()} 不变），下一轮会重新取，
+     * 所以可以放心每轮都塞最新的局势。钩子抛异常或返回空文本时这一段直接跳过，对话照常发。</p>
+     *
+     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。注意这里有个同名老方法
+     * {@link #setContextProvider(ContextProvider)}，要取消时请写成
+     * {@code setContextProvider((java.util.function.Supplier<String>) null)} 以免歧义。</p>
+     */
+    public static void setContextProvider(Supplier<String> provider) {
+        YumoAiSession.setContextProvider(provider);
     }
 
     // ================================================================== 界面

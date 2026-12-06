@@ -92,6 +92,29 @@ YumoAi.historyTurns();   // 历史里有几轮
 YumoAi.isBusy();         // 有没有一轮正在跑
 ```
 
+**每轮刷新世界状态**（1.1.2 起）：如果想让模型每轮都看到当前局势，用无参的
+`Supplier<String>` 版本，它会作为独立段落拼在系统提示词后面：
+
+```java
+import java.util.function.Supplier;
+
+YumoAi.setContextProvider((Supplier<String>) () -> {
+    if (world == null) return "";
+    return "第 " + turns + " 回合；玩家金币 " + gold + "；和木国关系紧张。";
+});
+```
+
+和上一节那个老钩子的区别：
+
+- 老钩子（`userMessage -> ...`）的文本直接拼在系统提示词末尾，没有标题，**行为与旧版一致**；
+- 新钩子（`Supplier<String>`）会多一行标题「## 当前世界状态（每轮刷新，不是历史）」，
+  适合让模型分清「这是现在的状态」和「这是聊天历史」；
+- 两者都**不进对话历史**：`historyTurns()` 不变，下一轮重新取；抛异常或返回空文本时
+  这一段静默跳过，对话照常发。
+
+两个钩子同签名不同参，取消时写清楚类型：
+`YumoAi.setContextProvider((Supplier<String>) null)`。
+
 历史是**全局共享**的：任何一次成功的 `chat()` 都会写进历史，并显示在默认面板上
 （所以别的模组调 `chat()`，玩家在自己的面板里也能看到）。想彻底隔开会话，v1 做不到 ——
 目前只能靠 `clearHistory()` 分段。
@@ -165,6 +188,34 @@ YumoAi.chat("我现在的坐标是多少？", new ChatCallbacks() {
 - 一个工具都没注册时，请求里不会带 `tools` 字段，和旧版本行为完全一样。
 - 工具结果太长会被截断（约 6000 字）再回给模型，别把整本日志塞进去。
 
+### 把工具执行过程摊给玩家看（1.1.2）
+
+`ChatCallbacks.onToolCall / onToolDone` 只覆盖你发起的那一轮；想让**任何**来源
+（面板里聊的、别的模组调的）都显示「正在查局势 / 查完了」，挂一个全局观察者：
+
+```java
+import com.yumo233.yumoai.tool.ToolObserver;
+
+YumoAi.setToolObserver(new ToolObserver() {
+    @Override
+    public void onToolStart(String toolName, String humanLabel) {
+        // 客户端线程；humanLabel 是工具自己给的大白话，比如「正在查局势」
+        hud.show(humanLabel);
+    }
+
+    @Override
+    public void onToolResult(String toolName, boolean ok, String brief) {
+        // 客户端线程；brief 已经压成一行、最多 60 字，可以直接显示
+        hud.flash(ok ? brief : "没办成：" + brief);
+    }
+});
+
+YumoAi.setToolObserver(null);   // 取消；不挂时执行路径和旧版一字不差
+```
+
+工具想自定义 `humanLabel`，在 `AiTool` 里覆写 `default String humanLabel()` 即可
+（默认是「正在调用 <工具名>」）。
+
 ## 6. 拍照（让模型看图）
 
 ```java
@@ -234,7 +285,30 @@ String json = plan.toJson();
 AiPlan back = AiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentException，消息是中文人话
 ```
 
-这一版只做「收计划」的通道，执行、确认卡片、条件待办都是后续版本的事；本模组不会替你显示任何界面。
+### 计划卡片与「就这么干」（1.1.2）
+
+内置聊天界面会把收到的计划画成卡片（摘要 + 最多 6 步 + 风险 + 两个按钮）。
+玩家点「就这么干」时，yumoai 把那份 `AiPlan` 原样交给你注册的处理方：
+
+```java
+import java.util.function.Consumer;
+
+YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {
+    // 客户端线程，同步调用；这里真正执行计划（发命令、改世界都行）
+    // 抛异常会被记日志吞掉，不影响界面。
+    for (AiPlan.Step step : plan.steps) {
+        runStep(step);
+    }
+});
+
+YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
+```
+
+点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
+没注册处理方时卡片不会消失，玩家仍能看到计划内容。
+
+`setPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
+（动作流）；两者可以只挂一个。
 
 ## 8. 引擎
 
