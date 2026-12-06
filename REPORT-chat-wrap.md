@@ -1,10 +1,10 @@
 # Item 换行 / Item 70 交付报告
 
-**提交**（已 rebase 到 `origin/main` = `c9c952c` 之上）：`d4c9d00`（换行 / Esc / 加粗的代码 + 证据）、`09b2325`（本报告初版）、`373f16d`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）、`19873ad`（补提交哈希）。分支 `YuMo-233/aui-inject`。
+**提交**（已 rebase 到 `origin/main` = `c9c952c` 之上）：`d4c9d00`（换行 / Esc / 加粗的代码 + 证据）、`09b2325`（本报告初版）、`373f16d`（设置页按钮点击实测 + 端口行修复 + `YumoAiLayoutDump` + 本报告更新）、`19873ad`（补提交哈希）、`2f7ef75`（合并 `origin/main` 的 `465025e`）、`19b7f5a`（本报告 §7/§8/§9 + `check_pixels.py`）。
 
 rebase 前的原始三笔是 `89b280b` / `a182529` / `b544ece` / `f644de7`；冲突与主干重叠的只有 `YumoAiUi.java`，按「主干的新实现（hudHint / 引擎状态 / 节点切换）全保留，只叠本人三处修复」解，最终差异就是上表那几行。
 **分支**：`YuMo-233/aui-inject`（worktree `C:/Users/Administrator/orca/workspaces/yumoai/aui-inject`）。未 push、未开 PR。
-**jar**：`build/libs/yumoai-1.0.2.jar`，54,708,100 字节；`META-INF/jarjar/` 26 个条目（基线未变）。
+**jar**：`build/libs/yumoai-1.0.2.jar`，54,782,542 字节；`META-INF/jarjar/` 26 个条目（基线未变）。
 
 ---
 
@@ -48,6 +48,7 @@ rebase 前的原始三笔是 `89b280b` / `a182529` / `b544ece` / `f644de7`；冲
 | `src/main/resources/yumoai-ai/pages/version.txt` | 5。页面资源变了必须升版本，否则 `core/YumoAiRuntime.java:536 extractPages()` 按版本号跳过重解压，客户端看到的还是旧 CSS |
 | `docs/debug_md/yumoai_debug.md` | 新增 §5-P10（折行宽根因与正确写法、`<strong>` 无默认粗体）、§5-P11（busy 残留导致「点发送没反应」）；§6 加一条判定；§7 缺口清单更新 |
 | `docs/evidence-chat-wrap/` | 实机证据（见下） |
+| `docs/evidence-chat-wrap/check_pixels.py` | 验收图判据检查器：按底色找气泡矩形、按「中性灰且亮度 ≥ 130」认墨迹，输出每个气泡的越界墨迹像素数与墨迹行/短行统计（判据见 §8） |
 
 ## 4. Item 70
 
@@ -105,3 +106,97 @@ POST /api/input/tap  {"x":219,"y":98} → {"ok":true,…,"mode":"hook"}         
 2. 设置页「端口行被 `.form-input { width: 100% }` 撑爆」这个坑是 AUI 主题 + 页面样式优先级共同造成的，别的行如果再加控件也会踩，已记进调试地图。
 3. 客户端上一轮失败后会残留 `YumoAiUi.busy`，表现为「点发送没反应」，要重启客户端 —— 已记进调试地图 §5-P11，本轮没改这个逻辑（不在工单范围）。
 4. `docs/evidence-chat-wrap/` 里的 `01-long-reply.png`、`02-long-reply-final.png` 是修之前/中间方案拍的，留作对照；最终结论看 `03`、`06`、`07`。
+
+---
+
+## 7. 06:52 实机图仍然溢出 —— 那个客户端跑的是旧页面，不是代码没修
+
+用户在 `verify-g7g12` 客户端 06:52 拍的图（854×480）里，AI 灰气泡右边界停在同一位置，文字却一路画到 x≈610 被面板裁掉，`**加粗**` 也原样露着。把那张图对应客户端里的 jar 拆开核对，两个症状由**同一个原因**解释：那个 jar 是 05:43 构建的 v1 页面，里面既没有 `width: 78%`，也没有把 `**…**` 转成 `<strong>` 的类。
+
+实测对照（`unzip -p <jar> yumoai-ai/pages/version.txt`、`unzip -p <jar> yumoai-ai/pages/chat.css | grep -E '^\s+width: 78%'`、`unzip -l <jar> | grep -c YumoAiInlineHtml`）：
+
+| jar | 构建时间 | `pages/version.txt` | 独立的 `width: 78%` 行 | `overflow-wrap` | `YumoAiInlineHtml.class` |
+| --- | --- | --- | --- | --- | --- |
+| `verify-g7g12/run/mods/yumoai-1.0.2.jar.bak-v1`（**06:52 图跑的就是它**） | 12-05 05:43 | **1** | **0 行** | 无 | **0**（无此类） |
+| `~/.m2/.../yumoai/1.0.2/yumoai-1.0.2.jar`（发布前，`verify-g7g12` 靠它取依赖） | — | **1** | **0 行** | 无 | 无 |
+| 本 worktree `build/libs/yumoai-1.0.2.jar`（`2f7ef75` 构建） | 12-06 00:04 | **5** | **1 行** | 有 | 有 |
+
+`bak-v1` 与源码的 `diff -u` 全文差异只有三处：缺 `width: 78%;`、缺 `overflow-wrap: break-word;`、缺 `#ya-log .ya-msg strong { font-weight: 700 }`。
+
+**为什么那边重启多少次都拿不到修复**：`verify-g7g12` 用 `implementation "com.yumo233:yumoai:1.0.2"` + mavenLocal 取 jar，mavenLocal 里那份是 v1；`run/mods/` 里那份也是 v1。页面资源靠版本号判断是否重解压（`core/YumoAiRuntime.extractPages()`：jar 内 version 与本地 version 相同就跳过），v1 对 v1 永远算「已是最新」，旧 CSS 就一直留在 `<gameDir>/apricity/`。
+
+本轮已把环境对齐，两条路都铺好：
+
+- `./gradlew build publishToMavenLocal` —— `~/.m2/.../yumoai-1.0.2.jar` 现在是 version=5、含 `width: 78%`。
+- `cp build/libs/yumoai-1.0.2.jar verify-g7g12/run/mods/yumoai-1.0.2.jar` —— 旧包留作 `.bak-v1`；装完回读确认 version=5、`width: 78%` 独立行 1 条。
+
+所以验收客户端下次启动，`extractPages()` 会因为本地 `<gameDir>/apricity/yumoai/ai/version.txt` 还是 1 而重解压出 v5 页面，看到的才是修好的版本。
+
+## 8. 三张验收图的判据（照着量，不用「看起来正常」）
+
+统一前提：854×480 物理像素截图，客户端 GUI 缩放保持主人当时那档；截图存 `docs/evidence-chat-wrap/`。配色实测值：AI 气泡底 `rgb(49,50,51)`、用户气泡底 `rgb(60,133,39)`、面板底 `rgb(61,50,30)`、正文墨迹 `~rgb(159,160,162)`、游戏天空 `rgb(142,190,255)`。
+
+现成脚本：`docs/evidence-chat-wrap/check_pixels.py <图...>`，按下列判据直接出 PASS/FAIL：
+
+```
+python docs/evidence-chat-wrap/check_pixels.py 07-final-reply.png
+  [AI  ] bubble (240,193)-(531,218) 292x26
+  [AI  ]   ink right x=520 vs bubble right x=531 (slack 11px)  overflow ink=0 -> PASS
+  [USER] ink right x=576 vs bubble right x=614 (slack 38px)  overflow ink=0 -> PASS
+```
+
+脚本做的事：按底色 `(49,50,51)` / `(60,133,39)` 找出每个气泡矩形（逐行取该色的最左/最右像素再上下合并，屏蔽文字与边框打出的小洞）；把「墨迹」定为**中性灰且亮度 ≥ 130**（`max-min ≤ 10`，这样天空蓝、木色面板底都不算墨迹）；再统计「位于气泡右边界右侧 3 px 之外、仍在气泡垂直范围内、且不超过边界 60 px」的墨迹像素数。少于 20 像素算抗锯齿噪声，判 PASS。
+
+**图① 长中文回复完整换行、文字不越出灰底** —— 对应 `check_pixels.py` 的 `[AI]` 行。
+- 看哪里：AI 回复那条灰底气泡，横贯它整个高度。
+- 合格线：`overflow ink < 20`（越界墨迹像素数），且 `ink right x ≤ bubble right x - 4`（文字右端至少比灰底右边界缩进 4 px）。
+- 参考值：合格图 `03-width-fix.png` 的 AI 气泡 `(240,125)-(524,311)`，墨迹右端 516、灰底右端 524（slack 8 px），越界 0；`07-final-reply.png` 是 520 / 531（slack 11 px），越界 0。
+- 旧页面的样子（对照 `01`/`02`）：灰底右端固定在 ~532，墨迹右端 ~610，`overflow ink` 会是四位数。
+
+**图② 原文换行仍然分段** —— 同一张图里的用户气泡（那句话是两段拼的）。
+- 看哪里：用户绿气泡里，段与段之间会出现一行明显短的字。
+- 合格线：脚本报的 `ink rows` ≥ 3，且 `short rows` ≥ 1（短行 = 该行墨迹跨度不到最宽行 60%）。人工复核看最后一行明显比前一行短。
+- 参考值：`06-user-wrap.png` 用户气泡 `(324,136)-(614,182)`，`ink rows=11`、`short rows=9`。
+- 如果换行被吞掉（`white-space` 写成 `normal` 而没转 `<br>`），两段会连成一行，`short rows` 掉到 0 —— 这就是「不换行」的失败形态。
+
+**图③ 用户气泡不换行溢出** —— `check_pixels.py` 的 `[USER]` 行。
+- 合格线同上：`overflow ink < 20`，`ink right x ≤ bubble right x - 4`。
+- 参考值：`07-final-reply.png` 墨迹 576 / 绿底 614（slack 38 px），越界 0。
+
+**附判据 A：`**加粗**` 必须是真粗体** —— 挑一条回复里有 `**…**` 的图。
+- 看哪里：那段字的笔画粗细。
+- 合格线：图里不应出现两个连续 `*` 字形的墨迹（一个 `*` 在 15px 字号下约 6–8 px 宽，两个连着是明显的星号对）；被加粗那行的笔画宽度要比同行普通字宽约 1.3–1.6 倍（`font-weight: 700` 的横向笔画外扩）。
+- 机器旁证（比肉眼看更硬）：日志里气泡 HTML 应含 `<strong>`、不含 `**`；单测 `InlineMarkupTest` 10 例覆盖成对/落单/多处/转义，`./gradlew test` 绿即说明转换逻辑正确。
+- 旧 jar 判据：`unzip -l <jar> | grep -c YumoAiInlineHtml` = 0 就是没修，`**` 必然原样。
+
+**附判据 B：Esc 之后不是 PauseScreen**（`04-esc-after.png` / `08-esc-nopausescreen.png` / `10-esc-no-pause.png`）。
+- 看哪里：按 Esc 之后的整屏。
+- 合格线：屏幕上**没有**「游戏菜单 / Game Menu」那种半透明居中的按钮组，聊天面板消失、回到游戏画面。
+- 机器旁证：`GET /api/screen/state` 在 `POST /api/input/key {"key":"ESCAPE"}` 之后返回 `screen.name = null` 或非 `*PauseScreen`，而不是 `net.minecraft.client.gui.screens.PauseScreen`。
+- 失败形态：面板关了但弹出暂停菜单（`before-fix-pausescreen.png` 就是）。成因见 §4-A：Esc 分支必须 `return true` 吃掉按键。
+
+**附判据 C：设置页「重启引擎」按钮在行内且点得到**（`05-config.png` / `11-config-live.png`）。
+- 看哪里：端口输入框那一行。
+- 合格线：端口框右侧同一行内能同时看到「启动」和「重启引擎」两个按钮，按钮完整不被右侧面板边缘切掉；`#ya-port` 宽度约 88 文档像素（不是撑满整行）。
+- 机器旁证：开 `YumoAiLayoutDump`（游戏目录放 `yumoai-debug-layout.on`）后，`ya-port`、`ya-engine-start`、`ya-engine-restart` 三者 y 区间应基本一致（实测 `(457,273)-(545,316)` / `(555,278)-(607,311)` / `(617,278)-(695,311)`，后两者相差 6 px 是按钮内边距），且 `ya-engine-restart` 的 x1 ≤ 行右边界。
+- 点得到：`POST /api/input/tap {"x":219,"y":98}` 返回 `mode:"hook"`（被 hook 吃掉）；点完日志出现 `引擎已关闭` 与新端口 `监听端口 …`。失败形态是 `mode:"screen-event"`（没被 hook 吃掉）且像素上那块只有面板底色。
+
+## 9. 本轮基线
+
+```
+$ git rev-parse --short HEAD                  # jar 就是这一个提交构建的
+2f7ef75                                       # 合并 origin/main(465025e)
+$ git merge-base --is-ancestor 465025e HEAD && echo yes
+yes
+$ cat src/main/resources/yumoai-ai/pages/version.txt
+5
+$ ./gradlew build publishToMavenLocal      # BUILD SUCCESSFUL
+build/libs/yumoai-1.0.2.jar  54,782,542 字节
+$ unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
+26
+$ ./gradlew test --rerun-tasks             # BUILD SUCCESSFUL，12 个结果文件、101 个用例
+```
+
+**jar 与代码定稿在 `2f7ef75`**；其后 `19b7f5a`（本报告 §7–§9 + `check_pixels.py`）与哈希对齐提交只动 `REPORT-chat-wrap.md` 和 `docs/evidence-chat-wrap/check_pixels.py`，`src/` 与 `yumoai-ai/pages/` 一个字节没变，所以那段 jar 对当前页面仍然有效。
+
+分支 `YuMo-233/aui-inject` 原先停在 `556f6e5`，落后 `origin/main` 的合并提交 `465025e`（该 merge 的第二个 parent 就是 `556f6e5`）；本轮用 `git merge --no-ff origin/main` 合进来，无冲突，未 rebase 任何人的提交。页面内容与 `D:/app/yumoai` 的 main 分支一致（version=5、`width: 78%`）。未 push、未开 PR。
