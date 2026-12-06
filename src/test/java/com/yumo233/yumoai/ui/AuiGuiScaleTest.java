@@ -11,6 +11,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>本机 1536×864 被 MC 夹在 3 档以内，4 档以上真机验证不了，
  * 所以 6/9/15/20/21 档只能靠这张表守住公式（报告里写明「只有纯函数单测 + 公式」）。</p>
+ *
+ * <p>契约（主人 2026-12-07 拍板）：1 CSS px = 1 GUI px，字号统一 9 / 行高 11，
+ * 面板尺寸按原版控件比例设计；zoom 只在档位 &gt; 5 时用 档位/5，≤5 一律不动。</p>
  */
 class AuiGuiScaleTest {
 
@@ -54,6 +57,16 @@ class AuiGuiScaleTest {
                     "zoom 应随档位单调不减，实际 " + previous + " → " + zoom + " @" + guiScale);
             previous = zoom;
         }
+    }
+
+    @Test
+    @DisplayName("G21：补偿后 1 CSS px 恒等于 1 个 GUI px（档位 ≤20）")
+    void oneCssPixelIsOneGuiPixel() {
+        for (int guiScale = 1; guiScale <= 20; guiScale++) {
+            assertEquals(guiScale, AuiGuiScale.guiPixelsPerCssPixel(guiScale), 1.0e-9,
+                    "档位 " + guiScale + " 的 1 CSS px 应等于 1 GUI px");
+        }
+        assertEquals(20.0d, AuiGuiScale.guiPixelsPerCssPixel(9999), 1.0e-9);
     }
 
     @Test

@@ -17,7 +17,8 @@ import net.minecraft.client.Minecraft;
  * <p>AUI 的 gui 模式文档档位封顶 5 档，实际档位更高时页面会偏小；
  * 这里在文档创建 / 资源重载 / 运行期改档位之后，统一给文档设一次
  * {@code Document.setViewportZoom(...)}（{@code Document.java} 里会立刻 relayout），
- * 让 CSS 视口重新等于 {@code round(窗口像素 / 实际档位)}。</p>
+ * 让 1 CSS px 恒等于 1 个 GUI px：{@code min(档位,5) × zoom = 档位}，
+ * 化简即 {@code CSS 视口 = round(窗口像素 / 实际档位)}。</p>
  *
  * <p>调用点在 {@link YumoAiUi#onClientTick} 每 tick 走一遍：文档只有 3 个，
  * 查表 + 比一个 double 的开销可以忽略，换来的是「打开面板 / 页面重载 / 玩家改界面缩放」
@@ -81,10 +82,11 @@ final class AuiViewportCompensation {
 
     private static void log(String path, int guiScale, double zoom, ApricityViewport viewport) {
         YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
-                "[yumoai-ai] viewport doc=%s guiScale=%d zoom=%.2f viewport=%dx%d",
+                "[yumoai-ai] viewport doc=%s guiScale=%d zoom=%.2f physical=%.2f viewport=%dx%d",
                 path,
                 guiScale,
                 zoom,
+                AuiGuiScale.guiPixelsPerCssPixel(guiScale),
                 viewport == null ? -1 : viewport.layoutWidth(),
                 viewport == null ? -1 : viewport.layoutHeight()));
     }

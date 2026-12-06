@@ -2,9 +2,10 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <!-- 1 CSS px = 1 个 MC GUI px（跟随游戏界面缩放）；滚轮缩放关掉，档位补偿由 Java 端
-         AuiGuiScale / AuiViewportCompensation 在文档创建后 setViewportZoom 写入，
-         max-zoom 给到 4 是为了 5 档以上的大屏（AUI 的 gui 模式自己封顶 5 档）。 -->
+    <!-- 1 CSS px = 1 个 MC GUI px（跟随游戏界面缩放）；档位 ≤5 时页面不做任何缩放。
+         AUI 的 gui 模式把文档档位封顶在 5，所以 Java 端 AuiViewportCompensation 会在
+         档位 >5 时用 setViewportZoom 补 档位/5，max-zoom=4 就是给这条路留的上限。
+         页面尺寸与字号都按 GUI px 设计（字号 9 / 行高 11），token 见 chat.css 顶部。 -->
     <meta name="aui-viewport" content="mode=gui; user-scalable=false; max-zoom=4">
     <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
     <link rel="stylesheet" href="chat.css">
