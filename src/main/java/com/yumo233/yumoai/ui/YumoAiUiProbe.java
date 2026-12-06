@@ -51,6 +51,11 @@ final class YumoAiUiProbe {
     private static final List<String> HUD_SELECTORS = List.of(
             ".ya-hud-panel", "#ya-hud-log", "#ya-hud-hint");
 
+    /** 计划确认卡片：只有 /yumoai plandemo 或模型真交计划时才出现，出现时也得守 360×250 的面板。 */
+    private static final List<String> PLAN_SELECTORS = List.of(
+            "#ya-plan", "#ya-plan-summary", "#ya-plan-steps", "#ya-plan-actions",
+            "#ya-plan-confirm", "#ya-plan-cancel");
+
     private YumoAiUiProbe() {
     }
 
@@ -123,6 +128,7 @@ final class YumoAiUiProbe {
         dumpPage(YumoAiUi.HUD_PATH, HUD_SELECTORS, ".ya-hud-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
+        dumpPage(YumoAiUi.SCREEN_PATH, PLAN_SELECTORS, ".ya-panel", guiWidth, guiHeight);
     }
 
     private static void dumpPage(String path, List<String> selectors, String panelSelector,

@@ -163,9 +163,13 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 | 5 | 1024×768 | 2 | 512×384 | `s2-1024x768-{hud,chat,config}.png` |
 | 6 | 1280×548 | 2 | 640×274 | `s2-1280x548-{hud,chat,config}.png` |
 
-**另加一组计划卡片**（`s1-1536x864-plan.png`）：开一次带 `submit_plan` 的对话，确认卡片出现时
-`#ya-plan` 高度 ≤96、`#ya-log` 没被压成 0、中文步骤能折行。这条是 main 带进来、收口在 item 117 的
-卡片，没有真机读数之前不算过。
+**另加一组计划卡片**（`<tag>-plan.png`）：计划卡片平时要模型真调 `submit_plan` 才出现，
+真机取证不能等对话，所以加了客户端指令 `/yumoai plandemo` —— 塞一份固定示例计划
+（1 行摘要 + 6 步 + 1 行风险）并直接打开聊天面板，同时打一份矩形日志。
+要确认的是：`#ya-plan` 高度 ≤96、`#ya-log` 没被压成 0、中文步骤能折行、两个按钮在卡片里。
+探针的 `CHAT_SELECTORS` 之外另加了一组 `PLAN_SELECTORS`
+（`#ya-plan`、`#ya-plan-summary`、`#ya-plan-steps`、`#ya-plan-actions`、确认 / 取消两个按钮），
+`uirects` 会把它们的矩形和 `insidePanel` 一起打出来。
 
 截图只存盘、不回看（遵守取证纪律）。
 
