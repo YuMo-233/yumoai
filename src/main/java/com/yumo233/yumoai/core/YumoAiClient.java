@@ -1,6 +1,8 @@
 package com.yumo233.yumoai.core;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -14,20 +16,32 @@ import com.anthropic.core.http.StreamResponse;
 import com.anthropic.errors.AnthropicException;
 import com.anthropic.errors.AnthropicIoException;
 import com.anthropic.errors.AnthropicServiceException;
+import com.anthropic.models.messages.Base64ImageSource;
+import com.anthropic.models.messages.ContentBlockParam;
 import com.anthropic.models.messages.MessageCountTokensParams;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
 import com.anthropic.models.messages.RawContentBlockDelta;
 import com.anthropic.models.messages.RawContentBlockDeltaEvent;
+import com.anthropic.models.messages.RawContentBlockStartEvent;
 import com.anthropic.models.messages.RawMessageDeltaEvent;
 import com.anthropic.models.messages.RawMessageStreamEvent;
 import com.anthropic.models.messages.StopReason;
+import com.anthropic.models.messages.TextBlockParam;
+import com.anthropic.models.messages.Tool;
+import com.anthropic.models.messages.ToolResultBlockParam;
+import com.anthropic.models.messages.ToolUnion;
+import com.anthropic.models.messages.ToolUseBlock;
+import com.anthropic.models.messages.ToolUseBlockParam;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yumo233.yumoai.ChatHandle;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.tool.AiTool;
 
 import net.minecraft.client.Minecraft;
 
@@ -35,21 +49,24 @@ import net.minecraft.client.Minecraft;
  * 走官方 anthropic-java SDK 调本地 llama-server 的 Anthropic 兼容端点。
  *
  * <p>SDK 没有 temperature / topP / topK 的强类型方法，一律走
- * {@code putAdditionalBodyProperty}；流式只取 {@code delta().isText()}，
- * thinking / tool_use / 引用等 delta 一律忽略。</p>
+ * {@code putAdditionalBodyProperty}；流式取 {@code delta().isText()} 和
+ * {@code delta().isInputJson()}（工具调用的参数增量），thinking / 引用等 delta 忽略。</p>
  *
  * <p>所有回调都切到客户端线程再交给 UI。</p>
  */
 public final class YumoAiClient {
 
-    /** 一次回复最多输出多少 token，撞满就当作被截断。 */
-    public static final int MAX_TOKENS = 512;
+    /** 一次回复最多输出多少 token，撞满就当作被截断。工具调用的 JSON 也要吃这个额度，512 太紧。 */
+    public static final int MAX_TOKENS = 1024;
 
     /** 上下文窗口，与引擎 -c 保持一致。 */
     public static final int CONTEXT_SIZE = 8192;
 
     /** 历史最多占用的 token 数：上下文窗口的 85%。 */
     public static final long HISTORY_BUDGET = Math.round(CONTEXT_SIZE * 0.85d);
+
+    /** 单测用：没有 Minecraft 实例时同步执行回调。正式运行保持 false。 */
+    static volatile boolean INLINE_CALLBACKS = false;
 
     /** 流式回调，全部已切到客户端线程。{@code onDelta} 给的是<b>累计</b>文本。 */
     public interface Listener {
@@ -74,7 +91,28 @@ public final class YumoAiClient {
          */
         default void onQueueHint(String friendly) {
         }
+
+        /**
+         * 模型要调一个工具。默认什么都不做。
+         *
+         * @param name      工具名
+         * @param inputJson 模型给的参数（JSON 原文）
+         */
+        default void onToolCall(String name, String inputJson) {
+        }
+
+        /**
+         * 一个工具跑完了。默认什么都不做。
+         *
+         * @param name   工具名
+         * @param ok     成功还是失败
+         * @param detail 成功时是结果文本（可能截短），失败时是人话原因
+         */
+        default void onToolDone(String name, boolean ok, String detail) {
+        }
     }
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final Object CLIENT_LOCK = new Object();
     private static volatile AnthropicClient client;
@@ -194,20 +232,107 @@ public final class YumoAiClient {
      * {@code 暂无可用算力}，不拿小模型兜底。</p>
      */
     public static Request converse(String text, Listener listener) {
-        Request req = new Request();
         String userText = text == null ? "" : text.trim();
         if (userText.isEmpty()) {
+            Request req = new Request();
             req.markDone();
             onClient(() -> listener.onError("消息是空的，先写点什么吧。"));
             return req;
         }
+        return submit(new UserTurn(userText, userText, null), listener);
+    }
 
+    /** 一轮要发给引擎的东西：历史里写什么、系统提示词按哪句话算、是不是带图的 user 消息。 */
+    private record UserTurn(String historyText, String systemText, MessageParam photoMessage) {
+    }
+
+    /**
+     * 发一张截图 + 一句话。
+     *
+     * @param text         玩家说的话，可以为空
+     * @param png          PNG 原始字节（{@code YumoAi.captureScreenshotPng()} 的返回值）
+     * @param extraContext 玩法模组塞的世界信息，可以为空
+     * @param listener     回调
+     */
+    public static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener) {
+        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj());
+    }
+
+    /** 内部/单测入口：mmproj 由调用方给定，避免单测加载配置类。 */
+    static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener, String configuredMmproj) {
+        Request req = new Request();
+        String guard = photoGuardMessage(configuredMmproj);
+        if (guard != null) {
+            // 没配视觉投影文件：直接报人话，绝不把请求发出去等 500。
+            req.markDone();
+            onClient(() -> listener.onError(guard));
+            return req;
+        }
+        if (png == null || png.length == 0) {
+            req.markDone();
+            onClient(() -> listener.onError("截图没拍到，再试一次。"));
+            return req;
+        }
+        String userText = text == null ? "" : text.trim();
+        MessageParam photo;
+        try {
+            photo = buildPhotoMessage(userText, png, extraContext);
+        } catch (RuntimeException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 组装截图消息失败", e);
+            req.markDone();
+            onClient(() -> listener.onError("截图处理失败，再试一次。"));
+            return req;
+        }
+        String historyText = userText.isEmpty() ? "[发了一张截图]" : userText;
+        return submit(new UserTurn(historyText, userText, photo), listener);
+    }
+
+    /** 没配 mmproj 时给玩家的提示；配了返回 {@code null}。 */
+    public static String photoGuardMessage() {
+        return photoGuardMessage(YumoAiConfig.engineMmproj());
+    }
+
+    /** 内部/单测入口：按给定的 mmproj 配置判断。 */
+    static String photoGuardMessage(String mmproj) {
+        if (mmproj == null || mmproj.isBlank()) {
+            return "当前模型看不了图（没有视觉投影文件），先在设置里配上再拍";
+        }
+        return null;
+    }
+
+    /**
+     * 组一条「截图 + 说话」的 user 消息：image 块 + text 块。
+     *
+     * <p>text 块是「玩家说的话 + 换行 + 玩法模组给的世界信息」，都空时给一句默认的看看图。</p>
+     */
+    static MessageParam buildPhotoMessage(String text, byte[] png, String extraContext) {
+        String base64 = Base64.getEncoder().encodeToString(png);
+        Base64ImageSource source = Base64ImageSource.builder()
+                .data(base64)
+                .mediaType(Base64ImageSource.MediaType.IMAGE_PNG)
+                .build();
+        String body = text == null ? "" : text.trim();
+        if (extraContext != null && !extraContext.isBlank()) {
+            body = body.isEmpty() ? extraContext.trim() : body + "\n" + extraContext.trim();
+        }
+        if (body.isEmpty()) {
+            body = "看看这张截图，说说看到了什么。";
+        }
+        List<ContentBlockParam> blocks = new ArrayList<>(2);
+        blocks.add(ContentBlockParam.ofImage(source));
+        blocks.add(ContentBlockParam.ofText(TextBlockParam.of(body)));
+        return MessageParam.ofUserOfContentBlockParams(blocks);
+    }
+
+    /** 公共入口：空消息 / 缺 mmproj 等检查都过了之后，走这里决定用本机还是借节点。 */
+    private static Request submit(UserTurn turn, Listener listener) {
+        Request req = new Request();
         long generation = YumoAiSession.generation();
         long id = SEQ.incrementAndGet();
 
         if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && !localStartable()) {
             // 本机压根起不来：直接借别人的算力，别让玩家白等两分钟。
-            startBorrowed(req, id, userText, generation, listener);
+            startBorrowed(req, id, turn, generation, listener);
             return req;
         }
 
@@ -218,11 +343,11 @@ public final class YumoAiClient {
             }
             activeId = id;
             req.bind(id);
-            Listener inner = wrap(req, id, userText, generation, listener);
+            Listener inner = wrap(req, id, turn, generation, listener);
             NodeStatus node = resolveNode();
             // 注意：ready 回调跑在客户端线程上，这里绝不能做网络请求 / 数 token，
             // 全部丢进后台线程（早先版本在这里 trim 历史，会卡住客户端线程）。
-            Thread t = new Thread(() -> run(id, userText, node, inner), "yumoai-ai-chat");
+            Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
             t.setDaemon(true);
             t.start();
         }, err -> {
@@ -233,8 +358,8 @@ public final class YumoAiClient {
                         err, node.describe());
                 activeId = id;
                 req.bind(id);
-                Listener inner = wrap(req, id, userText, generation, listener);
-                Thread t = new Thread(() -> run(id, userText, node, inner), "yumoai-ai-chat");
+                Listener inner = wrap(req, id, turn, generation, listener);
+                Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
                 t.setDaemon(true);
                 t.start();
                 return;
@@ -264,7 +389,7 @@ public final class YumoAiClient {
     }
 
     /** 完全不碰本机引擎，直接用借到的节点开跑。 */
-    private static void startBorrowed(Request req, long id, String userText, long generation, Listener listener) {
+    private static void startBorrowed(Request req, long id, UserTurn turn, long generation, Listener listener) {
         NodeStatus node = resolveBorrow();
         if (!node.available()) {
             req.markDone();
@@ -275,14 +400,14 @@ public final class YumoAiClient {
         }
         activeId = id;
         req.bind(id);
-        Listener inner = wrap(req, id, userText, generation, listener);
-        Thread t = new Thread(() -> run(id, userText, node, inner), "yumoai-ai-chat");
+        Listener inner = wrap(req, id, turn, generation, listener);
+        Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
         t.setDaemon(true);
         t.start();
     }
 
     /** 包一层：处理取消 / 代数变化 / 成功才写历史。 */
-    private static Listener wrap(Request req, long id, String userText, long generation, Listener listener) {
+    private static Listener wrap(Request req, long id, UserTurn turn, long generation, Listener listener) {
         return new Listener() {
             @Override
             public void onDelta(String accumulated) {
@@ -296,7 +421,7 @@ public final class YumoAiClient {
                     return;
                 }
                 req.markDone();
-                YumoAiSession.history().addUser(userText);
+                YumoAiSession.history().addUser(turn.historyText());
                 YumoAiSession.history().addAssistant(full);
                 listener.onDone(full, truncated);
             }
@@ -316,6 +441,22 @@ public final class YumoAiClient {
                     return;
                 }
                 listener.onQueueHint(friendly);
+            }
+
+            @Override
+            public void onToolCall(String name, String inputJson) {
+                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                    return;
+                }
+                listener.onToolCall(name, inputJson);
+            }
+
+            @Override
+            public void onToolDone(String name, boolean ok, String detail) {
+                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                    return;
+                }
+                listener.onToolDone(name, ok, detail);
             }
         };
     }
@@ -341,7 +482,7 @@ public final class YumoAiClient {
      * <p>全灭时直接报「暂无可用算力」，绝不回退本机——模型标识对不上还假装在跑，
      * 比报错更坑（ADR 0001）。</p>
      */
-    private static void run(long id, String userMessage, NodeStatus node, Listener listener) {
+    private static void run(long id, UserTurn turn, NodeStatus node, Listener listener) {
         // 这一轮从进门到出门都算「引擎有活干」，空闲自动停不许插队。
         // 换节点也在同一次 beginRequest 里：整轮请求只算一次占用。
         YumoAiRuntime.beginRequest();
@@ -349,7 +490,7 @@ public final class YumoAiClient {
             NodeStatus current = node;
             int switched = 0;
             while (true) {
-                Dead dead = attempt(id, userMessage, current, listener);
+                Dead dead = attempt(id, turn, current, listener);
                 if (dead == null) {
                     return;
                 }
@@ -386,7 +527,7 @@ public final class YumoAiClient {
     }
 
     /** 跑一次；返回 {@code null} 表示这轮已经结束（含取消）。 */
-    private static Dead attempt(long id, String userMessage, NodeStatus node, Listener listener) {
+    private static Dead attempt(long id, UserTurn turn, NodeStatus node, Listener listener) {
         try {
             if (isCancelled(id)) {
                 return null;
@@ -400,7 +541,7 @@ public final class YumoAiClient {
 
             // 用历史的一份副本当本次请求体：这一轮没成功就不算数。
             YumoAiHistory history = YumoAiSession.history().copy();
-            history.addUser(userMessage);
+            history.addUser(turn.historyText());
             // 数 token 要走当前节点（借来的算力在别人机器上），失败自动退回字符估算。
             history.trim(msgs -> countTokens(node, msgs), HISTORY_BUDGET);
 
@@ -410,72 +551,95 @@ public final class YumoAiClient {
                 onClient(() -> listener.onError("还没有可以发送的内容。"));
                 return null;
             }
+            if (turn.photoMessage() != null) {
+                // 最后一条是这一轮的 user：换成带图的消息；历史里仍然只留文字。
+                messages.set(messages.size() - 1, turn.photoMessage());
+            }
 
-            MessageCreateParams params = MessageCreateParams.builder()
-                    .model(YumoAiRuntime.modelAlias())
-                    .maxTokens(MAX_TOKENS)
-                    .system(YumoAiSession.resolveSystemPrompt(userMessage))
-                    .messages(messages)
-                    .putAdditionalBodyProperty("extra_params", JsonValue.from(extraParams()))
-                    .putAdditionalBodyProperty("temperature", JsonValue.from(0.7d))
-                    .putAdditionalBodyProperty("top_p", JsonValue.from(0.8d))
-                    .putAdditionalBodyProperty("top_k", JsonValue.from(20))
-                    .build();
+            // 这一轮要发的工具表（没有工具就是空表，请求里不带 tools 字段）。
+            List<AiTool> tools = YumoAiTools.snapshot();
+            List<MessageParam> working = new ArrayList<>(messages);
+            // 历史部分的结束位置（不含工具往返块）；工具往返只往后追加，裁剪只碰前面。
+            int historyEnd = working.size();
 
             StringBuilder acc = new StringBuilder();
-            // lambda 里要用，所以放进数组（不能是可变局部变量）。
+            // lambda / 循环里要用，所以放进数组（不能是可变局部变量）。
             boolean[] truncated = { false };
+            int toolRounds = 0;
 
-            // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了。
-            // 读流仍然是本线程在跑（不另起线程读流），看门狗只负责 close + interrupt。
-            java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
-                    new java.util.concurrent.atomic.AtomicReference<>();
-            firstByteWatch(id, node, streamRef);
+            while (true) {
+                if (isCancelled(id)) {
+                    return null;
+                }
+                // 工具往返会让请求体长大：超预算时成对丢最老的文字历史，绝不丢半截工具块。
+                historyEnd = trimHistoryPrefix(working, historyEnd);
 
-            try (StreamResponse<RawMessageStreamEvent> stream =
-                         client(node.baseUrl(), node.apiKey(), timeoutSeconds(node))
-                                 .messages().createStreaming(params)) {
-                streamRef.set(stream);
-                for (RawMessageStreamEvent event : stream) {
+                MessageCreateParams params = buildRequest(
+                        YumoAiRuntime.modelAlias(), YumoAiSession.resolveSystemPrompt(turn.systemText()),
+                        working, tools);
+
+                RoundResult round = streamRound(id, node, params, listener, acc, truncated, queueWatch);
+                if (round == null) {
+                    return null;
+                }
+                if (round.dead() != null) {
+                    return round.dead();
+                }
+                if (round.calls().isEmpty()) {
+                    finish(acc, truncated[0], listener);
+                    return null;
+                }
+                if (toolRounds >= YumoAiTools.MAX_TOOL_ROUNDS) {
+                    YumoAiMod.LOGGER.warn("[yumoai-ai] 工具往返超过 {} 轮，停下", YumoAiTools.MAX_TOOL_ROUNDS);
+                    onClient(() -> listener.onError("AI 一直在调工具，先停下来了"));
+                    return null;
+                }
+                toolRounds++;
+
+                List<ContentBlockParam> results = new ArrayList<>(round.calls().size());
+                boolean planSubmitted = false;
+                for (ToolCall call : round.calls()) {
                     if (isCancelled(id)) {
-                        YumoAiMod.LOGGER.info("[yumoai-ai] 本轮已取消，丢弃剩余增量");
                         return null;
                     }
-                    String killed = FIRST_BYTE_REASON.get();
-                    if (killed != null) {
-                        // 看门狗已经判死并 close 了流，别再往下读。
-                        return new Dead(killed);
+                    String name = call.name();
+                    onClient(() -> listener.onToolCall(name, call.inputJson()));
+
+                    YumoAiTools.Outcome outcome;
+                    if (YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled()) {
+                        // 计划交出去这一轮就算完事，不再往下调别的工具。
+                        outcome = YumoAiTools.submitPlan(call.inputJson());
+                        planSubmitted = true;
+                    } else {
+                        AiTool tool = YumoAiTools.find(name);
+                        if (tool == null) {
+                            // 未知工具不报错退出：回一条 tool_result，让模型自己纠正。
+                            outcome = new YumoAiTools.Outcome(false, "没有这个工具：" + name);
+                        } else {
+                            outcome = YumoAiTools.execute(tool, call.inputJson(), YumoAiTools.TOOL_TIMEOUT_MS);
+                        }
                     }
-                    FIRST_BYTE_AT.set(System.nanoTime());
-                    if (event.isContentBlockDelta()) {
-                        RawContentBlockDeltaEvent deltaEvent = event.asContentBlockDelta();
-                        RawContentBlockDelta delta = deltaEvent.delta();
-                        if (delta.isText()) {
-                            String chunk = delta.asText().text();
-                            if (chunk != null && !chunk.isEmpty()) {
-                                acc.append(chunk);
-                                stopWatcher(queueWatch);
-                                String snapshot = acc.toString();
-                                postDelta(() -> listener.onDelta(snapshot));
-                            }
-                        }
-                    } else if (event.isMessageDelta()) {
-                        RawMessageDeltaEvent messageDelta = event.asMessageDelta();
-                        Optional<StopReason> stop = messageDelta.delta().stopReason();
-                        if (stop.isPresent() && StopReason.MAX_TOKENS.equals(stop.get())) {
-                            truncated[0] = true;
-                        }
+
+                    YumoAiTools.Outcome out = outcome;
+                    onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
+                    results.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
+                            .toolUseId(call.id())
+                            .content(capResult(out.text))
+                            .isError(!out.ok)
+                            .build()));
+                    if (planSubmitted) {
+                        break;
                     }
                 }
-            }
 
-            if (isCancelled(id)) {
-                return null;
+                // 助手的 tool_use 块和工具结果必须成对进请求体，engine 不接受孤儿块。
+                working.add(MessageParam.ofAssistantOfContentBlockParams(round.assistantBlocks()));
+                working.add(MessageParam.ofUserOfContentBlockParams(results));
+                if (planSubmitted) {
+                    finish(acc, truncated[0], listener);
+                    return null;
+                }
             }
-            String full = acc.toString();
-            boolean cut = truncated[0];
-            onClient(() -> listener.onDone(full, cut));
-            return null;
         } catch (AnthropicServiceException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 服务端返回错误 {}：{}", e.statusCode(), e.getMessage());
             String msg = serviceMessage(e.statusCode(), e.getMessage());
@@ -516,6 +680,275 @@ public final class YumoAiClient {
             purgeWatchers(id);
             YumoAiRuntime.endRequest();
         }
+    }
+
+    // ------------------------------------------------------------------ 请求体与工具轮次
+
+    /**
+     * 组一条请求体。没注册工具时<b>不加</b> {@code tools} 字段，行为和以前完全一致。
+     *
+     * <p>包可见，单测直接拿它检查请求体里有没有 {@code tools}，不联网。</p>
+     */
+    static MessageCreateParams buildRequest(String modelAlias, String systemPrompt,
+            List<MessageParam> messages, List<AiTool> tools) {
+        MessageCreateParams.Builder builder = MessageCreateParams.builder()
+                .model(modelAlias)
+                .maxTokens(MAX_TOKENS)
+                .system(systemPrompt)
+                .messages(messages)
+                .putAdditionalBodyProperty("extra_params", JsonValue.from(extraParams()))
+                .putAdditionalBodyProperty("temperature", JsonValue.from(0.7d))
+                .putAdditionalBodyProperty("top_p", JsonValue.from(0.8d))
+                .putAdditionalBodyProperty("top_k", JsonValue.from(20));
+        if (tools != null) {
+            for (AiTool tool : tools) {
+                if (tool != null) {
+                    builder.addTool(ToolUnion.ofTool(toSdkTool(tool)));
+                }
+            }
+        }
+        return builder.build();
+    }
+
+    /** 把玩法模组的 JSON Schema 原文转成 SDK 的工具描述。 */
+    private static Tool toSdkTool(AiTool tool) {
+        String name = tool.name() == null ? "" : tool.name().trim();
+        String description = tool.description() == null ? "" : tool.description();
+        Tool.InputSchema.Builder schema = Tool.InputSchema.builder().type(JsonValue.from("object"));
+        try {
+            String raw = tool.inputSchemaJson();
+            JsonNode root = JSON.readTree(raw == null || raw.isBlank() ? "{}" : raw);
+            if (root != null && root.isObject()) {
+                JsonNode type = root.get("type");
+                if (type != null && type.isTextual() && !type.asText().isBlank()) {
+                    schema.type(JsonValue.from(type.asText()));
+                }
+                JsonNode properties = root.get("properties");
+                if (properties != null && properties.isObject()) {
+                    Map<String, JsonValue> map = new LinkedHashMap<>();
+                    properties.fields().forEachRemaining(e ->
+                            map.put(e.getKey(), JsonValue.fromJsonNode(e.getValue())));
+                    schema.properties(Tool.InputSchema.Properties.builder()
+                            .additionalProperties(map).build());
+                }
+                JsonNode required = root.get("required");
+                if (required != null && required.isArray()) {
+                    List<String> names = new ArrayList<>();
+                    required.forEach(n -> {
+                        if (n != null && n.isTextual()) {
+                            names.add(n.asText());
+                        }
+                    });
+                    if (!names.isEmpty()) {
+                        schema.required(names);
+                    }
+                }
+                // 其他关键字（additionalProperties / minItems / title…）原样带上，别丢模型给的约束。
+                root.fields().forEachRemaining(e -> {
+                    String key = e.getKey();
+                    if ("type".equals(key) || "properties".equals(key) || "required".equals(key)) {
+                        return;
+                    }
+                    schema.putAdditionalProperty(key, JsonValue.fromJsonNode(e.getValue()));
+                });
+            }
+        } catch (Exception e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 工具 {} 的 inputSchema 不是合法 JSON，按空对象发：{}",
+                    name, e.toString());
+        }
+        return Tool.builder()
+                .name(name)
+                .description(description)
+                .inputSchema(schema.build())
+                .build();
+    }
+
+    /** 一次工具调用：模型给的 id / 名字 / 参数 JSON。 */
+    private record ToolCall(String id, String name, String inputJson) {
+    }
+
+    /** 一轮流式的结果：要么判死，要么拿到工具调用列表和要回给模型的助手内容块。 */
+    private record RoundResult(Dead dead, List<ToolCall> calls, List<ContentBlockParam> assistantBlocks) {
+        static RoundResult dead(String reason) {
+            return new RoundResult(new Dead(reason), List.of(), List.of());
+        }
+    }
+
+    /** 流式读一轮，文本照常 onDelta；工具调用把 input_json_delta 拼成完整 JSON。 */
+    private static RoundResult streamRound(long id, NodeStatus node, MessageCreateParams params,
+            Listener listener, StringBuilder acc, boolean[] truncated,
+            java.util.concurrent.ScheduledExecutorService queueWatch) {
+        Map<Long, BlockBuilder> blocks = new LinkedHashMap<>();
+        java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了。
+        // 读流仍然是本线程在跑（不另起线程读流），看门狗只负责 close + interrupt。
+        firstByteWatch(id, node, streamRef);
+
+        try (StreamResponse<RawMessageStreamEvent> stream =
+                     client(node.baseUrl(), node.apiKey(), timeoutSeconds(node))
+                             .messages().createStreaming(params)) {
+            streamRef.set(stream);
+            for (RawMessageStreamEvent event : stream) {
+                if (isCancelled(id)) {
+                    YumoAiMod.LOGGER.info("[yumoai-ai] 本轮已取消，丢弃剩余增量");
+                    return null;
+                }
+                String killed = FIRST_BYTE_REASON.get();
+                if (killed != null) {
+                    // 看门狗已经判死并 close 了流，别再往下读。
+                    return RoundResult.dead(killed);
+                }
+                FIRST_BYTE_AT.set(System.nanoTime());
+
+                if (event.isContentBlockStart()) {
+                    RawContentBlockStartEvent start = event.asContentBlockStart();
+                    long index = start.index();
+                    RawContentBlockStartEvent.ContentBlock content = start.contentBlock();
+                    if (content.isToolUse()) {
+                        ToolUseBlock use = content.asToolUse();
+                        BlockBuilder block = new BlockBuilder(true, use.id(), use.name());
+                        block.initialInput = use._input();
+                        blocks.put(index, block);
+                    } else if (content.isText()) {
+                        blocks.putIfAbsent(index, new BlockBuilder(false, null, null));
+                    }
+                } else if (event.isContentBlockDelta()) {
+                    RawContentBlockDeltaEvent deltaEvent = event.asContentBlockDelta();
+                    RawContentBlockDelta delta = deltaEvent.delta();
+                    long index = deltaEvent.index();
+                    if (delta.isText()) {
+                        String chunk = delta.asText().text();
+                        if (chunk != null && !chunk.isEmpty()) {
+                            acc.append(chunk);
+                            blockAt(blocks, index).text.append(chunk);
+                            stopWatcher(queueWatch);
+                            String snapshot = acc.toString();
+                            postDelta(() -> listener.onDelta(snapshot));
+                        }
+                    } else if (delta.isInputJson()) {
+                        String part = delta.asInputJson().partialJson();
+                        if (part != null && !part.isEmpty()) {
+                            blockAt(blocks, index).input.append(part);
+                        }
+                    }
+                } else if (event.isMessageDelta()) {
+                    RawMessageDeltaEvent messageDelta = event.asMessageDelta();
+                    Optional<StopReason> stop = messageDelta.delta().stopReason();
+                    if (stop.isPresent() && StopReason.MAX_TOKENS.equals(stop.get())) {
+                        truncated[0] = true;
+                    }
+                }
+            }
+        } finally {
+            stopWatcher(queueWatch);
+            purgeWatchers(id);
+        }
+
+        List<ToolCall> calls = new ArrayList<>();
+        List<ContentBlockParam> assistant = new ArrayList<>();
+        List<Map.Entry<Long, BlockBuilder>> ordered = new ArrayList<>(blocks.entrySet());
+        ordered.sort(Map.Entry.comparingByKey());
+        for (Map.Entry<Long, BlockBuilder> entry : ordered) {
+            BlockBuilder block = entry.getValue();
+            if (block.tool) {
+                String inputJson = block.input.length() > 0 ? block.input.toString() : serializeInput(block.initialInput);
+                calls.add(new ToolCall(block.toolId, block.toolName, inputJson));
+                assistant.add(ContentBlockParam.ofToolUse(ToolUseBlockParam.builder()
+                        .id(block.toolId == null ? "" : block.toolId)
+                        .name(block.toolName == null ? "" : block.toolName)
+                        .input(jsonValue(inputJson))
+                        .build()));
+            } else if (block.text.length() > 0) {
+                assistant.add(ContentBlockParam.ofText(TextBlockParam.of(block.text.toString())));
+            }
+        }
+        return new RoundResult(null, calls, assistant);
+    }
+
+    /** 流式里正在拼的一个内容块。 */
+    private static final class BlockBuilder {
+        final boolean tool;
+        final String toolId;
+        final String toolName;
+        final StringBuilder text = new StringBuilder();
+        final StringBuilder input = new StringBuilder();
+        /** 工具块开始时模型带的初始 input；没有 input_json_delta 时兜底用。 */
+        JsonValue initialInput;
+
+        BlockBuilder(boolean tool, String toolId, String toolName) {
+            this.tool = tool;
+            this.toolId = toolId;
+            this.toolName = toolName;
+        }
+    }
+
+    private static BlockBuilder blockAt(Map<Long, BlockBuilder> blocks, long index) {
+        return blocks.computeIfAbsent(index, k -> new BlockBuilder(false, null, null));
+    }
+
+    /** 把 JSON 字符串转成 SDK 的 JsonValue；解析不了就当空对象，不把坏数据发给引擎。 */
+    private static JsonValue jsonValue(String json) {
+        try {
+            Object parsed = JSON.readValue(json == null || json.isBlank() ? "{}" : json, Object.class);
+            return JsonValue.from(parsed);
+        } catch (Exception e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 工具参数不是合法 JSON，按空对象发：{}", e.toString());
+            return JsonValue.from(Map.of());
+        }
+    }
+
+    /** 工具块开始时的初始 input 转成 JSON 文本。 */
+    private static String serializeInput(JsonValue value) {
+        if (value == null) {
+            return "{}";
+        }
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /** 工具结果太长就截断，免得一次往返把上下文吃光。 */
+    private static String capResult(String text) {
+        String s = text == null ? "" : text;
+        if (s.length() <= 6000) {
+            return s;
+        }
+        return s.substring(0, 6000) + "…（结果太长，截断了）";
+    }
+
+    /** 超预算时成对丢最老的文字历史；返回新的历史结束位置。绝不碰最后一条 user 和工具块。 */
+    private static int trimHistoryPrefix(List<MessageParam> working, int historyEnd) {
+        long budgetChars = Math.round(HISTORY_BUDGET * 1.6d);
+        int end = historyEnd;
+        while (end >= 3 && approxChars(working) > budgetChars) {
+            working.remove(0);
+            end--;
+            if (!working.isEmpty() && !working.get(0).isUser()) {
+                working.remove(0);
+                end--;
+            }
+        }
+        if (!working.isEmpty() && !working.get(0).isUser()) {
+            // 理论上不会发生；真发生了也保证请求从 user 开始，别让引擎 400。
+            working.remove(0);
+        }
+        return Math.max(0, end);
+    }
+
+    private static long approxChars(List<MessageParam> messages) {
+        long chars = 0;
+        for (MessageParam message : messages) {
+            chars += String.valueOf(message).length();
+        }
+        return chars;
+    }
+
+    private static void finish(StringBuilder acc, boolean truncated, Listener listener) {
+        String full = acc.toString();
+        onClient(() -> listener.onDone(full, truncated));
     }
 
     // ------------------------------------------------------------------ 首字看门狗
@@ -767,6 +1200,11 @@ public final class YumoAiClient {
 
     private static void onClient(Runnable r) {
         if (r == null) {
+            return;
+        }
+        if (INLINE_CALLBACKS) {
+            // 单测没有 Minecraft 实例：直接同步跑，生产环境永远是 false。
+            r.run();
             return;
         }
         Minecraft mc = Minecraft.getInstance();

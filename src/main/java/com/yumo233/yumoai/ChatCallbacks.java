@@ -58,4 +58,23 @@ public interface ChatCallbacks {
      */
     default void onTruncated(String fullText) {
     }
+
+    /**
+     * 可选：模型要调一个工具（{@code name} 是注册时声明的名字，{@code inputJson} 是模型给的参数 JSON）。
+     *
+     * <p>只是通知，不需要你在这里做任何事——工具会由 {@code YumoAi} 自动执行，
+     * 结果自动回给模型。想显示「正在查天气…」之类可以覆写这个方法。</p>
+     */
+    default void onToolCall(String name, String inputJson) {
+    }
+
+    /**
+     * 可选：一个工具执行完了。
+     *
+     * @param name   工具名
+     * @param ok     {@code true} 表示工具回了 {@code ok(...)}，{@code false} 表示失败 / 超时 / 被取消
+     * @param detail 结果或错误的人话摘要（可能被截断）
+     */
+    default void onToolDone(String name, boolean ok, String detail) {
+    }
 }

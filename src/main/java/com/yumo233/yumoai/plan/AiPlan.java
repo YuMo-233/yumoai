@@ -1,0 +1,147 @@
+package com.yumo233.yumoai.plan;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+
+/**
+ * 模型交出来的一份「计划」。
+ *
+ * <p>这是第一批只做通道的那一半：模型通过内置工具 {@code submit_plan} 把计划交出来，
+ * {@link PlanListener} 收到结构化数据。执行、确认卡片、条件待办都还没做。</p>
+ *
+ * <p>字段都是 public 的，玩法模组直接读就行：</p>
+ * <pre>{@code
+ * YumoAi.setPlanListener(plan -> {
+ *     System.out.println(plan.summary);
+ *     for (AiPlan.Step step : plan.steps) {
+ *         System.out.println("- " + step.title + "：" + step.detail);
+ *     }
+ *     System.out.println("风险：" + plan.risk);
+ * });
+ * }</pre>
+ *
+ * <p>可以直接序列化成 JSON 存起来，也能从 JSON 读回来：
+ * {@link #toJson()} / {@link #parse(String)}。</p>
+ */
+public final class AiPlan {
+
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+
+    /** 一句话说清要干什么，大白话。 */
+    public String summary = "";
+
+    /** 计划步骤，建议 3~6 步。 */
+    public List<Step> steps = new ArrayList<>();
+
+    /** 一行风险提示；没有风险就写「没什么特别的风险」。 */
+    public String risk = "";
+
+    /** 一步。 */
+    public static final class Step {
+        /** 这一步做什么，短语。 */
+        public String title = "";
+
+        /** 具体怎么做，一两句话。 */
+        public String detail = "";
+
+        public Step() {
+        }
+
+        public Step(String title, String detail) {
+            this.title = title == null ? "" : title;
+            this.detail = detail == null ? "" : detail;
+        }
+    }
+
+    /** 序列化成 JSON 原文。 */
+    public String toJson() {
+        JsonObject root = new JsonObject();
+        root.addProperty("summary", summary == null ? "" : summary);
+        JsonArray arr = new JsonArray();
+        if (steps != null) {
+            for (Step step : steps) {
+                if (step == null) {
+                    continue;
+                }
+                JsonObject o = new JsonObject();
+                o.addProperty("title", step.title == null ? "" : step.title);
+                o.addProperty("detail", step.detail == null ? "" : step.detail);
+                arr.add(o);
+            }
+        }
+        root.add("steps", arr);
+        root.addProperty("risk", risk == null ? "" : risk);
+        return GSON.toJson(root);
+    }
+
+    /**
+     * 从 JSON 读回一份计划。
+     *
+     * @throws IllegalArgumentException JSON 不合法或关键字段缺失，消息是可以直接给人看的中文
+     */
+    public static AiPlan parse(String json) {
+        if (json == null || json.isBlank()) {
+            throw new IllegalArgumentException("计划是空的，没有内容可以解析。");
+        }
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(json);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("计划不是合法的 JSON，没法解析。");
+        }
+        if (parsed == null || !parsed.isJsonObject()) {
+            throw new IllegalArgumentException("计划应该是一个 JSON 对象，比如 {\"summary\":...,\"steps\":[...]}。");
+        }
+        JsonObject root = parsed.getAsJsonObject();
+
+        String summary = string(root.get("summary"));
+        if (summary.isBlank()) {
+            throw new IllegalArgumentException("计划缺少 summary：要用一句话说清想干什么。");
+        }
+
+        JsonElement stepsEl = root.get("steps");
+        if (stepsEl == null || !stepsEl.isJsonArray()) {
+            throw new IllegalArgumentException("计划缺少 steps：要给出一步步行不通的步骤列表。");
+        }
+        JsonArray arr = stepsEl.getAsJsonArray();
+        if (arr.isEmpty()) {
+            throw new IllegalArgumentException("计划的 steps 是空的，至少要给一步。");
+        }
+        List<Step> steps = new ArrayList<>(arr.size());
+        for (int i = 0; i < arr.size(); i++) {
+            JsonElement el = arr.get(i);
+            if (el == null || !el.isJsonObject()) {
+                throw new IllegalArgumentException("第 " + (i + 1) + " 步不是 JSON 对象，每一步要有 title 和 detail。");
+            }
+            JsonObject o = el.getAsJsonObject();
+            String title = string(o.get("title"));
+            if (title.isBlank()) {
+                throw new IllegalArgumentException("第 " + (i + 1) + " 步缺少 title：每一步都要有个短标题。");
+            }
+            steps.add(new Step(title, string(o.get("detail"))));
+        }
+
+        AiPlan plan = new AiPlan();
+        plan.summary = summary;
+        plan.steps = steps;
+        plan.risk = string(root.get("risk"));
+        return plan;
+    }
+
+    /** 读字符串字段；不是字符串、不存在、null 都当空串，不因为一个可选字段缺了就不给过。 */
+    private static String string(JsonElement el) {
+        if (el == null || el.isJsonNull() || !el.isJsonPrimitive()) {
+            return "";
+        }
+        JsonPrimitive p = el.getAsJsonPrimitive();
+        return p.isString() ? p.getAsString().trim() : p.getAsString();
+    }
+}
