@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * 引擎与模型路径的唯一解析处。
@@ -145,6 +146,59 @@ public final class EnginePaths {
             if (name.toLowerCase(Locale.ROOT).equals(want)) {
                 return models.resolve(name);
             }
+        }
+        return direct;
+    }
+
+    /**
+     * 视觉投影文件（mmproj）的路径；没配返回 {@code null}。
+     *
+     * <ul>
+     *   <li>绝对路径 → 原样用</li>
+     *   <li>带分隔符的相对路径 → 相对引擎根目录解析（{@code ..} 可以跨出去）</li>
+     *   <li>纯文件名 → 先找 {@code models/}，大小写对不上时兜底成磁盘上真实的那个；再找引擎根目录</li>
+     * </ul>
+     */
+    public static Path resolveMmproj(Path home, String mmprojFile) {
+        String raw = trimToNull(mmprojFile);
+        if (raw == null) {
+            return null;
+        }
+        Path given;
+        try {
+            given = Paths.get(raw);
+        } catch (InvalidPathException e) {
+            return null;
+        }
+        if (given.isAbsolute()) {
+            return given.normalize();
+        }
+        if (hasSeparator(raw)) {
+            return home.resolve(given).normalize();
+        }
+        Path models = resolveModelsDir(home);
+        Path direct = models.resolve(given);
+        if (Files.isRegularFile(direct)) {
+            return direct;
+        }
+        // 纯文件名：先按大小写不敏感在 models/ 里找（mmproj 不一定叫 .gguf）。
+        String want = raw.toLowerCase(Locale.ROOT);
+        if (Files.isDirectory(models)) {
+            try (var stream = Files.list(models)) {
+                Optional<Path> hit = stream
+                        .filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).equals(want))
+                        .findFirst();
+                if (hit.isPresent()) {
+                    return hit.get();
+                }
+            } catch (IOException ignored) {
+                // 读不了目录就按原路径返回，启动时由引擎自己报错。
+            }
+        }
+        Path inHome = home.resolve(given);
+        if (Files.isRegularFile(inHome)) {
+            return inHome;
         }
         return direct;
     }

@@ -76,6 +76,8 @@ public final class YumoAiRuntime {
     private static volatile long lastIdleCheckMs;
     /** 这次 STOPPED 是不是「空闲自动停」造成的：HUD 靠它区分「空闲已停」和「已停止」。 */
     private static volatile boolean idleStopped;
+    /** 当前引擎进程是用哪份（模型 | mmproj）路径拉起来的；配置变了要重启。 */
+    private static volatile String launchedStamp = "";
 
     private YumoAiRuntime() {
     }
@@ -134,6 +136,19 @@ public final class YumoAiRuntime {
      */
     public static Path modelPath() {
         return EnginePaths.resolveModel(home(), YumoAiConfig.engineModelFile());
+    }
+
+    /** 这次的视觉投影文件（mmproj）路径；没配返回 {@code null}。 */
+    public static Path mmprojPath() {
+        return EnginePaths.resolveMmproj(home(), YumoAiConfig.engineMmproj());
+    }
+
+    /** 引擎启动依赖的路径指纹：模型和 mmproj 任一变化都要重启。 */
+    private static String launchStamp() {
+        Path model = modelPath();
+        Path mmproj = mmprojPath();
+        return (model == null ? "" : model.toAbsolutePath().normalize().toString())
+                + "|" + (mmproj == null ? "" : mmproj.toAbsolutePath().normalize().toString());
     }
 
     /**
@@ -300,6 +315,20 @@ public final class YumoAiRuntime {
     public static void ensureStarted(Runnable ready, Consumer<String> fail) {
         State s = state;
         if (s == State.READY) {
+            if (launchStamp().equals(launchedStamp)) {
+                onClient(ready);
+                return;
+            }
+            // 模型或视觉投影路径被改了：照着「换模型 / 改 engine.dir」的现有做法重启引擎。
+            synchronized (LOCK) {
+                if (state == State.READY && !launchStamp().equals(launchedStamp)) {
+                    YumoAiMod.LOGGER.info("[yumoai-ai] 模型或视觉投影路径有变化，重启引擎");
+                    restart();
+                }
+            }
+            s = state;
+        }
+        if (s == State.READY) {
             onClient(ready);
             return;
         }
@@ -391,6 +420,12 @@ public final class YumoAiRuntime {
             cmd.add(Integer.toString(workerThreads()));
             cmd.add("-a");
             cmd.add(modelAlias());
+            // 配了视觉投影才带 --mmproj；没配就还是纯文本模型，请求里也不会有图。
+            Path mmproj = mmprojPath();
+            if (mmproj != null) {
+                cmd.add("--mmproj");
+                cmd.add(mmproj.toAbsolutePath().toString());
+            }
             cmd.add("--no-webui");
             // -fa 在新版 llama.cpp 里带可选值 [on|off|auto]，
             // 不显式给值会把后面的 --no-context-shift 当成它的值，引擎直接起不来。
@@ -425,6 +460,7 @@ public final class YumoAiRuntime {
             long now = System.currentTimeMillis();
             startedAtMs = now;
             state = State.READY;
+            launchedStamp = launchStamp();
             idleStopped = false;
             IDLE.markActivity(now);
             YumoAiMod.LOGGER.info("[yumoai-ai] 引擎就绪，端口 {}", chosen);

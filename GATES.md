@@ -863,3 +863,39 @@ gh run watch <run-id> --exit-status
 - 本地跑法不变（一行命令，不依赖 CI）：11437 上有 llama-server 时，
   `YUMOAI_E2E_MODEL=<模型路径> ./gradlew test --tests '*ManualNodeE2ETest'`。
 
+
+## 通用能力三件套门禁（G-AICORE-1 ~ G-AICORE-8）
+
+覆盖 1.1.0 新增的「工具调用 / 拍照 / 计划协议」：这三样是 AI 核心模组的自带能力，
+玩法模组只通过 `YumoAi` 的静态方法使用。计划卡片等界面不在本批范围内。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-06） |
+|---|---|---|---|
+| G-AICORE-1 | `./gradlew build --console=plain` + `./gradlew test --rerun-tasks --console=plain` | 两次都 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 `failures=0 errors=0` | ✅ 两次均 `BUILD SUCCESSFUL`；聚合 `classes=14 tests=109 failures=0 errors=0 skipped=4` |
+| G-AICORE-2 | 既有单测一条不改全绿；条数不少于开工基线 | 聚合 `tests` ≥ 101（开工基线） | ✅ **109 ≥ 101**；既有 12 个测试类全部通过，新增 `ToolAbilitiesTest`（6 条）与 `PhotoRequestTest`（2 条） |
+| G-AICORE-3 | 单测 `ToolAbilitiesTest.tool_registry_roundtrip` | 注册成功；同名再注册抛 `IllegalArgumentException`；注销不存在的名字静默返回；`clearTools()` 清空 | ✅ PASSED（另含 `reservedPlanNameIsRejected`：注册 `submit_plan` 被拒） |
+| G-AICORE-4 | 单测 `ToolAbilitiesTest.tool_request_absent_when_no_tools` | 没注册工具时 `buildRequest(...)` 序列化结果不含 `"tools"`；注册后含工具名 | ✅ PASSED（纯字符串断言，不联网） |
+| G-AICORE-5 | 单测 `ToolAbilitiesTest.tool_reply_first_wins_and_timeout` | `ok` 后再 `fail` 结果不变；超时返回「工具超时，没在规定时间内回话」；工具抛异常返回「工具执行出错：类名」 | ✅ PASSED（超时用 80ms 注入值，未真等 15 秒；正式路径 `TOOL_TIMEOUT_MS=15000`） |
+| G-AICORE-6 | 单测 `PhotoRequestTest.photo_request_builds_image_block` + `photo_request_rejected_without_mmproj` | 请求体含 `image` 块、`media_type=image/png`、base64 与输入字节一致；没配 mmproj 时直接 `onError` 且不构造请求 | ✅ 两条均 PASSED |
+| G-AICORE-7 | 单测 `ToolAbilitiesTest.plan_parse_roundtrip` + `submit_plan_only_when_listener_set` | `AiPlan.toJson()` → `parse()` 相等；坏 JSON 抛中文 `IllegalArgumentException`；`submit_plan` 只在设了 `PlanListener` 后出现 | ✅ 两条均 PASSED |
+| G-AICORE-8 | `grep -rn "apricity\|com.anthropic" src/main/java/com/yumo233/yumoai/tool src/main/java/com/yumo233/yumoai/plan src/main/java/com/yumo233/yumoai/YumoAi.java` | 无命中 | ✅ 无命中（public API 未泄漏 AUI / anthropic-java 类型） |
+
+复跑：
+
+```bash
+./gradlew build --console=plain
+./gradlew test --rerun-tasks --console=plain
+python - <<'PY'
+import glob, xml.etree.ElementTree as ET
+n = f = e = s = 0
+for p in glob.glob('build/test-results/test/*.xml'):
+    r = ET.parse(p).getroot()
+    n += int(r.get('tests', 0)); f += int(r.get('failures', 0))
+    e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+print(f"tests={n} failures={f} errors={e} skipped={s}")
+PY
+grep -rn "apricity\|com.anthropic" \
+  src/main/java/com/yumo233/yumoai/tool \
+  src/main/java/com/yumo233/yumoai/plan \
+  src/main/java/com/yumo233/yumoai/YumoAi.java || echo "no matches"
+```

@@ -248,6 +248,9 @@ dependencies {
     // ---------------------------------------------------------------------------
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    // 单测里 YumoAiTools 用 slf4j 记日志、AiPlan 用 gson 序列化；正式环境由 Minecraft 提供。
+    testImplementation 'org.slf4j:slf4j-api:2.0.16'
+    testImplementation 'com.google.code.gson:gson:2.10.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
     // Example optional mod dependency with JEI

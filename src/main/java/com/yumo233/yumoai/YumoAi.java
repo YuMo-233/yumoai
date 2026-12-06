@@ -2,7 +2,11 @@ package com.yumo233.yumoai;
 
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
+import com.yumo233.yumoai.core.YumoAiScreenshot;
 import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.core.YumoAiTools;
+import com.yumo233.yumoai.plan.PlanListener;
+import com.yumo233.yumoai.tool.AiTool;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -107,7 +111,16 @@ public final class YumoAi {
         }
         YumoAiUi.noteUserSent(text);
 
-        return YumoAiClient.converse(text, new YumoAiClient.Listener() {
+        return YumoAiClient.converse(text, wrapCallbacks(cb));
+    }
+
+    /**
+     * 把内部「累计快照」监听器转成对外的 {@link ChatCallbacks}。
+     *
+     * <p>chat 和 sendPhoto 共用这一份，保证两条通道的回调语义完全一致。</p>
+     */
+    private static YumoAiClient.Listener wrapCallbacks(ChatCallbacks cb) {
+        return new YumoAiClient.Listener() {
             /** 已经转发出去的累计长度，用来把「累计快照」切成「增量」。 */
             private String forwarded = "";
 
@@ -147,7 +160,17 @@ public final class YumoAi {
             public void onQueueHint(String friendly) {
                 YumoAiUi.noteQueued(friendly);
             }
-        });
+
+            @Override
+            public void onToolCall(String name, String inputJson) {
+                cb.onToolCall(name, inputJson);
+            }
+
+            @Override
+            public void onToolDone(String name, boolean ok, String detail) {
+                cb.onToolDone(name, ok, detail);
+            }
+        };
     }
 
     /** 有没有一轮对话正在进行。 */
@@ -193,6 +216,90 @@ public final class YumoAi {
      */
     public static void setContextProvider(ContextProvider provider) {
         YumoAiSession.setContextProvider(provider);
+    }
+
+    // ================================================================== 工具调用
+
+    /**
+     * 注册一个工具，模型在对话里就能调用它。
+     *
+     * <p>名字全局唯一（snake_case）；重复注册会抛 {@link IllegalArgumentException}。
+     * 注册后所有 {@link #chat} / {@link #sendPhoto} 都会把工具表带给模型。</p>
+     */
+    public static void registerTool(AiTool tool) {
+        YumoAiTools.register(tool);
+    }
+
+    /** 注销一个工具；名字不存在就静默忽略。 */
+    public static void unregisterTool(String name) {
+        YumoAiTools.unregister(name);
+    }
+
+    /** 清空所有工具（内置的 {@code submit_plan} 不受影响）。 */
+    public static void clearTools() {
+        YumoAiTools.clear();
+    }
+
+    // ================================================================== 拍照
+
+    /**
+     * 拍一张当前画面：读主渲染目标、翻转、按长边最多 1024px 缩放、编码成 PNG。
+     *
+     * <p><b>只在客户端线程调</b>（渲染线程）。失败返回 {@code null}，不抛异常。</p>
+     */
+    public static byte[] captureScreenshotPng() {
+        if (!isClient()) {
+            return null;
+        }
+        return YumoAiScreenshot.capturePng();
+    }
+
+    /**
+     * 发一张截图 + 一句话给 AI 看。
+     *
+     * <p>组一条 user 消息：{@code image} 块（base64 PNG）+ {@code text} 块
+     * （说话内容 + 换行 + {@code extraContext}）。{@code extraContext} 可以塞坐标、天数、
+     * 选中实体这类世界信息，也可以传 {@code null} / 空串。</p>
+     *
+     * <p>没配视觉投影文件（mmproj）时会立刻 {@link ChatCallbacks#onError(String)}，
+     * 不会把请求发出去。</p>
+     *
+     * @param text         玩家说的话，可以为空
+     * @param png          {@link #captureScreenshotPng()} 的返回值
+     * @param extraContext 玩法模组补充的世界信息，可以为空
+     * @param callbacks    回调；传 {@code null} 也可以
+     */
+    public static ChatHandle sendPhoto(String text, byte[] png, String extraContext, ChatCallbacks callbacks) {
+        ChatCallbacks cb = callbacks == null ? new ChatCallbacks() { } : callbacks;
+        if (!isClient()) {
+            cb.onError("AI 对话只能在客户端用，服务端没有界面也没有引擎。");
+            return CancelledHandle.INSTANCE;
+        }
+        String guard = YumoAiClient.photoGuardMessage();
+        if (guard != null) {
+            cb.onError(guard);
+            return CancelledHandle.INSTANCE;
+        }
+        if (png == null || png.length == 0) {
+            cb.onError("截图没拍到，再试一次。");
+            return CancelledHandle.INSTANCE;
+        }
+        String userText = text == null ? "" : text.trim();
+        YumoAiUi.noteUserSent(userText.isEmpty() ? "[发了一张截图]" : userText);
+        return YumoAiClient.sendPhoto(userText, png, extraContext, wrapCallbacks(cb));
+    }
+
+    // ================================================================== 计划协议
+
+    /**
+     * 设置计划监听器：设了之后模型多一个内置工具 {@code submit_plan}，
+     * 它把结构化计划交出来时回调 {@link PlanListener#onPlan(AiPlan)}。
+     *
+     * <p>传 {@code null} 取消监听，{@code submit_plan} 也随之消失。
+     * 本单只负责「收计划」，执行和确认卡片是后续版本的事。</p>
+     */
+    public static void setPlanListener(PlanListener listener) {
+        YumoAiTools.setPlanListener(listener);
     }
 
     // ================================================================== 界面
