@@ -821,3 +821,45 @@ unzip -l build/libs/yumoai-1.0.2.jar | grep -c "META-INF/jarjar/"
 - 同一时刻只跑一轮对话，新的一轮会把旧的顶掉
 - 只支持 llama-server 的 Anthropic 兼容端点（`POST /v1/messages`），不支持别的后端
 - `ContextProvider` 的返回内容会拼到系统提示词后面，但 v1 里默认面板不留注入入口，留给玩法模组自己接线
+
+## CI E2E（llama-server）
+
+`.github/workflows/build.yml` 里有一个独立的 `e2e` job：在 GitHub runner 上真起一台 llama-server，
+把 `ManualNodeE2ETest` 的 N8–N11 四条真跑一遍。**CI 上这 4 条不再算「默认跳过」**，只有不带
+`YUMOAI_E2E_MODEL` 的本地跑法（以及 build job 的 Unit tests 步骤）才会照常 skipped。
+
+- 触发：只在 `push` 到 `main`、或手动 `workflow_dispatch` 时跑；PR 不跑。
+- 环境：`ubuntu-24.04`（固定版本，避开 GLIBC 漂移）+ llama.cpp `b12972`
+  （与本地引擎同一 build，`llama-b12972-bin-ubuntu-x64.tar.gz`）+ Qwen2.5-0.5B-Instruct
+  `q4_k_m` GGUF（约 491 MB，Qwen 官方仓库，Apache-2.0）。
+- llama-server 启动参数：
+  `-m models/qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen3.5-4b --host 127.0.0.1 --port 11437 --api-key testkey --jinja -c 2048 -t 4 -ngl 0`
+  （`--alias` 决定响应里的 `model` 字段；`/health` 是 public endpoint，不带 key 也能 200）。
+- 跑测试：
+
+```bash
+YUMOAI_E2E_MODEL="$GITHUB_WORKSPACE/models/qwen2.5-0.5b-instruct-q4_k_m.gguf" \
+  ./gradlew test --no-build-cache --console=plain --tests '*ManualNodeE2ETest'
+```
+
+- 断言：解析 `build/test-results/test/TEST-com.yumo233.yumoai.client.ManualNodeE2ETest.xml`，
+  必须 `tests="4" skipped="0" failures="0" errors="0"`，否则 job 红（防「静默 skipped 但绿」）。
+- 检查命令与期望：
+
+```bash
+gh run list --workflow build.yml --limit 5                 # 能看到 run
+gh run view <run-id> --json conclusion --junit             # conclusion=success，junit 里有 ManualNodeE2ETest
+gh run view <run-id> --log | grep "ManualNodeE2ETest: tests="   # tests=4 skipped=0 failures=0 errors=0
+```
+
+- 手动触发（分支上的 `workflow_dispatch` 也会跑，`if` 里只认事件类型）：
+
+```bash
+gh workflow run build.yml --ref <branch>
+gh run watch <run-id> --exit-status
+```
+
+- 收尾：无论成功失败都 kill llama-server，并上传 `llama-server-log` artifact（`llama-server.log`）。
+- 本地跑法不变（一行命令，不依赖 CI）：11437 上有 llama-server 时，
+  `YUMOAI_E2E_MODEL=<模型路径> ./gradlew test --tests '*ManualNodeE2ETest'`。
+

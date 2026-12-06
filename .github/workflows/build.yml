@@ -1,6 +1,9 @@
 name: Build
 
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 
 jobs:
   build:
@@ -28,6 +31,7 @@ jobs:
         run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
 
       # 56 条 JUnit 5 单测（52 条通过 + 4 条 E2E 跳过）；E2E 需要 YUMOAI_E2E_MODEL，未设置环境变量时跳过，不算失败。
+      # 真跑 E2E 的是下面独立的 e2e job。
       # --no-build-cache：确保每次 CI 真正执行用例，而不是从 Gradle build cache 直接复用上次的测试结果。
       - name: Unit tests
         run: ./gradlew test --no-build-cache --console=plain
@@ -39,3 +43,145 @@ jobs:
       # 保留原有构建：编译、检查并产出 jar。
       - name: Build jar
         run: ./gradlew build --console=plain
+
+  # E2E：在 runner 上真起一台 llama-server（llama.cpp b12972，和本地引擎同一 build），
+  # 用 Qwen2.5-0.5B-Instruct q4_k_m 小模型，把 ManualNodeE2ETest 的 N8–N11 四条真跑一遍。
+  # 只在 main 的 push 和手动 dispatch 时跑，PR 不跑（私有库 Actions 分钟数有限，一次约 10 分钟）。
+  e2e:
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    # 固定 24.04：release 二进制是对着较新 GLIBC 编的，ubuntu-latest 漂移会踩 GLIBC 版本坑。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 去掉本机专用的 org.gradle.java.home
+        run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      # 同一 build b12972（commit 8c9895f1b）；Linux CPU 资产名带 .tar.gz。
+      # 注意：b12972 这个资产解压后是**扁平**的 llama-b12972/（llama-server 和 libggml*.so 同层，
+      # 没有 bin/、lib/ 子目录），所以用 find 定位，别写死 bin/ 路径。
+      - name: 下载并解压 llama.cpp b12972
+        run: |
+          curl -fsSL --retry 3 --retry-delay 2 -o llama-b12972.tar.gz \
+            "https://github.com/ggml-org/llama.cpp/releases/download/b12972/llama-b12972-bin-ubuntu-x64.tar.gz"
+          tar -xzf llama-b12972.tar.gz
+          ls -R llama-b12972 | head -n 80
+          LLAMA_BIN="$(find llama-b12972 -type f -name llama-server | head -n 1)"
+          if [ -z "$LLAMA_BIN" ]; then
+            echo "解压后找不到 llama-server"
+            exit 1
+          fi
+          chmod +x "$LLAMA_BIN"
+          LLAMA_DIR="$(cd "$(dirname "$LLAMA_BIN")" && pwd)"
+          # 运行时库和可执行文件同层；若发行版另有 lib/ 子目录也一并带上
+          echo "LLAMA_SERVER=$LLAMA_DIR/llama-server" >> "$GITHUB_ENV"
+          if [ -d "$LLAMA_DIR/lib" ]; then
+            echo "LD_LIBRARY_PATH=$LLAMA_DIR/lib:$LLAMA_DIR" >> "$GITHUB_ENV"
+          else
+            echo "LD_LIBRARY_PATH=$LLAMA_DIR" >> "$GITHUB_ENV"
+          fi
+
+      - name: 下载 Qwen2.5-0.5B-Instruct q4_k_m 模型
+        run: |
+          mkdir -p models
+          curl -fL --retry 3 --retry-delay 2 \
+            -o models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+            "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          ls -l models/
+
+      # --alias 决定 /v1/messages 响应里的 model 字段：测试期望 "qwen3.5-4b"，必须显式取这个别名。
+      # /health 是 public endpoint，不带 key 也能 200，正好给 NodeSelector.probeHealth 用。
+      - name: 启动 llama-server 并等 /health 就绪
+        run: |
+          export LD_LIBRARY_PATH="$(dirname "$LLAMA_SERVER")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          nohup "$LLAMA_SERVER" \
+            -m models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+            --alias qwen3.5-4b \
+            --host 127.0.0.1 --port 11437 \
+            --api-key testkey \
+            --jinja \
+            -c 2048 -t 4 -ngl 0 \
+            > llama-server.log 2>&1 &
+          echo $! > llama-server.pid
+
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:11437/health > /tmp/health.json 2>/dev/null; then
+              echo "llama-server /health 就绪（第 ${i} 秒）：$(cat /tmp/health.json)"
+              ready=1
+              break
+            fi
+            if ! kill -0 "$(cat llama-server.pid)" 2>/dev/null; then
+              echo "llama-server 进程提前退出了"
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then
+            echo "llama-server 120 秒内没有就绪，llama-server.log 末尾："
+            tail -n 200 llama-server.log || true
+            exit 1
+          fi
+
+      - name: 跑 ManualNodeE2ETest（真节点）
+        run: |
+          YUMOAI_E2E_MODEL="$GITHUB_WORKSPACE/models/qwen2.5-0.5b-instruct-q4_k_m.gguf" \
+            ./gradlew test --no-build-cache --console=plain --tests '*ManualNodeE2ETest'
+
+      # 关键：环境变量或节点没起来时测试会静默 skipped、Gradle 照样绿。这里直接查 JUnit XML，
+      # 四项必须恰好是 4 / 0 / 0 / 0，否则整个 job 红。顺便把结果行打到日志里方便取证。
+      - name: 断言 E2E 真的执行了（tests=4 skipped=0 failures=0 errors=0）
+        if: always()
+        run: |
+          XML="build/test-results/test/TEST-com.yumo233.yumoai.client.ManualNodeE2ETest.xml"
+          if [ ! -f "$XML" ]; then
+            echo "找不到测试结果 XML：$XML"
+            exit 1
+          fi
+          grep -o '<testsuite[^>]*>' "$XML" | head -n 1
+          grep -o '<testcase name="[^"]*"' "$XML" || true
+          count() { grep -o "$1=\"[0-9]*\"" "$XML" | head -n 1 | grep -o '[0-9]*'; }
+          tests=$(count tests)
+          skipped=$(count skipped)
+          failures=$(count failures)
+          errors=$(count errors)
+          echo "ManualNodeE2ETest: tests=$tests skipped=$skipped failures=$failures errors=$errors"
+          if [ "$tests" != "4" ] || [ "$skipped" != "0" ] || [ "$failures" != "0" ] || [ "$errors" != "0" ]; then
+            echo "E2E 没有真正跑满：期望 tests=4 skipped=0 failures=0 errors=0"
+            exit 1
+          fi
+
+      - name: 收尾：停掉 llama-server
+        if: always()
+        run: |
+          if [ -f llama-server.pid ]; then
+            PID=$(cat llama-server.pid)
+            kill "$PID" 2>/dev/null || true
+            for i in $(seq 1 10); do
+              kill -0 "$PID" 2>/dev/null || break
+              sleep 1
+            done
+            kill -9 "$PID" 2>/dev/null || true
+          fi
+          pkill -f "llama-server" 2>/dev/null || true
+          echo "llama-server.log 末尾："
+          tail -n 40 llama-server.log 2>/dev/null || true
+
+      - name: 上传 llama-server.log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-server-log
+          path: llama-server.log
+          if-no-files-found: ignore
