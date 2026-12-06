@@ -19,7 +19,7 @@ repositories {
 }
 
 dependencies {
-    implementation "com.yumo233:yumoai:1.0.0"
+    implementation "com.yumo233:yumoai:1.1.1"
 }
 ```
 
@@ -29,7 +29,7 @@ dependencies {
 |---|---|
 | groupId | `com.yumo233` |
 | artifactId | `yumoai` |
-| version | `1.0.0`（跟 `gradle.properties` 的 `mod_version` 走） |
+| version | `1.1.1`（跟 `gradle.properties` 的 `mod_version` 走） |
 
 `mods.toml` 里不需要声明对 yumoai 的依赖（它不是运行期硬依赖，缺了也不炸）：
 你的模组在客户端没装 yumoai 时，`YumoAi.chat(...)` 之类的调用会走不到 —— 所以
@@ -92,11 +92,225 @@ YumoAi.historyTurns();   // 历史里有几轮
 YumoAi.isBusy();         // 有没有一轮正在跑
 ```
 
+**每轮刷新世界状态**（1.1.2 起）：如果想让模型每轮都看到当前局势，用无参的
+`Supplier<String>` 版本，它会作为独立段落拼在系统提示词后面：
+
+```java
+import java.util.function.Supplier;
+
+YumoAi.setContextProvider((Supplier<String>) () -> {
+    if (world == null) return "";
+    return "第 " + turns + " 回合；玩家金币 " + gold + "；和木国关系紧张。";
+});
+```
+
+和上一节那个老钩子的区别：
+
+- 老钩子（`userMessage -> ...`）的文本直接拼在系统提示词末尾，没有标题，**行为与旧版一致**；
+- 新钩子（`Supplier<String>`）会多一行标题「## 当前世界状态（每轮刷新，不是历史）」，
+  适合让模型分清「这是现在的状态」和「这是聊天历史」；
+- 两者都**不进对话历史**：`historyTurns()` 不变，下一轮重新取；抛异常或返回空文本时
+  这一段静默跳过，对话照常发。
+
+两个钩子同签名不同参，取消时写清楚类型：
+`YumoAi.setContextProvider((Supplier<String>) null)`。
+
 历史是**全局共享**的：任何一次成功的 `chat()` 都会写进历史，并显示在默认面板上
 （所以别的模组调 `chat()`，玩家在自己的面板里也能看到）。想彻底隔开会话，v1 做不到 ——
 目前只能靠 `clearHistory()` 分段。
 
-## 5. 引擎
+## 5. 工具调用
+
+注册一个工具后，模型在聊天里就能「调用」它：模型给出工具名和参数 JSON，yumoai 自动执行、
+把结果回给模型，再让模型接着回答。一轮对话最多来回 4 次工具；第 5 次还要调就会收到
+`onError("AI 一直在调工具，先停下来了")`。
+
+```java
+import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.tool.ToolReply;
+import net.minecraft.client.Minecraft;
+
+YumoAi.registerTool(new AiTool() {
+    @Override
+    public String name() {
+        return "get_player_pos";             // snake_case，全局唯一
+    }
+
+    @Override
+    public String description() {
+        return "查玩家当前坐标。玩家问位置、距离、方向时用。";
+    }
+
+    @Override
+    public String inputSchemaJson() {
+        // JSON Schema 原文。没有参数就给空 properties。
+        return "{\"type\":\"object\",\"properties\":{},\"required\":[]}";
+    }
+
+    @Override
+    public void execute(String inputJson, ToolReply reply) {
+        // execute 在后台工作线程上跑，别直接碰世界 / 界面；
+        // reply.ok / reply.fail 可以从任何线程调，只有第一次调用生效。
+        Minecraft.getInstance().execute(() -> {
+            var player = Minecraft.getInstance().player;
+            if (player == null) {
+                reply.fail("玩家还没进世界，查不了坐标");
+                return;
+            }
+            reply.ok("{\"x\":" + player.getBlockX()
+                    + ",\"y\":" + player.getBlockY()
+                    + ",\"z\":" + player.getBlockZ() + "}");
+        });
+    }
+});
+```
+
+调用方还会收到两个可选回调（都在客户端线程）：
+
+```java
+YumoAi.chat("我现在的坐标是多少？", new ChatCallbacks() {
+    @Override public void onToolCall(String name, String inputJson) {
+        // 模型要调工具了，可以显示「正在查坐标…」
+    }
+
+    @Override public void onToolDone(String name, boolean ok, String detail) {
+        // 工具执行完了；detail 是结果或失败原因的人话摘要
+    }
+});
+```
+
+规矩：
+
+- 工具最多等 **15 秒**。超时会自动回给模型「工具超时，没在规定时间内回话」。
+- `execute` 抛异常时自动按失败处理，模型只会看到「工具执行出错：异常类名」，不会看到堆栈。
+- 工具名重复注册会抛 `IllegalArgumentException`；`YumoAi.unregisterTool("name")` 注销，
+  `YumoAi.clearTools()` 清空。`submit_plan` 是内置保留名，不能注册。
+- 一个工具都没注册时，请求里不会带 `tools` 字段，和旧版本行为完全一样。
+- 工具结果太长会被截断（约 6000 字）再回给模型，别把整本日志塞进去。
+
+### 把工具执行过程摊给玩家看（1.1.2）
+
+`ChatCallbacks.onToolCall / onToolDone` 只覆盖你发起的那一轮；想让**任何**来源
+（面板里聊的、别的模组调的）都显示「正在查局势 / 查完了」，挂一个全局观察者：
+
+```java
+import com.yumo233.yumoai.tool.ToolObserver;
+
+YumoAi.setToolObserver(new ToolObserver() {
+    @Override
+    public void onToolStart(String toolName, String humanLabel) {
+        // 客户端线程；humanLabel 是工具自己给的大白话，比如「正在查局势」
+        hud.show(humanLabel);
+    }
+
+    @Override
+    public void onToolResult(String toolName, boolean ok, String brief) {
+        // 客户端线程；brief 已经压成一行、最多 60 字，可以直接显示
+        hud.flash(ok ? brief : "没办成：" + brief);
+    }
+});
+
+YumoAi.setToolObserver(null);   // 取消；不挂时执行路径和旧版一字不差
+```
+
+工具想自定义 `humanLabel`，在 `AiTool` 里覆写 `default String humanLabel()` 即可
+（默认是「正在调用 <工具名>」）。
+
+## 6. 拍照（让模型看图）
+
+```java
+// 1) 拍一张：必须在客户端渲染线程上调；失败返回 null。
+byte[] png = YumoAi.captureScreenshotPng();
+if (png == null) {
+    // 截图失败（比如不在渲染线程），给玩家提示
+    return;
+}
+
+// 2) 连同一句话发出去。extraContext 可以塞坐标、天数、选中实体，也可以传 null / ""。
+YumoAi.sendPhoto("看看我面前是什么，值不值得挖", png, "坐标 12 34 56，第 3 天，主手拿铁镐", new ChatCallbacks() {
+    @Override public void onDelta(String chunk) { /* 增量 */ }
+    @Override public void onDone(String full) { /* 完整回复 */ }
+    @Override public void onError(String humanMessage) { /* 中文人话 */ }
+});
+```
+
+`sendPhoto` 组的是标准的 `image` 块（base64 PNG）+ `text` 块，`text` 块会把你这句话和
+`extraContext` 用换行拼起来。截图长边最多 1024 像素，够模型看又不至于太吃 token。
+
+**要先配视觉投影文件（mmproj）**，在 `config/yumoai-client.toml` 的引擎段加：
+
+```toml
+[engine]
+mmproj = "mmproj-F16.gguf"   # models/ 下的文件名；也可以写相对引擎目录的路径或绝对路径
+```
+
+mmproj 要去**主权重同一个 HuggingFace / ModelScope 仓库**里找 `mmproj-*.gguf`（文件名必须带
+`mmproj`，Qwen3.5-4B 的 F16 约 0.64 GB），下下来和主权重放同一目录。Ollama 不支持外挂 mmproj，
+只能用 llama.cpp 的 `llama-server`。配好之后引擎命令行会同时带 `--mmproj <绝对路径>` 和
+`--image-min-tokens 1024`（Qwen-VL 动态分辨率下每图至少要 1024 tokens，引擎加载时也会这么提示）。
+
+没配 mmproj 时 `sendPhoto` 会直接 `onError("当前模型看不了图（没有视觉投影文件），先在设置里配上再拍")`，
+不会把请求发出去。配好或改了 mmproj，下次对话前引擎会自动用 `--mmproj <绝对路径>` 重启
+（引擎启动指纹里带了 mmproj 路径，换文件一定会重启）。
+
+## 7. 计划（结构化交付）
+
+设了计划监听器后，模型会多一个内置工具 `submit_plan`。模型觉得该先做计划时，会把
+「一句话目标 + 3~6 步 + 风险」作为结构化数据交出来，本轮对话就结束：
+
+```java
+import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.plan.PlanListener;
+
+YumoAi.setPlanListener(new PlanListener() {
+    @Override
+    public void onPlan(AiPlan plan) {
+        System.out.println("目标：" + plan.summary);
+        for (AiPlan.Step step : plan.steps) {
+            System.out.println("- " + step.title + "：" + step.detail);
+        }
+        System.out.println("风险：" + plan.risk);
+    }
+});
+
+// 不要了就摘掉；摘掉后 submit_plan 工具也随之消失。
+YumoAi.setPlanListener(null);
+```
+
+`AiPlan` 的字段都是 public：`summary`（一句话）、`steps`（`Step.title` + `Step.detail`）、
+`risk`（一行风险提示）。可以自己存起来：
+
+```java
+String json = plan.toJson();
+AiPlan back = AiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentException，消息是中文人话
+```
+
+### 计划卡片与「就这么干」（1.1.2）
+
+内置聊天界面会把收到的计划画成卡片（摘要 + 最多 6 步 + 风险 + 两个按钮）。
+玩家点「就这么干」时，yumoai 把那份 `AiPlan` 原样交给你注册的处理方：
+
+```java
+import java.util.function.Consumer;
+
+YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {
+    // 客户端线程，同步调用；这里真正执行计划（发命令、改世界都行）
+    // 抛异常会被记日志吞掉，不影响界面。
+    for (AiPlan.Step step : plan.steps) {
+        runStep(step);
+    }
+});
+
+YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
+```
+
+点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
+没注册处理方时卡片不会消失，玩家仍能看到计划内容。
+
+`setPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
+（动作流）；两者可以只挂一个。
+
+## 8. 引擎
 
 引擎（`llama-server`）默认会在进世界时自动拉起（`config/yumoai-client.toml` 的
 `engine.autoStart = true`），不用你管。手动控制：
@@ -120,7 +334,7 @@ YumoAi.stopEngine();     // 停掉（游戏退出时也会自动收）
 想显示「这句话是谁的算力在跑」，读 `YumoAi.currentNodeText()`；服务端要不要参与共享
 由 `config/yumoai-server.toml` 的 `net.*` 决定，跟你的模组无关。
 
-## 6. 默认界面
+## 9. 默认界面
 
 不需要默认界面的模组**一个界面方法都不用调**，只用 `chat()` 就够。
 
@@ -131,7 +345,7 @@ YumoAi.setHudVisible(false);  // 这一局隐藏左下角 HUD
 YumoAi.isHudVisible();
 ```
 
-## 7. 纪律（调用方必须守的）
+## 10. 纪律（调用方必须守的）
 
 - 所有 public 方法都能在客户端线程安全调用，内部自己切线程。
 - **别阻塞客户端线程等回复** —— 没有同步 API，设计上就没有。

@@ -7,6 +7,7 @@ import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.HardwarePreset;
 import com.yumo233.yumoai.core.HardwareProbe;
 import com.yumo233.yumoai.core.YumoAiRuntime;
+import com.yumo233.yumoai.core.YumoAiTools;
 import com.yumo233.yumoai.ui.YumoAiConfigScreen;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
@@ -79,6 +80,11 @@ public final class YumoAiClientSetup {
         } catch (Throwable t) {
             YumoAiMod.LOGGER.warn("[yumoai] 合成输入桥接挂接失败，忽略：{}", t.toString());
         }
+
+        // ---- 计划卡片：玩法模组交出来的计划，默认界面负责显示成卡片 ----
+        // 只挂「显示」这一路，玩家自己的 setPlanListener 不受影响；没人挂 PlanListener 时
+        // submit_plan 根本不会出现在工具列表里，这里也就永远不会被调到。
+        YumoAiTools.setPlanCardListener(YumoAiUi::showPlan);
 
         YumoAiMod.LOGGER.info("[yumoai] 客户端初始化完成。");
     }

@@ -51,6 +51,7 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.BooleanValue ENGINE_AUTO_START;
     private static final ModConfigSpec.ConfigValue<String> ENGINE_MODEL_FILE;
     private static final ModConfigSpec.ConfigValue<String> ENGINE_DIR;
+    private static final ModConfigSpec.ConfigValue<String> ENGINE_MMPROJ;
     private static final ModConfigSpec.IntValue ENGINE_IDLE_MINUTES;
     private static final ModConfigSpec.BooleanValue HARDWARE_PROBED;
     private static final ModConfigSpec.IntValue HARDWARE_VRAM_TOTAL_MB;
@@ -98,6 +99,13 @@ public final class YumoAiConfig {
                         "相对游戏目录，可以写绝对路径，也可以用 .. 指到别处（多个实例共用一份引擎）。",
                         "整合包分发时请写相对路径，别写死别人机器上的绝对路径。")
                 .define("dir", "yumoai-ai");
+        ENGINE_MMPROJ = b
+                .comment("视觉投影文件（mmproj）的路径，留空 = 这个模型看不了图。",
+                        "可以写相对引擎目录的路径、models/ 下的文件名，或者绝对路径。",
+                        "例如 models/ 里放了 mmproj-F16.gguf，这里写 mmproj-F16.gguf 就行。",
+                        "配上之后引擎启动会带 --mmproj；改了这一项，下次对话前会自动重启引擎。",
+                        "只有配了它，玩法模组才能用 YumoAi.sendPhoto 发截图给 AI 看。")
+                .define("mmproj", "");
         ENGINE_IDLE_MINUTES = b
                 .comment("引擎空闲多少分钟自动停：超过这个时间没有对话请求就关掉 llama-server",
                         "下次发消息、按 V 或 /yumoai on 时会自动重启，0 = 不自动停（一直常驻）")
@@ -212,6 +220,19 @@ public final class YumoAiConfig {
         return !loaded() ? 10 : ENGINE_IDLE_MINUTES.get();
     }
 
+    /**
+     * 视觉投影文件（mmproj）的路径；空串表示没配，模型看不了图。
+     *
+     * <p>相对路径的解析规则见 {@code EnginePaths.resolveMmproj}。</p>
+     */
+    public static String engineMmproj() {
+        if (!loaded()) {
+            return "";
+        }
+        String s = ENGINE_MMPROJ.get();
+        return s == null ? "" : s.trim();
+    }
+
     /** 首次启动是否已经探测过本机硬件。 */
     public static boolean hardwareProbed() {
         return loaded() && HARDWARE_PROBED.get();
@@ -289,6 +310,12 @@ public final class YumoAiConfig {
 
     public static void setEngineDir(String value) {
         ENGINE_DIR.set(value == null || value.isBlank() ? "yumoai-ai" : value.trim());
+        save();
+    }
+
+    /** 设置视觉投影文件（mmproj）；空值表示不支持图片。引擎会在下次使用前自动重启。 */
+    public static void setEngineMmproj(String value) {
+        ENGINE_MMPROJ.set(value == null ? "" : value.trim());
         save();
     }
 

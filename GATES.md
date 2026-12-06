@@ -7,7 +7,7 @@ yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项
 - Minecraft 1.21.1 / NeoForge 21.1.268 / ModDevGradle
 - 依赖：ApricityUI 1.3.2（必需，客户端）、anthropic-java 3.16.0（jarJar 内嵌）
 - 开发环境默认带性能模组（Sodium + FerriteCore + C2ME），`-PnoPerfMods` 一键回纯净档，
-  只影响 `run*` 任务，对 `build` 产物零影响。详见 [`REPORT-perfmods.md`](REPORT-perfmods.md)。
+  只影响 `run*` 任务，对 `build` 产物零影响。详见 [`docs/reports/perf-mods.md`](docs/reports/perf-mods.md)。
 
 ## 自动项
 
@@ -380,7 +380,7 @@ AdapterRAM=4293918720                    ← 32 位字段溢出，只能当 wmi-
 
 ## 多人共享推理门禁（Item #60）
 
-工单：`specs/yumoai-node-sharing.md`。报告：`REPORT-node-sharing.md`。
+工单：`specs/yumoai-node-sharing.md`。报告：`docs/reports/node-sharing.md`。
 一句话：一个玩家开着的 llama-server 能被同服别的玩家借走，服务端只维护一张节点表。
 
 复跑命令（Windows + Git Bash，工作目录为仓库根）：
@@ -600,7 +600,7 @@ AI 跑在：本机｜按 V 说话
 
 ## 节点失效切换门禁（Item #66）
 
-工单：`specs/yumoai-node-failover.md`。报告：`REPORT-item66.md`。
+工单：`specs/yumoai-node-failover.md`。报告：`docs/reports/item66-node-failover.md`。
 一句话：借来的节点进程被 kill 时，客户端几秒内换到下一个可用节点，不再干等 60 秒。
 
 ### 做了什么（实现摘要）
@@ -706,7 +706,7 @@ EXPECT: 出现「已下线（连接被重置），换到 手动节点（…）�
 CWD: .
 ```
 
-见 [`REPORT-item66.md`](REPORT-item66.md) 第 3 节完整过程与日志原文。三个场景的实测结论：
+见 [`docs/reports/item66-node-failover.md`](docs/reports/item66-node-failover.md) 第 3 节完整过程与日志原文。三个场景的实测结论：
 
 | 场景 | 判死方式 | 切换耗时 | 结果 |
 |---|---|---|---|
@@ -731,7 +731,7 @@ kill 场景与全灭场景各留了一张截图：`run/screenshots/item66-n15-b-
 ## 合成输入桥接门禁（Item #57）
 
 脚手架（`aiscaffold`）的 `POST /api/input/text` 与 `POST /api/input/tap` 要能打进 yumoai 自己的 AUI 对话面板。
-实现见 [`REPORT-item57.md`](REPORT-item57.md)，证据在 `docs/evidence-item57/`。
+实现见 [`docs/reports/item57-aui-input.md`](docs/reports/item57-aui-input.md)，证据在 `docs/evidence-item57/`。
 
 | # | 检查 | 期望 | 结果 |
 |---|---|---|---|
@@ -863,6 +863,24 @@ gh run watch <run-id> --exit-status
 - 本地跑法不变（一行命令，不依赖 CI）：11437 上有 llama-server 时，
   `YUMOAI_E2E_MODEL=<模型路径> ./gradlew test --tests '*ManualNodeE2ETest'`。
 
+
+## 通用能力三件套门禁（G-AICORE-1 ~ G-AICORE-8）
+
+覆盖 1.1.0 新增的「工具调用 / 拍照 / 计划协议」：这三样是 AI 核心模组的自带能力，
+玩法模组只通过 `YumoAi` 的静态方法使用。计划卡片等界面不在本批范围内。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-06） |
+|---|---|---|---|
+| G-AICORE-1 | `./gradlew build --console=plain` + `./gradlew test --rerun-tasks --console=plain` | 两次都 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 `failures=0 errors=0` | ✅ 两次均 `BUILD SUCCESSFUL`；聚合 `classes=14 tests=109 failures=0 errors=0 skipped=4` |
+| G-AICORE-2 | 既有单测一条不改全绿；条数不少于开工基线 | 聚合 `tests` ≥ 101（开工基线） | ✅ **109 ≥ 101**；既有 12 个测试类全部通过，新增 `ToolAbilitiesTest`（6 条）与 `PhotoRequestTest`（2 条） |
+| G-AICORE-3 | 单测 `ToolAbilitiesTest.tool_registry_roundtrip` | 注册成功；同名再注册抛 `IllegalArgumentException`；注销不存在的名字静默返回；`clearTools()` 清空 | ✅ PASSED（另含 `reservedPlanNameIsRejected`：注册 `submit_plan` 被拒） |
+| G-AICORE-4 | 单测 `ToolAbilitiesTest.tool_request_absent_when_no_tools` | 没注册工具时 `buildRequest(...)` 序列化结果不含 `"tools"`；注册后含工具名 | ✅ PASSED（纯字符串断言，不联网） |
+| G-AICORE-5 | 单测 `ToolAbilitiesTest.tool_reply_first_wins_and_timeout` | `ok` 后再 `fail` 结果不变；超时返回「工具超时，没在规定时间内回话」；工具抛异常返回「工具执行出错：类名」 | ✅ PASSED（超时用 80ms 注入值，未真等 15 秒；正式路径 `TOOL_TIMEOUT_MS=15000`） |
+| G-AICORE-6 | 单测 `PhotoRequestTest.photo_request_builds_image_block` + `photo_request_rejected_without_mmproj` | 请求体含 `image` 块、`media_type=image/png`、base64 与输入字节一致；没配 mmproj 时直接 `onError` 且不构造请求 | ✅ 两条均 PASSED |
+| G-AICORE-7 | 单测 `ToolAbilitiesTest.plan_parse_roundtrip` + `submit_plan_only_when_listener_set` | `AiPlan.toJson()` → `parse()` 相等；坏 JSON 抛中文 `IllegalArgumentException`；`submit_plan` 只在设了 `PlanListener` 后出现 | ✅ 两条均 PASSED |
+| G-AICORE-8 | `grep -rn "apricity\|com.anthropic" src/main/java/com/yumo233/yumoai/tool src/main/java/com/yumo233/yumoai/plan src/main/java/com/yumo233/yumoai/YumoAi.java` | 无命中 | ✅ 无命中（public API 未泄漏 AUI / anthropic-java 类型） |
+
+
 ## 界面缩放（item 117 / 方案 B：AUI mode=gui + 原版控件尺寸 + 只补 5 档以上）
 
 > 编号沿用工单 item 117 的 G13–G21。**注意 G13 与上文自动项 G13（runData）同号**，
@@ -885,7 +903,6 @@ gh run watch <run-id> --exit-status
 chat-hud 宽 380（留白 4，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
 矮视口（CSS 视口高 ≤400，如 512×288、427×240）：HUD 日志区 24（2 行）、面板总高硬上限 100、不出滚动条（`@media (max-height: 400px)`）。
 
-复跑命令：
 
 ```bash
 ./gradlew build --console=plain
@@ -894,6 +911,19 @@ grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html
 git grep -n "mode=browser" -- ':!build' || echo "0 命中"
 ./gradlew test --tests '*AuiGuiScaleTest' --console=plain
 ./gradlew test --tests '*AuiPageCssTest' --console=plain
+python - <<'PY'
+import glob, xml.etree.ElementTree as ET
+n = f = e = s = 0
+for p in glob.glob('build/test-results/test/*.xml'):
+    r = ET.parse(p).getroot()
+    n += int(r.get('tests', 0)); f += int(r.get('failures', 0))
+    e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+print(f"tests={n} failures={f} errors={e} skipped={s}")
+PY
+grep -rn "apricity\|com.anthropic" \
+  src/main/java/com/yumo233/yumoai/tool \
+  src/main/java/com/yumo233/yumoai/plan \
+  src/main/java/com/yumo233/yumoai/YumoAi.java || echo "no matches"
 ```
 
 真机部分（117-G16/G17/G18/G20）的跑法：先
@@ -902,3 +932,150 @@ git grep -n "mode=browser" -- ':!build' || echo "0 命中"
 然后对 6 组窗口/档位逐个改 `run/options.txt`（`fullscreen:false` + `overrideWidth/Height` + `guiScale`）
 重启客户端，跑 `docs/debug_shots/ui-scale/run-matrix.sh <宽> <高> <档>`，收工 `mcadb.cmd stop` +
 `mcgate.cmd release --holder "aui-scale-ya" --kind visual`。
+
+## 视觉投影（拍照看图）门禁（G-AICORE-20 ~ G-AICORE-24）
+
+覆盖 1.1.1 的「本地 GGUF 配上 mmproj 后拍照真能看图」：mmproj 从主权重同仓库下载，
+运行时用 `--mmproj` + `--image-min-tokens 1024` 起引擎，客户端 `sendPhoto` 走完整链路。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-06） |
+|---|---|---|---|
+| G-AICORE-20 | `./gradlew build --console=plain` + `./gradlew test --rerun-tasks --console=plain` | 两次都 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 `failures=0 errors=0` | 通过：build 7s、test 13s 均 BUILD SUCCESSFUL；14 个结果文件聚合 `tests=109 failures=0 errors=0 skipped=4` |
+| G-AICORE-21 | 游戏内引擎起来后 `curl -s http://127.0.0.1:<端口>/props -H "Authorization: Bearer <key>"` | `modalities.vision` 为 `true`，贴原始片段 | 通过：`{"vision": true, "video": true, "audio": false}`；启动命令含 `--mmproj D:\app\yumoai\models\mmproj-F16.gguf --image-min-tokens 1024`（证据 `docs/debug_shots/props-with-mmproj.json`、`engine-with-mmproj.log`） |
+| G-AICORE-22 | 游戏里拍照 → 问「图里有什么」 | 截图文件 + 模型回答原文，内容与画面一致 | 通过：截图 `docs/debug_shots/vision-arena-final2.png`（红 40.8% / 黄 19.2% / 蓝 4.9% / 白 20.6%）+ mod 截图 `vision-photo-final.png`；回答「…有红色、黄色和蓝色的方块…」，原文见 `vision-answer4.txt` |
+| G-AICORE-23 | 把 `[engine] mmproj` 清空后重启引擎再拍照 | 回「当前模型看不了图（没有视觉投影文件），先在设置里配上再拍」，客户端不崩、不卡死 | 通过：清空后 `/props` `{"vision": false, "video": false, "audio": false}`，启动命令无 `--mmproj`；拍照日志 `[yumoai-photo] ERROR 当前模型看不了图（没有视觉投影文件），先在设置里配上再拍`，随后 `/api/health` 仍 `world:true`（证据 `vision-no-mmproj.log`、`props-no-mmproj.json`） |
+| G-AICORE-24 | `git diff --stat` | 只含 `config/`、`core/YumoAiRuntime.java`、`docs/`、`GATES.md`、`gradle.properties` 版本号 | 通过：7 个文件 `GATES.md`、`docs/debug_md/yumoai_debug.md`、`docs/for-addon-mods.md`、`docs/reports/vision-mmproj.md`、`gradle.properties`、`config/YumoAiConfig.java`、`core/YumoAiRuntime.java`，无其它路径 |
+
+复跑：
+
+```bash
+./gradlew build --console=plain
+./gradlew test --rerun-tasks --console=plain
+# 引擎起来后（端口看 logs/llama-server.log 的 listening on）
+curl -s http://127.0.0.1:11434/props -H "Authorization: Bearer <api-key>" | python -c "import sys,json;print(json.load(sys.stdin)['modalities'])"
+git diff --stat
+```
+
+---
+
+## AI 参谋底层三件套门禁（G-AICORE-25 ~ G-AICORE-28，2026-12-07）
+
+覆盖 1.1.2：世界状态上下文注入（每轮刷新、不进历史）、工具过程可见（observer）、
+计划确认卡片（展示 + 确认/取消回调）。三件都是纯新增钩子，不注册时行为与 1.1.1 逐位一致。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-07） |
+|---|---|---|---|
+| G-AICORE-25 | `./gradlew test --console=plain --tests '*ContextInjectionTest'` | 4 条全绿：provider 文本进 system 字段、历史不增长、provider 抛异常照发且无该段、换值下一轮跟着变 | 通过：`ContextInjectionTest` 4/4 绿（含抛异常时请求照发） |
+| G-AICORE-26 | `./gradlew test --console=plain --tests '*ToolObserverTest'` | 全绿：一次执行收到 start→result 两次回调、参数对、brief ≤ 60 字一行；不挂 observer 不炸 | 通过：`ToolObserverTest` 3/3 绿 |
+| G-AICORE-27 | `./gradlew test --console=plain --tests '*PlanCardTest'` | 全绿：页面有卡片骨架与两个按钮、steps 最多 6 行且标题粗体、有 risk 才显示、确认调一次 handler、取消不调 handler、新计划替换旧卡、没处理方不丢卡 | 通过：`PlanCardTest` 10/10 绿（含空确认/取消空操作） |
+| G-AICORE-28 | `./gradlew build --console=plain` + `./gradlew publishToMavenLocal --console=plain` + 查 `~/.m2` + `gh pr create -R YuMo-233/yumoai --base docs-tidy` 后盯 GitHub Actions | `gradle.properties` 为 1.1.2；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下有 jar 与 pom；PR CI（build + test）全绿 | 通过：`mod_version=1.1.2`；`~/.m2/repository/com/yumo233/yumoai/1.1.2/` 下 `yumoai-1.1.2.jar`、`.pom`、`.module` 齐全；PR #9 的 Build 工作流 `completed success`（build job 59s，含 Unit tests / Datagen / Build jar），e2e job 按设计只在 main 推送或手动触发，PR 上为 skipped |
+
+复跑：
+
+```bash
+./gradlew test --console=plain
+./gradlew build --console=plain
+./gradlew publishToMavenLocal --console=plain
+ls ~/.m2/repository/com/yumo233/yumoai/1.1.2/
+grep -n "mod_version" gradle.properties
+```
+
+---
+
+## 文档归位门禁（G14 ~ G27，2026-12-06）
+
+三仓（世界盒子、yumoai、mc-ai-scaffold）的报告统一搬进 `docs/reports/`、统一命名；本组门禁三仓各跑一遍，只按仓库前缀换编号。实测机位：win32 / Git Bash，三仓检出分别是 `C:/Users/Administrator/orca/workspaces/小游戏mod/porcupinefish`、`D:/app/yumoai-docs-tidy`、`D:/app/mc-ai-scaffold-docs-tidy`（后两个是 `git worktree add -b docs-tidy` 的临时检出，主检出没动）。
+
+> 注：G20 ~ G24 的「实测」记的是世界盒子侧 —— 构建、调试提醒 hook、项目 CLAUDE.md、硬链接都只落在世界盒子，本仓不重复跑；其余条目三仓同步。
+
+- [x] G14: 三仓都在 docs-tidy 分支、工作树干净、有提交
+  CHECK: `for r in <三仓路径>; do git -C "$r" branch --show-current; git -C "$r" status --porcelain; git -C "$r" log -1 --oneline; done`
+  EXPECT: 三行分支全是 `docs-tidy`；`status --porcelain` 全空；每仓最后一条提交就是本次文档归位
+  CWD: .
+  实测（2026-12-06）：worldbox → `docs-tidy` / 空 / `64418fc 接调试提醒`；yumoai → `docs-tidy` / 空 / `aa19172 文档归位`；scaffold → `docs-tidy` / 空 / `a7b2d57 文档归位`。
+
+- [x] G15: 三仓根目录只剩允许的 md
+  CHECK: `for r in <三仓路径>; do git -C "$r" ls-tree --name-only HEAD | grep -E '^[^/]+\.md$'; done`
+  EXPECT: worldbox `CONTEXT.md GATES.md README.md CLAUDE.md`；yumoai `CONTEXT.md GATES.md README.md`；scaffold `GATES.md README.md`；三仓都不能再有 `REPORT*`
+  CWD: .
+  实测（2026-12-06）：worldbox `CLAUDE.md CONTEXT.md GATES.md README.md`；yumoai `CONTEXT.md GATES.md README.md`；scaffold `GATES.md README.md`。
+
+- [x] G16: 报告都在新路径上、命名不再带 REPORT/worldbox- 前缀
+  CHECK: 按各仓映射表逐条 `test -f <新路径>`；再 `ls docs/reports | grep -E '^(REPORT|worldbox-)'`；再 `find docs/reports -name '*report*'`
+  EXPECT: 映射表每条都 OK；前缀检查无输出；`find` 无文件命中
+  CWD: .
+  实测（2026-12-06）：映射表逐条 `OK` —— worldbox 34 条、yumoai 15 条、scaffold 12 条（含原地不动的 `item64-ortho-camera.md` / `vision-mmproj.md` 等）。前缀检查三仓均「(无 REPORT/worldbox- 前缀)」。`find docs/reports -name '*report*'` 只回显目录自身 `docs/reports`（目录名里带 reports），没有任何文件命中。
+
+- [x] G17: 全仓没有断链引用
+  CHECK: 扫 `.md` / `.java` 里形如 `specs/*.md`、`docs/reports/*.md`、`docs/adr/*.md` 的相对路径与 `X:/…` 绝对路径，逐个 `test -e`
+  EXPECT: 断链数不比改动前多；改动引入的 0 条
+  CWD: .
+  实测（2026-12-06）：worldbox `refs=75 broken=10`（master 基线 `refs=53 broken=10`，同样 10 条；多出的引用来自本单新增的 世界盒子那份 docs-tidy 报告 清单，指向的都是新路径、全部存在）；yumoai `refs=12 broken=2`（main 基线 `refs=5 broken=2`，同样 2 条）；scaffold `refs=8 broken=1`（唯一一条是 `GATES.md:533` 那条 yumoai 侧 item57 报告的绝对路径，yumoai 主检出还停在 main 旧布局，合入 docs-tidy 后即通）。既有 10 条 = 5 份从未入库的工单（`specs/` 下 `dev-perf-sentinel`、`specs/` 下 `worldbox-m3b-look`、`specs/` 下 `aiscaffold-client-v1`、`specs/` 下 `worldbox-nameplate-readability`、`specs/` 下 `worldbox-sim-api`，工单在 `C:/Users/Administrator/.orca/bots/bot/specs/`）+ 5 份只存在于其它分支的报告（`item64-sandbox-controls`、`item104-war-visuals`、`item110-residents-a1`、`item114-sandbox-controls-v2`、`item115-transition-fade`（都在 `docs/reports/` 下，只是主干没有））。yumoai 的 2 条同理：`specs/` 下 `yumoai-node-failover`、`yumoai-ci-e2e-llama` 两份，主干的 `specs/` 里本来就没有。
+
+- [x] G18: ADR 编号不重号
+  CHECK: `ls docs/adr | cut -c1-4 | sort | uniq -d`；再 `grep -rn "0008-population-capacity\|0011-war-ignition"` 三仓
+  EXPECT: 前一条无输出；后一条 0 命中（GATES.md 里这条规则自身、以及 世界盒子那份 docs-tidy 报告 的改名清单会命中这两个串，那是记录不是旧引用，实测时用 `grep -vE 'GATES\.md:|docs/reports/docs-tidy\.md:'` 排掉）
+  CWD: .
+  实测（2026-12-06）：三仓重复项均空；排掉那两处记录后三仓 0 命中（两份 ADR 已顺延到 0019 / 0020，`docs/adr` 现为 0001–0020 连号）。
+
+- [x] G19: 代码注释里的报告路径同步
+  CHECK: `grep -rn "REPORT-" src`
+  EXPECT: 三仓 0 命中
+  CWD: .
+  实测（2026-12-06）：三仓均 0 命中（worldbox 4 个 Java 注释、scaffold 1 个 Java 注释里的旧路径已改成 `docs/reports/…`）。
+
+- [x] G20: 世界盒子仍能构建
+  CHECK: `./gradlew build --console=plain`；`ls build/libs/*.jar`；`unzip -l build/libs/worldbox-1.0.0.jar | grep -c worldbox.mixins.json`
+  EXPECT: `BUILD SUCCESSFUL`；jar 存在；计数 ≥1
+  CWD: worldbox 检出根
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 55s`，7 tasks executed；`build/libs/worldbox-1.0.0.jar` 894925 字节；`worldbox.mixins.json` 计数 `1`。
+
+- [x] G21: 调试提醒 hook 实测五条命令
+  CHECK:
+  ```bash
+  SID=gt
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcadb devices"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcgate.cmd status"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"./gradlew build"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s"}' "$SID" | bash .claude/hooks/debug-hint/reset.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcadb devices"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  ```
+  EXPECT: 第 1 条输出含 `docs/debug_md/INDEX.md` 的完整提醒；第 2、3 条在 15 分钟内静默（无输出）；`reset.sh` 后第 5 条又是完整提醒
+  CWD: worldbox 检出根
+  实测（2026-12-06）：第 1 条 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"⚠ 这看起来是要操作 Minecraft 实例。动手前先读 \`docs/debug_md/INDEX.md\`（入口、受控边界、已知坑），再打开 \`common_debug.md\` / \`sandbox_debug.md\`；起客户端或 GameTest 前先取机器槽位（mcgate），完事释放。"}}`；第 2、3 条无输出；`reset.sh` 无输出；第 5 条与第 1 条逐字相同。
+
+- [x] G22: hook 挂载与可执行位
+  CHECK: `grep -c '"PreToolUse"\|"PostCompact"' .claude/settings.json`；`git ls-files -s .claude/hooks/debug-hint/remind.sh`
+  EXPECT: 计数 `2`；索引模式 `100755`
+  CWD: worldbox 检出根
+  实测（2026-12-06）：计数 `2`；`100755 b80195c43313ad865090144819d5d2f47ddb0f35 0	.claude/hooks/debug-hint/remind.sh`（`reset.sh` 同为 100755）。
+
+- [x] G23: 项目 CLAUDE.md 结构齐
+  CHECK: `grep -c '^## ' CLAUDE.md`；`grep -c 'docs/debug_md/INDEX.md\|GATES.md\|docs/adr/\|docs/reports/\|docs/debug_shots/\|硬规则\|事实分级\|冲突' CLAUDE.md`；`wc -l < CLAUDE.md`
+  EXPECT: 二级标题 ≥4；关键条目都在；行数 ≤110
+  CWD: worldbox 检出根
+  实测（2026-12-06）：二级标题 `4` 个（硬规则 / 知识入口 / 验证与调试入口 / 文档与记忆同步规则）；关键词命中 `docs/debug_md/INDEX.md=2 GATES.md=3 docs/adr/=3 docs/reports/=3 docs/debug_shots/=1 硬规则=1 事实分级=1 冲突=4`；`68` 行。
+
+- [x] G24: 两仓 debug-map.md 是同一份（硬链接）
+  CHECK: `stat -c '%i %n'` 分别作用于 yumoai 侧与 scaffold 侧的 debug-map.md；`diff -q` 比两边；`head -3` 看任一份
+  EXPECT: inode 相同；diff 无输出；首 3 行带「硬链接」说明行与原标题
+  CWD: .
+  实测（2026-12-06）：`65302194596993898 D:/app/yumoai-docs-tidy/docs/reports/debug-map.md` 与 `65302194596993898 D:/app/mc-ai-scaffold-docs-tidy/docs/reports/debug-map.md`；`diff -q` 后打印 `SAME`；首行 `> 同一份报告，yumoai 与 mc-ai-scaffold 各存一份（硬链接）；改一边必须同步另一边，验收跑 diff 确认。`，第 3 行 `# 调试地图交付报告（yumoai / mc-ai-scaffold）`。注意：硬链接建在两个临时工作树之间，主检出的那份 debug-map.md（`D:/app/yumoai` 下）要等 `docs-tidy` 合入 `main` 后才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
+
+- [x] G25: README 只剩事实更正
+  CHECK: `grep -n "光滑 3D 地形网格\|黑虚空\|开发中" README.md`；`grep -c '^- \[x\] M[456]' README.md`
+  EXPECT: 前一条 0 命中；后一条 `3`
+  CWD: .
+  实测（2026-12-06）：worldbox 前一条 0 命中、后一条 `3`（M4 / M5 / M6 三行都已是 `[x]`）。远景句已改成体素地形 + 像素精灵、盘外改成回字形海；「神级干预（开发中）」去掉「（开发中）」。yumoai 只把 `yumoai-1.0.2.jar`、`com.yumo233:yumoai:1.0.2` 更正成 `1.1.1`（`gradle.properties` 的 `mod_version=1.1.1`），scaffold README 核对后无事实错误、未改。
+
+- [x] G26: 改动只碰文档
+  CHECK: `git diff --stat <主干>...docs-tidy`
+  EXPECT: 只出现 `.md`、`.claude/`、`CLAUDE.md`，以及仅注释路径变化的 `src/**/*.java`；不动 `build.gradle`、CI workflow、`src` 代码逻辑
+  CWD: 各仓
+  实测（2026-12-06）：worldbox `48 files changed, 210 insertions(+), 60 deletions(-)`（搬移多数是改名零改动；4 个 Java 全是注释路径：`client/ui/TerritoryBeam.java`、`client/ui/TerritoryClaim.java`、`far/FarTerrainRasterizer.java`、`sim/AllianceBonuses.java`）；yumoai `18 files changed, 15 insertions(+), 13 deletions(-)`；scaffold `14 files changed, 16 insertions(+), 14 deletions(-)`（1 个 Java 注释 `builtin/DiscoveryFunctions.java`）。三仓都没有 `build.gradle`、`.github/` 变动。
+
+- [x] G27: 三仓分支已推 origin
+  CHECK: `git rev-parse docs-tidy origin/docs-tidy`
+  EXPECT: 两个哈希相同
+  CWD: 各仓
+  实测（2026-12-06）：worldbox 两行 `64418fc4c1218fcbabcdd4c3ee6f9ca54e730521`；yumoai 两行 `aa191725d0309ce07b26c4bc7ca602c131d28084`；scaffold 两行 `a7b2d57e0b84ec7187a1954009b9f16d092cb4ab`。只推 `docs-tidy`，没合主干。记录时是本条门禁所在提交之前一次提交；门禁条文提交后哈希自然前进一条，命令重跑仍是两行相同。

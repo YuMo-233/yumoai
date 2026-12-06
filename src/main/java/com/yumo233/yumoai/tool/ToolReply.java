@@ -1,0 +1,27 @@
+package com.yumo233.yumoai.tool;
+
+/**
+ * 工具执行完之后的回话句柄。
+ *
+ * <p><b>可以从任何线程调用</b>：玩法模组要发网络包到服务端、等回执再回话，直接在
+ * 回调线程里调就行，不用自己切线程。</p>
+ *
+ * <p><b>只有第一次调用生效</b>，之后再调 {@link #ok} / {@link #fail} 都静默忽略。
+ * 一次工具调用最多等 15 秒，超时后模型会收到「工具超时」的提示，迟到的回话不会再影响结果。</p>
+ */
+public interface ToolReply {
+
+    /**
+     * 成功，把结果交给模型。
+     *
+     * @param resultJson 结果，建议给 JSON 原文；模型会把它当工具结果读
+     */
+    void ok(String resultJson);
+
+    /**
+     * 失败，把原因交给模型。参数是人话，不是异常堆栈。
+     *
+     * @param humanMessage 给模型看的失败原因，例如「附近没有可选的方块」
+     */
+    void fail(String humanMessage);
+}

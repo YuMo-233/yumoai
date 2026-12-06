@@ -19,6 +19,16 @@
             <button id="ya-close" class="button button-small button-tertiary">关闭</button>
         </div>
         <div id="ya-log" class="ya-log"></div>
+        <!-- 计划确认卡片：默认隐藏（样式表里 display:none），收到 submit_plan 时由 Java 填内容并显示。 -->
+        <div id="ya-plan" class="ya-plan">
+            <div id="ya-plan-summary" class="ya-plan-summary"></div>
+            <div id="ya-plan-steps" class="ya-plan-steps"></div>
+            <div id="ya-plan-risk" class="ya-plan-risk"></div>
+            <div class="ya-plan-actions">
+                <button id="ya-plan-confirm" class="button button-small">就这么干</button>
+                <button id="ya-plan-cancel" class="button button-small button-tertiary">算了</button>
+            </div>
+        </div>
         <div id="ya-status" class="ya-status">按 Enter 发送，Esc 关闭</div>
         <div class="input-group ya-input-row">
             <input id="ya-input" class="form-input" type="text" placeholder="输入想说的话，按 Enter 发送">

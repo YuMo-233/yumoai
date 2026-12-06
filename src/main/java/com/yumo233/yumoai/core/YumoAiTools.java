@@ -1,0 +1,455 @@
+package com.yumo233.yumoai.core;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+
+import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.plan.PlanListener;
+import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.tool.ToolReply;
+
+import net.minecraft.client.Minecraft;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * 工具注册表 + 工具执行器 + 内置的计划工具。
+ *
+ * <p>对 {@code YumoAi} 提供注册 / 注销 / 清空 / 快照；对 {@link YumoAiClient} 提供
+ * 「拿到这一轮要发的工具表」和「跑一个工具、最多等 15 秒」。</p>
+ *
+ * <p>注册表用名字做键，保持注册顺序（模型看到的工具顺序稳定）。内置的
+ * {@code submit_plan} 不放在注册表里：只有挂了 {@link PlanListener} 时才会出现在快照末尾。</p>
+ */
+public final class YumoAiTools {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("yumoai-ai");
+
+    /** 一次工具调用最多等多久。 */
+    public static final long TOOL_TIMEOUT_MS = 15_000L;
+
+    /** 一轮对话里最多做几次工具往返；第 5 次还要调就报错停下。 */
+    public static final int MAX_TOOL_ROUNDS = 4;
+
+    /** 内置计划工具的名字。这个名字被保留，玩法模组不能注册同名的工具。 */
+    public static final String PLAN_TOOL_NAME = "submit_plan";
+
+    /** 观察者看到的结果摘要最多这么多个字。 */
+    private static final int OBSERVER_BRIEF_MAX = 60;
+
+    /** 工具名 → 工具；按注册顺序。所有读写都在 {@code this} 上同步。 */
+    private static final Map<String, AiTool> TOOLS = new LinkedHashMap<>();
+
+    private static volatile PlanListener planListener;
+
+    /** 工具过程观察者；null 表示没人要看，执行路径不会多做事。 */
+    private static volatile ToolObserver toolObserver;
+
+    /** 内置聊天界面用的计划显示钩子，和玩家的 {@link #planListener} 各走各的。 */
+    private static volatile PlanListener planCardListener;
+
+    /** 玩家点了「就这么干」之后真正执行计划的处理方。 */
+    private static volatile Consumer<AiPlan> planConfirmHandler;
+
+    /** 内置计划工具，无状态，只有挂了监听器时才进快照。 */
+    private static final AiTool PLAN_TOOL = new PlanTool();
+
+    /** 跑工具的线程池：工具可能阻塞（等网络回执），不能占着对话线程。 */
+    private static final ExecutorService WORKERS = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "yumoai-ai-tool");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private YumoAiTools() {
+    }
+
+    // ------------------------------------------------------------------ 注册表
+
+    /**
+     * 注册一个工具。
+     *
+     * @throws IllegalArgumentException 名字为空、叫 {@code submit_plan}、或者已经注册过
+     */
+    public static synchronized void register(AiTool tool) {
+        if (tool == null) {
+            throw new IllegalArgumentException("要注册的工具是空的。");
+        }
+        String name = tool.name() == null ? "" : tool.name().trim();
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("工具名不能是空的。");
+        }
+        if (PLAN_TOOL_NAME.equals(name)) {
+            throw new IllegalArgumentException("submit_plan 是内置的计划工具名，换一个名字。");
+        }
+        if (TOOLS.containsKey(name)) {
+            throw new IllegalArgumentException("工具名重复了：" + name);
+        }
+        TOOLS.put(name, tool);
+    }
+
+    /** 注销一个工具；不存在就静默返回。 */
+    public static synchronized void unregister(String name) {
+        if (name == null) {
+            return;
+        }
+        TOOLS.remove(name);
+    }
+
+    /** 清空所有玩法模组注册的工具（内置计划工具不受影响）。 */
+    public static synchronized void clear() {
+        TOOLS.clear();
+    }
+
+    /**
+     * 这一轮该发给模型的工具表快照。
+     *
+     * <p>没有注册任何工具、也没挂计划监听器时返回空表；调用方据此决定请求里
+     * 要不要带 {@code tools} 字段。</p>
+     */
+    public static List<AiTool> snapshot() {
+        List<AiTool> out = new ArrayList<>();
+        synchronized (YumoAiTools.class) {
+            out.addAll(TOOLS.values());
+        }
+        if (planListener != null) {
+            out.add(PLAN_TOOL);
+        }
+        return List.copyOf(out);
+    }
+
+    /** 按名字找工具；内置计划工具只在挂了监听器时找得到。 */
+    public static AiTool find(String name) {
+        if (name == null) {
+            return null;
+        }
+        if (PLAN_TOOL_NAME.equals(name)) {
+            return planListener == null ? null : PLAN_TOOL;
+        }
+        synchronized (YumoAiTools.class) {
+            return TOOLS.get(name);
+        }
+    }
+
+    /** 挂 / 摘计划监听器；摘了之后内置工具也不见了。 */
+    public static void setPlanListener(PlanListener listener) {
+        planListener = listener;
+    }
+
+    /** 现在挂着计划监听器吗。 */
+    public static boolean planEnabled() {
+        return planListener != null;
+    }
+
+    /** 挂 / 摘工具过程观察者；null 取消。 */
+    public static void setToolObserver(ToolObserver observer) {
+        toolObserver = observer;
+    }
+
+    public static ToolObserver toolObserver() {
+        return toolObserver;
+    }
+
+    /**
+     * 内置界面用的计划显示钩子：计划交出来时补一份给卡片显示。
+     *
+     * <p>和玩家的 {@link #setPlanListener} 并存，互不影响；传 null 取消。</p>
+     */
+    public static void setPlanCardListener(PlanListener listener) {
+        planCardListener = listener;
+    }
+
+    /**
+     * 挂 / 摘「就这么干」的处理方：玩家在计划卡片上点确认时，把计划原样交过去。
+     *
+     * <p>传 null 取消；没挂处理方时点确认不会有任何执行。</p>
+     */
+    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
+        planConfirmHandler = handler;
+    }
+
+    /**
+     * 把一份计划交给确认处理方。
+     *
+     * <p>在调用方线程上同步执行（界面点击时就是客户端线程），处理方抛异常会被记日志吞掉。</p>
+     *
+     * @return 真的交出去了返回 true；没挂处理方或处理方出错返回 false
+     */
+    public static boolean confirmPlan(AiPlan plan) {
+        Consumer<AiPlan> handler = planConfirmHandler;
+        if (handler == null || plan == null) {
+            return false;
+        }
+        try {
+            handler.accept(plan);
+            return true;
+        } catch (Throwable t) {
+            LOGGER.warn("计划确认处理方抛异常", t);
+            return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ 执行
+
+    /** 工具执行结果：给模型看的文本 + 成功与否。 */
+    public static final class Outcome {
+        public final boolean ok;
+        public final String text;
+
+        public Outcome(boolean ok, String text) {
+            this.ok = ok;
+            this.text = text == null ? "" : text;
+        }
+    }
+
+    /**
+     * 跑一个工具，最多等 {@code timeoutMs}。
+     *
+     * <p>超时参数单独传是为了能测：正式路径固定传 {@link #TOOL_TIMEOUT_MS}，
+     * 单测传几十毫秒，不用真等 15 秒。</p>
+     *
+     * <p>第一次 {@code ok/fail} 生效，之后静默忽略；工具抛异常按
+     * 「工具执行出错：异常类名」失败，不把堆栈交给模型。</p>
+     */
+    public static Outcome execute(AiTool tool, String inputJson, long timeoutMs) {
+        if (tool == null) {
+            return new Outcome(false, "没有这个工具。");
+        }
+        String name = safeName(tool);
+        notifyToolStart(name, humanLabelOf(tool));
+        Outcome outcome = runTool(tool, inputJson, timeoutMs);
+        notifyToolResult(name, outcome);
+        return outcome;
+    }
+
+    /** 真正跑工具；观察者的前后通知放在 {@link #execute} 里，这里只算结果。 */
+    private static Outcome runTool(AiTool tool, String inputJson, long timeoutMs) {
+        String input = inputJson == null ? "{}" : inputJson;
+        CompletableFuture<Outcome> future = new CompletableFuture<>();
+        ToolReply reply = new ToolReply() {
+            @Override
+            public void ok(String resultJson) {
+                future.complete(new Outcome(true, resultJson == null ? "{}" : resultJson));
+            }
+
+            @Override
+            public void fail(String humanMessage) {
+                future.complete(new Outcome(false,
+                        humanMessage == null || humanMessage.isBlank() ? "工具没办成，也没说原因。" : humanMessage));
+            }
+        };
+        try {
+            WORKERS.execute(() -> {
+                try {
+                    tool.execute(input, reply);
+                } catch (Throwable t) {
+                    LOGGER.warn("工具 {} 执行出错", safeName(tool), t);
+                    future.complete(new Outcome(false, "工具执行出错：" + t.getClass().getSimpleName()));
+                }
+            });
+            return future.get(Math.max(1L, timeoutMs), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            return new Outcome(false, "工具超时，没在规定时间内回话");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Outcome(false, "工具被打断了");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            return new Outcome(false, "工具执行出错：" + (cause == null ? "未知错误" : cause.getClass().getSimpleName()));
+        } catch (RejectedExecutionException e) {
+            return new Outcome(false, "工具执行出错：线程池忙");
+        }
+    }
+
+    /**
+     * 跑内置计划工具：解析模型给的 JSON，把 {@link AiPlan} 交给监听器。
+     *
+     * <p>解析失败会把人话原因原样回去，模型可以改一版再交。</p>
+     */
+    public static Outcome submitPlan(String inputJson) {
+        notifyToolStart(PLAN_TOOL_NAME, "正在整理计划");
+        Outcome outcome = runSubmitPlan(inputJson);
+        notifyToolResult(PLAN_TOOL_NAME, outcome);
+        return outcome;
+    }
+
+    /** 解析并投递计划；观察者的前后通知放在 {@link #submitPlan} 里。 */
+    private static Outcome runSubmitPlan(String inputJson) {
+        PlanListener listener = planListener;
+        if (listener == null) {
+            return new Outcome(false, "现在没有配置计划接收方，先别交计划。");
+        }
+        AiPlan plan;
+        try {
+            plan = AiPlan.parse(inputJson);
+        } catch (IllegalArgumentException e) {
+            return new Outcome(false, e.getMessage());
+        }
+        try {
+            dispatch(() -> {
+                try {
+                    listener.onPlan(plan);
+                } catch (Throwable t) {
+                    LOGGER.warn("计划监听器抛异常", t);
+                }
+                PlanListener card = planCardListener;
+                if (card != null) {
+                    try {
+                        card.onPlan(plan);
+                    } catch (Throwable t) {
+                        LOGGER.warn("计划卡片刷新失败", t);
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            LOGGER.warn("投递计划失败", t);
+            return new Outcome(false, "计划收到但没交出去，出了点问题。");
+        }
+        return new Outcome(true, "计划已收到，本轮结束。");
+    }
+
+    // ------------------------------------------------------------------ 内置计划工具
+
+    private static final class PlanTool implements AiTool {
+
+        private static final String SCHEMA = "{"
+                + "\"type\":\"object\","
+                + "\"properties\":{"
+                + "\"summary\":{\"type\":\"string\",\"description\":\"一句话说清要干什么，用大白话\"},"
+                + "\"steps\":{\"type\":\"array\",\"minItems\":3,\"maxItems\":6,\"items\":{"
+                + "\"type\":\"object\","
+                + "\"properties\":{"
+                + "\"title\":{\"type\":\"string\",\"description\":\"这一步做什么，短语\"},"
+                + "\"detail\":{\"type\":\"string\",\"description\":\"具体怎么做，一两句话\"}"
+                + "},"
+                + "\"required\":[\"title\",\"detail\"]"
+                + "}},"
+                + "\"risk\":{\"type\":\"string\",\"description\":\"一行风险提示，没有风险就写没什么特别的风险\"}"
+                + "},"
+                + "\"required\":[\"summary\",\"steps\",\"risk\"]"
+                + "}";
+
+        @Override
+        public String name() {
+            return PLAN_TOOL_NAME;
+        }
+
+        @Override
+        public String description() {
+            return "把一份干活计划交给游戏。玩家让你做一件多步骤的事时，先想清楚再调这个工具，"
+                    + "不要直接动手；把 summary、3~6 个 steps、risk 填好。交完这一轮就结束。";
+        }
+
+        @Override
+        public String inputSchemaJson() {
+            return SCHEMA;
+        }
+
+        @Override
+        public void execute(String inputJson, ToolReply reply) {
+            Outcome out = submitPlan(inputJson);
+            if (out.ok) {
+                reply.ok(out.text);
+            } else {
+                reply.fail(out.text);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private static String safeName(AiTool tool) {
+        try {
+            return tool.name();
+        } catch (Throwable t) {
+            return "?";
+        }
+    }
+
+    /** 工具给玩家看的一句话；工具没写或写坏了就用「正在调用 工具名」。 */
+    private static String humanLabelOf(AiTool tool) {
+        String label = null;
+        try {
+            label = tool.humanLabel();
+        } catch (Throwable t) {
+            LOGGER.warn("工具 {} 的 humanLabel 出错", safeName(tool), t);
+        }
+        if (label == null || label.isBlank()) {
+            label = "正在调用 " + safeName(tool);
+        }
+        return label.trim();
+    }
+
+    /** 通知观察者「要开始跑了」；没观察者时直接返回，执行路径和以前一模一样。 */
+    private static void notifyToolStart(String name, String humanLabel) {
+        ToolObserver observer = toolObserver;
+        if (observer == null) {
+            return;
+        }
+        String toolName = name == null ? "" : name;
+        String label = humanLabel == null || humanLabel.isBlank() ? "正在调用 " + toolName : humanLabel.trim();
+        dispatch(() -> {
+            try {
+                observer.onToolStart(toolName, label);
+            } catch (Throwable t) {
+                LOGGER.warn("工具观察者 onToolStart 抛异常", t);
+            }
+        });
+    }
+
+    /** 通知观察者「跑完了」；brief 压成一行并截到 60 字以内。 */
+    private static void notifyToolResult(String name, Outcome outcome) {
+        ToolObserver observer = toolObserver;
+        if (observer == null) {
+            return;
+        }
+        String toolName = name == null ? "" : name;
+        Outcome out = outcome == null ? new Outcome(false, "") : outcome;
+        String brief = brief(out);
+        dispatch(() -> {
+            try {
+                observer.onToolResult(toolName, out.ok, brief);
+            } catch (Throwable t) {
+                LOGGER.warn("工具观察者 onToolResult 抛异常", t);
+            }
+        });
+    }
+
+    /** 观察者看到的结果摘要：一行、最多 60 字、别把 JSON 原文整段糊上去。 */
+    static String brief(Outcome outcome) {
+        String text = outcome == null || outcome.text == null ? "" : outcome.text;
+        String one = text.replace('\n', ' ').replace('\r', ' ').trim();
+        if (one.isEmpty()) {
+            one = outcome != null && outcome.ok ? "办好了" : "没办成";
+        }
+        return one.length() <= OBSERVER_BRIEF_MAX ? one : one.substring(0, OBSERVER_BRIEF_MAX - 1) + "…";
+    }
+
+    /** 切回客户端线程；没有客户端（单测 / 服务端）就直接跑。 */
+    private static void dispatch(Runnable r) {
+        Minecraft mc;
+        try {
+            mc = Minecraft.getInstance();
+        } catch (Throwable t) {
+            // 单测 / 服务端根本没有客户端类，直接在当前线程跑，别把回调丢了。
+            r.run();
+            return;
+        }
+        if (mc == null) {
+            r.run();
+            return;
+        }
+        mc.execute(r);
+    }
+}

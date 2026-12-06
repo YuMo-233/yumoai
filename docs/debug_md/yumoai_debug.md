@@ -87,7 +87,8 @@
 
 ### 3.3 引擎启动参数（换引擎/换模型时要对齐）
 
-实测启动命令行：模型路径、`--host 127.0.0.1`、`--port <选中的端口>`、`-c 8192`（上下文）、`-ngl 99`（全下显卡）、`-t 10`（线程）、`--no-webui`、`-fa on`、`--no-context-shift`、`-rea off`。工作目录是 `yumoai-ai/bin`。
+实测启动命令行：模型路径、`--host 127.0.0.1`、`--port <选中的端口>`、`-c 8192`（上下文）、`-ngl 99`（全下显卡）、`-t 10`（线程）、`-a <模型别名>`、`--no-webui`、`-fa on`、`--no-context-shift`、`-rea off`。工作目录是 `yumoai-ai/bin`。
+配了 `[engine] mmproj` 时还会多两项：`--mmproj <mmproj 绝对路径>`、`--image-min-tokens 1024`（见 §5-P9）。
 
 其中三件事必须保持：
 - `-fa on` 里的 `on` 不能省（见 §5-P5）。
@@ -120,11 +121,11 @@
 - **P7 自动化打不进字、也点不到按钮（已修，2026-12-05）。** 旧根因：脚手架的合成文本走的是游戏层的字符输入回调（`Screen#charTyped`），合成点击直接调界面对象的点击方法（`Screen#mouseClicked`）—— 页面渲染的输入框和按钮都不在那条路上，所以输入框一直显示占位文本、按钮点了没反应。按键（<kbd>Esc</kbd>、<kbd>V</kbd>）能到，因为按键会走界面对象的按键回调。
   现做法：脚手架本来就在 `Screen` 之前留了一层 `InjectionHooks.Handler`，返回 `true` 就由模组自己接管。本模组在 `ScaffoldInputBridge`（`client/`）里用**纯反射 + 动态代理**挂上这个钩子（不写 compileOnly、不引脚手架任何类型，没装脚手架时 `Class.forName` 之前就 `ModList.get().isLoaded("aiscaffold")` 早退），真正干活的是 `YumoAiInjection`（`ui/`）：`injectText` 直接把字 `insertText` 进 `#ya-input`，**动手前先 `setSelectionRange(MAX, MAX, "none")` 把光标顶到末尾**（AUI 的 `insertText` 内部是 `value.substring(0, cursor)`，光标越界直接 `StringIndexOutOfBoundsException` 崩客户端）；`injectClick` 用 `doc.hitTest(doc.guiToDocumentPosition(...))` 自己命中，再同步成对派发 `mousedown` + `mouseup`（AUI 的 `click` 只在 `mouseup` 的后续派发里发出，且要求 `getPressedElement()` 还在）。
   接管胶囊（`TakeoverOverlay`）不在页面 DOM 里，所以 `ScaffoldInputBridge.isTakeoverCapsule` 先按 `(guiWidth-180)/2, 6, 180×20` 判一次矩形，命中就**返回 `true` 吞掉**——既不派发给页面，也不让脚手架回落到真实鼠标路线（回落会触发 `AiControl.tryTakeover` 把控制权交给人类）。
-  验证（2026-12-05，`REPORT-item57.md`）：`POST /api/input/text` 返回 `mode:"hook"`、`openedChat:false`，输入框出现文字且两段能顺序追加；`POST /api/input/tap {"x":294,"y":180}` 点 `#ya-send` 返回 `mode:"hook"` 并发出了消息、收到助手回复；全屏 132 点扫描 + 胶囊矩形 66 点扫描后 `GET /api/control` 的 `state` 恒为 `ai`。参考截图（`docs/debug_shots/item57/`，已 gitignore）：`a4-text-injected.png` / `a4-cursor-append.png` / `a5-after-send-tap.png` / `a5-reply.png`。
+  验证（2026-12-05，`docs/reports/item57-aui-input.md`）：`POST /api/input/text` 返回 `mode:"hook"`、`openedChat:false`，输入框出现文字且两段能顺序追加；`POST /api/input/tap {"x":294,"y":180}` 点 `#ya-send` 返回 `mode:"hook"` 并发出了消息、收到助手回复；全屏 132 点扫描 + 胶囊矩形 66 点扫描后 `GET /api/control` 的 `state` 恒为 `ai`。参考截图（`docs/debug_shots/item57/`，已 gitignore）：`a4-text-injected.png` / `a4-cursor-append.png` / `a5-after-send-tap.png` / `a5-reply.png`。
   判定方法（以后新加页面/新加注入层）：注入口的返回值是「我吃掉了」的语义，凡是界面上不属于页面 DOM 的叠层（胶囊、HUD、toast）都得先判矩形再决定吞不吞；在 AUI 里改文本一律「先把光标钉到末尾再插」，别信当前光标。
 - **P8 用指令打开设置页曾经必崩（已修，2026-12-04）。** 旧根因：脚手架的命令通道（`POST /api/clientcommand` → `ClientCommandHandler.runCommand`）在 `aiscaffold-client-flow-N` 线程池线程里跑客户端指令，`YumoAiCommands.config` 的回调里直接 `mc.setScreen(...)`，`Minecraft.setScreen` 要动 GL 状态（`BufferUploader.reset` → `VertexBuffer.unbind` → `GlStateManager._glBindVertexArray`）→ 抛 `java.lang.IllegalStateException: Rendersystem called from wrong thread`；异常发生在 `setScreen` 中途，`mc.screen` 上留了个 `minecraft` 字段还是 null 的半初始化界面，下一帧 `GameRenderer.render` → `Screen.handleDelayedNarration` → `Screen.shouldRunNarration` 读 `this.minecraft.getNarrator()` 抛 `NullPointerException` 直接 FATAL。人手敲同一条指令不崩，是因为聊天栏那条路本来就在渲染线程上。
   现做法（`YumoAiUi.java`）：新增 `runOnClientThread(Minecraft, Runnable)` —— `mc.isSameThread()` 为真就地跑，否则 `mc.execute(action)` 丢回客户端主线程队列下一帧执行；`openChat()` / `closeChat()` / `openConfigScreen(Screen)` 三个界面入口全部经它调度，回调里重新取 `Minecraft.getInstance()` 再判空。`openConfigScreen` 外面再包 try/catch(Throwable)，建页面失败时打 `[yumoai-ai] 打开设置页失败` 并把 `mc.screen` 清回 parent ——「界面上留半初始化对象」才是致命的第二击，不能再留给叙述回调。
-  验证（2026-12-04，`REPORT-config-page.md` + `GATES.md` C1–C5）：走命令通道打开设置页 `screen.name` 正常变 `YumoAiConfigScreen`；`grep -ac "wrong thread" logs/latest.log` = 0；`run/crash-reports/` 无新增；页内点开关/贴角/偏移/端口都能改并保存进 `config/yumoai-client.toml`；ESC 与「关闭」按钮两条路各连开合 3 轮无崩溃。参考截图（`docs/debug_shots/`，已 gitignore）：`c-ready.png`（设置页正常）、`c-saved.png`（保存后）、`c-closed-world.png`（ESC 回世界、HUD 照常）、`c-cfg-with-hud.png`（HUD 开着时开设置页，HUD 不叠在页上）。
+  验证（2026-12-04，`docs/reports/config-page.md` + `GATES.md` C1–C5）：走命令通道打开设置页 `screen.name` 正常变 `YumoAiConfigScreen`；`grep -ac "wrong thread" logs/latest.log` = 0；`run/crash-reports/` 无新增；页内点开关/贴角/偏移/端口都能改并保存进 `config/yumoai-client.toml`；ESC 与「关闭」按钮两条路各连开合 3 轮无崩溃。参考截图（`docs/debug_shots/`，已 gitignore）：`c-ready.png`（设置页正常）、`c-saved.png`（保存后）、`c-closed-world.png`（ESC 回世界、HUD 照常）、`c-cfg-with-hud.png`（HUD 开着时开设置页，HUD 不叠在页上）。
   判定方法（以后新加界面入口）：只要入口可能从命令通道 / 网络线程 / 事件回调外被调用，就必须走 `runOnClientThread`；报错若是 `Rendersystem called from wrong thread`，先查是谁在非渲染线程碰了 `setScreen`。
 
 - **P9 硬件探测的数字可能离谱，别拿它当真的。** 首次启动会探一次本机显卡来决定默认值（要不要自动起引擎、要不要共享算力、允许几个并发），探到就写进配置并把「已探测」置 true，之后不再覆盖。
@@ -139,6 +140,11 @@
 - **P11 上一轮失败后「点发送没反应」，重启客户端才好（2026-12-05 记录）。** `YumoAiUi.busy` 是静态标志，一轮请求失败/超时后不会被清，`sendFromInput` 看到 `busy` 就直接提示「上一句还没答完」早退；关面板、换世界都不重置它。排查时别怀疑注入链路 —— 先看日志有没有 `[yumoai-ai] 发送入口`（或输入框里文字明明在、`POST /api/input/text` 也返回 `mode:"hook"`），有字有 hook 但没发出，就是 `busy` 卡住了，重启客户端即可复现性归零。`
 
 - **P12 AUI 页面里按钮「矩形在、人看不见、点不到」（2026-12-05 记录）。** 症状：`POST /api/input/tap` 打在按钮矩形内，返回 `mode:"screen-event"`（没被 hook 吃掉），像素图上那块只有面板底色。真因多是同一行被撑爆后按钮落到行外被裁剪：布局还留着矩形（`getBoundingClientRect` 有值），但既不绘制也不进命中表，`doc.hitTest(point)` 在该点返回 `BODY`。本仓库踩的具体是 ore 主题 `.form-input { width: 100% }` 盖掉了页面 `.ya-number { width: 88px }`（同权重类选择器、主题后加载），端口输入框吃掉整行，把「启动 / 重启引擎」挤出可视区 —— 修法是给输入框加 id 选择器 `#ya-port { width: 88px; flex: 0 0 88px; }`。排查手法：开 `YumoAiLayoutDump`（游戏目录放 `yumoai-debug-layout.on`）拿元素矩形和 GUI 坐标，再用 `injectClick` 的「点击探测」日志看命中的到底是哪个元素；`GET /api/screen/ui` 的 `widgets` 恒为空，别指望它。
+
+- **P9 纯文本 GGUF 拍照只会回「看不了图」。** GGUF 多模态是两件套：主权重 + `mmproj-*.gguf`（视觉投影，4B 的 F16 约 0.64 GB）；纯文本量化里没有视觉 tensor，`llama-server` 只有显式 `--mmproj` 才启用多模态，否则 `/props` 的 `modalities.vision=false`，图片请求直接被拒。本机 2026-12-06 实测：`Qwen3.5-4B-Q4_K_M.gguf`（2,740,937,888 B，sha256 `00fe7986…`）来自 `unsloth/Qwen3.5-4B-GGUF`，同仓库的 `mmproj-F16.gguf`（672,423,616 B，sha256 `cd88edcf…`）与它配套，放 `models/` 下、`[engine] mmproj = "mmproj-F16.gguf"` 即可。Ollama 不支持外挂 mmproj。判断链：`logs/llama-server.log` 出现 `loaded multimodal model, '<路径>'` → `/props` 的 `modalities.vision` 为 `true`。注意：
+  - 启动指纹是「主权重绝对路径 + mmproj 绝对路径」，换 mmproj 文件会重启引擎，但只改 `[engine] mmproj` 不点重启不会自己换。
+  - Qwen-VL 动态分辨率下每图至少 1024 tokens 才能正常定位（引擎加载时会打这条警告），运行时已默认带 `--image-min-tokens 1024`；上限仍用模型默认（约 4096），截图长边限 1024px，单图实际约 1k tokens，8192 上下文放得下一张。
+  - 显存：4B Q4 + F16 mmproj 实测约 4.3 / 6 GB，比纯文本多约 0.7 GB。
 
 ## 6. 卡住判定
 
@@ -155,9 +161,10 @@
 
 ## 7. 缺口（还没验的）
 
-- [x] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（2026-12-05 已验：`REPORT-item57.md`，yumoai 自己的引擎在 `gameDir/yumoai-ai` 起在 11434，模型 `Qwen3.5-4B-Q4_K_M.gguf`，首字约 3 分钟是模型加载不是链路问题）。
-- [x] 聊天气泡里长中文按气泡宽度折行、原文换行仍分段、`**加粗**` 渲染成粗体、用户气泡不溢出（2026-12-05 已验：`REPORT-chat-wrap.md`，实机证据截图 + 像素检查全零越出白墨迹）。
+- [x] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（2026-12-05 已验：`docs/reports/item57-aui-input.md`，yumoai 自己的引擎在 `gameDir/yumoai-ai` 起在 11434，模型 `Qwen3.5-4B-Q4_K_M.gguf`，首字约 3 分钟是模型加载不是链路问题）。
+- [x] 聊天气泡里长中文按气泡宽度折行、原文换行仍分段、`**加粗**` 渲染成粗体、用户气泡不溢出（2026-12-05 已验：`docs/reports/chat-wrap.md`，实机证据截图 + 像素检查全零越出白墨迹）。
 - [x] Esc 关面板不弹原版暂停菜单（2026-12-05 已验：按 Esc 后 `/api/screen/state` 的 `screen.name` 由 `YumoAiUi$ChatScreen` 变 `null`）。
+- [x] 拍照看图整条链路（2026-12-06 已验：`docs/reports/vision-mmproj.md`，mmproj-F16.gguf 配好后引擎带 `--mmproj`，`/props` `modalities.vision=true`，游戏内拍照问「图里有什么」回答与画面一致；清空 mmproj 回「看不了图」不崩）。
 - [ ] 设置页「重启引擎」按钮的实际点击（按钮与绑定已有、截图已有，但 AUI 页面取不到控件坐标，点击没实测）。
 - [ ] 换端口 / 换模型后点「立即启动」的重启流程（停旧进程、起新进程、状态回到「就绪」）。
 - [x] HUD 修好后补真实锚点采样与截图。（2026-12-04 已完成，见 §5-P3 与 `docs/debug_shots/`）
