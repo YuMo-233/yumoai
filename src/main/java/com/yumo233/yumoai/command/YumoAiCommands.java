@@ -13,6 +13,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
@@ -166,6 +167,7 @@ public final class YumoAiCommands {
     // ------------------------------------------------------------------ HUD
 
     private static int hudOnOff(CommandContext<CommandSourceStack> ctx, boolean visible) {
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai hud {} 收到", visible ? "on" : "off");
         YumoAiConfig.setHudEnabled(visible);
         YumoAiUi.setHudVisible(visible);
         YumoAiUi.applyHudConfig();
@@ -293,6 +295,8 @@ public final class YumoAiCommands {
     // ------------------------------------------------------------------ 设置页
 
     private static int config(CommandContext<CommandSourceStack> ctx) {
+        // 指令通道取证要靠这行：日志里有没有它，决定「指令到底进没进来」。
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai config 收到");
         YumoAiUi.openConfig();
         return 1;
     }
@@ -301,6 +305,7 @@ public final class YumoAiCommands {
 
     /** 只读：三个 AUI 页面的视口 / 元素矩形写进客户端日志，给界面缩放门禁取证。 */
     private static int uirects(CommandContext<CommandSourceStack> ctx) {
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai uirects 收到");
         YumoAiUi.dumpUiRects();
         return tell(ctx, "视口/矩形已写进客户端日志（搜 uirects）。");
     }
@@ -316,6 +321,7 @@ public final class YumoAiCommands {
     private static int planDemo(CommandContext<CommandSourceStack> ctx) {
         // 顺序要紧：先开面板再塞计划。反过来的话 showPlan() 里那次 renderChatNow()
         // 碰上「文档还没建」是空转，卡片要等下一次重绘才出现，取证时量到的是 0×0。
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai plandemo 收到");
         YumoAiUi.openChat();
         YumoAiUi.showPlan(demoPlan());
         YumoAiUi.dumpUiRects();
