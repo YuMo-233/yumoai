@@ -157,13 +157,13 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 | 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | 待真机 |
 | 117-G17 | 同上 rect 越界判定 | 待真机 |
 | 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | 待真机 |
-| 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt`（7→8）+ 补偿 / 探针 / 命令接线 + 新增 3 类 + `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 3 条 + GATES/报告 |
+| 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt`（7→8）+ 补偿 / 探针 / 命令接线 + 新增 3 类 + `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 5 条 + GATES/报告 |
 | 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；**两种视口高度各测一遍** | 待真机（vh≥400 时 HUD 面板 ≈104 高；vh<400 时 ≤100、HUD 日志区 24） |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全 PASSED；5 档内 zoom=1、6/9/15/20→1.2/1.8/3/4、>20 夹 4、单调、1 CSS px=1 GUI px、4K 屏公式 |
 | 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 5 条全绿：三页 mode=gui；`@media (max-height: 400px)` 存在且日志区 24 / 面板封顶 100 / 不出滚动条 / 写在基础 token 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号；计划卡片高 ≤96 且字号走 token |
 
 真机四项（117-G16/G17/G18/G20）尚未执行：本机唯一 visual 槽被并行的另一个 worker 占用，
-`mcadb launch` 被门禁拒绝（见「已知限制」第 5 条）。取证脚本已备好，拿到槽后按 6 组窗口/档位补齐。
+`mcadb launch` 被门禁拒绝（见「已知限制」第 7 条）。取证脚本已备好，拿到槽后按 6 组窗口/档位补齐。
 
 ## 真机取证计划
 
