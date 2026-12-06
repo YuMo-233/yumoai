@@ -33,6 +33,7 @@ AUI 1.3.2 `ApricityViewport.resolveBase()`：
 |---|---|---|---|
 | chat-screen 面板 | 720 × 520，四周留白 24 | **360 × 250**，留白 8 | 约背包两倍宽；3 档下 1080×750 物理，占屏 70%×87% |
 | chat-hud 面板 | 宽 380、日志区 126、留白 10 | **宽 380（不动）**、日志区 **76**、留白 4 | 76 = 6 行 × 11 + 5 × 2 间距 |
+| chat-hud（矮视口） | 日志区 76 | 日志区 **24**（2 行）、面板总高 **≤100** | 视口高 ≤400 时另加 `@media`，见「矮视口 HUD 收高」 |
 | config 面板 | 660 × 540，留白 20 | **320 × 220**，留白 8 | 原版选项屏/快捷栏那一档；3 档下 960×660 |
 | 字号 | 13 / 14 / 15 / 16 / 19 / 20 | **9**（统一） | 走 `--ya-font` |
 | 行高 | 1.2–1.6 倍不等 | **11px**（统一） | 走 `--ya-line` |
@@ -54,6 +55,28 @@ AUI 1.3.2 `ApricityViewport.resolveBase()`：
 - chat-screen：`min(360, 100vw - 16)` × `min(250, 100vh - 16)`
 - config：`min(320, 100vw - 16)` × `min(220, 100vh - 16)`
 - chat-hud：`min(380, 100vw - 8)`，高度只给 `max-height: calc(100vh - 6)`，日志区自己滚
+
+## 矮视口 HUD 收高（item 117 追加）
+
+HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`chat.css` 末尾加了：
+
+```css
+@media (max-height: 400px) {
+    body.ya-hud   { --ya-hud-log-h: 24px; }   /* 2 行 = 2 × 11 + 2 间距 */
+    .ya-hud-panel { max-height: 100px; }      /* 总高硬上限 */
+    #ya-hud-log   { overflow-y: hidden; }     /* 多出的行不画，不给滚动条 */
+}
+```
+
+- 阈值是 GUI **CSS 视口高** ≤ 400：3 档（1536×864 → 512×288）、854×480@2（427×240）、
+  1280×548@2（640×274）都属这一类；1536×864@2（768×432）及以上仍走 6 行全量 HUD。
+- 算术：四边边框 2×2 → 4 + 上下内边距 3×2 → 6 + 日志区 24 + 提示行（3 + 3 + 1 + 11）→ **52 ≤ 100**，还有余量。
+- 覆盖必须写在基础 token（`--ya-hud-log-h: 76px`）之后，同特异性下靠解析顺序赢；
+  `AuiPageCssTest.compactHudMediaQueryOnShortViewport` 钉死这个顺序。
+- AUI 的 `@media` 在**样式解析时**按文档视口求值（`CSS.evaluateMediaRules`），
+  而视口尺寸 / 界面缩放变化时 `Document.applyViewport` → `StyleAsyncHandler.handleViewportChange`
+  会整份重解析 CSS，所以改窗口、改界面缩放后会重新判，不会停在旧档位。
+- 宽度 380、字号 9 都不动；`version.txt` 7 → 8 让已在跑的实例重刷页面资源。
 
 换算示例：
 
@@ -82,21 +105,23 @@ AUI 1.3.2 `ApricityViewport.resolveBase()`：
    `.ya-hud-panel` / `#ya-hud-log` / `#ya-hud-hint` 的 rect 打进日志，并给 `insideViewport` / `insidePanel`
    判定；另有自动模式（`YUMOAI_DEBUG_UIRECTS=1`、`-Dyumoai.debugUirects=true` 或 `run/yumoai-debug-uirects.on`），
    每 40 tick 打一份。
-6. **文档**：`GATES.md` 新增 117-G13…117-G21；本报告。
+6. **矮视口 HUD**：`@media (max-height: 400px)` 把 HUD 压到 2 行 + 总高 ≤100（详见下一节）。
+7. **文档**：`GATES.md` 新增 117-G13…117-G21；本报告。
 
 ## 门禁读数
 
 | # | 命令 | 实际读数 |
 |---|---|---|
 | 117-G13 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` |
-| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | `tests=107 failures=0 errors=0 skipped=4`（main 基线 101，本次 +6） |
+| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | `tests=110 failures=0 errors=0 skipped=4`（main 基线 101，本次 +9） |
 | 117-G15 | 三页 `mode=gui` + 全仓 `mode=browser` | ✅ 均 `mode=gui`；`mode=browser` 0 命中 |
 | 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | 待真机 |
 | 117-G17 | 同上 rect 越界判定 | 待真机 |
 | 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | 待真机 |
-| 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt` + 补偿/探针/命令接线 + 新增 3 类 + 1 单测 + GATES/报告 |
-| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport` | 待真机 |
+| 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt`（7→8）+ 补偿 / 探针 / 命令接线 + 新增 3 类 + `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 3 条 + GATES/报告 |
+| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；**两种视口高度各测一遍** | 待真机（vh≥400 时 HUD 面板 ≈104 高；vh<400 时 ≤100、HUD 日志区 24） |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全 PASSED；5 档内 zoom=1、6/9/15/20→1.2/1.8/3/4、>20 夹 4、单调、1 CSS px=1 GUI px、4K 屏公式 |
+| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 3 条全绿：三页 mode=gui；`@media (max-height: 400px)` 存在且日志区 24 / 面板封顶 100 / 不出滚动条 / 写在基础 token 之后；矮视口 HUD 总高算术 52 ≤ 100 |
 
 真机四项（117-G16/G17/G18/G20）尚未执行：本机唯一 visual 槽被并行的另一个 worker 占用，
 `mcadb launch` 被门禁拒绝（见「已知限制」第 5 条）。取证脚本已备好，拿到槽后按 6 组窗口/档位补齐。
@@ -125,7 +150,8 @@ AUI 1.3.2 `ApricityViewport.resolveBase()`：
 2. 补偿上限 4.0（对应 20 档），20 档以上 1 CSS px 会小于 1 GUI px，页面比原版略小 —— 刻意不给 zoom 无限涨。
 3. 9px 字号下按钮文字若在实机上被挤，需要单独调 `.button` 的 padding，不动字号（等真机读数）。
 4. 页面视觉（颜色、字重）没改，只改尺寸、字号与溢出策略；视觉回归靠截图存档。
-5. **真机取证被机器资源卡住**：本机只有 1 个 visual 槽（`mcgate`，1 路窗口客户端），
+5. 矮视口 HUD 的 100 px 上限现在只有**静态自检 + 算术**（`AuiPageCssTest`）；真机要跑两组视口高度：1536×864@2 的 768×432（全量 6 行 HUD）、1536×864@3 的 512×288（2 行 + 总高 ≤100）。
+6. **真机取证被机器资源卡住**：本机只有 1 个 visual 槽（`mcgate`，1 路窗口客户端），
    取证期间被并行的另一个 worker 占用并持续续期，`mcadb launch` 直接拒绝启动。
    按调度方指示不抢槽、不并行，117-G16/G17/G18/G20 留待槽空后补跑；
    不需要客户端的 117-G13/G14/G15/G19/G21 已全部跑通。

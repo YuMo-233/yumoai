@@ -29,7 +29,8 @@ body.ya-config-body {
     --ya-panel-margin: 8px;
 
     /* HUD：宽保持 380（主人说这个大小差不多），只缩字号；
-       日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。 */
+       日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。
+       视口高 ≤400 时下面有 @media 覆盖成 2 行 + 总高硬上限 100（见「矮视口」那段）。 */
     --ya-hud-w: 380px;
     --ya-hud-log-h: 76px;
     --ya-hud-margin: 4px;
@@ -298,6 +299,24 @@ body.ya-hud {
     white-space: nowrap;
     text-overflow: ellipsis;
     text-shadow: 1px 1px rgba(0, 0, 0, 0.65);
+}
+
+/* ---- 矮视口（GUI 视口高 ≤ 400，例如 1536×864 三档的 512×288）--------
+   HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉：
+   这里只留 2 行历史（2 × 11 行高 + 2 间距 = 24）+ 提示行，总高硬上限 100 CSS px，
+   多出来的行直接不画（不给滚动条），整体约 52 高。宽度 380、字号 9 都不变。
+   AUI 在视口尺寸变化时会重新解析样式（Document.applyViewport → StyleAsyncHandler），
+   所以改窗口大小 / 改界面缩放后这条会重新判一次。 */
+@media (max-height: 400px) {
+    body.ya-hud {
+        --ya-hud-log-h: 24px;
+    }
+    .ya-hud-panel {
+        max-height: 100px;
+    }
+    #ya-hud-log {
+        overflow-y: hidden;
+    }
 }
 
 #ya-hud-hint {

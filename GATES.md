@@ -871,17 +871,19 @@ gh run watch <run-id> --exit-status
 | # | 命令 / 操作 | 期望 | 结果 |
 |---|---|---|---|
 | 117-G13 | `./gradlew build --console=plain` | 含 `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL` |
-| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ `tests=107 failures=0 errors=0 skipped=4`；main 基线 101（新增 `AuiGuiScaleTest` 6 条） |
+| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ `tests=110 failures=0 errors=0 skipped=4`；main 基线 101（新增 `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 3 条） |
 | 117-G15 | `grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html` + 全仓 `grep -rn "mode=browser"` | 三个页面都是 `mode=gui`，全仓无 `mode=browser` | ✅ 三个页面均 `content="mode=gui; user-scalable=false; max-zoom=4"`；`mode=browser` 0 命中 |
 | 117-G16 | `/yumoai uirects`：每档 `getViewportSize()` vs `getGuiScaledWidth/Height` | 四组窗口/档位一致（±1） | 待真机 |
 | 117-G17 | 同上 6 组下聊天页 / 设置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | 待真机 |
 | 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | 待真机 |
 | 117-G19 | `git diff --stat` | 只含 3 html + 2 css + version.txt + 探针/补偿接线 + GATES/报告 | ✅ 3 html + 2 css + `version.txt` + `YumoAiCommands`（`/yumoai uirects`）+ `YumoAiUi` / `YumoAiConfigScreen`（补偿接线）+ 新增 `AuiGuiScale` / `AuiViewportCompensation` / `YumoAiUiProbe` / `AuiGuiScaleTest` + 本表 + 报告 |
-| 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行 | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位 | 待真机 |
+| 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行；**两种视口高度各测一遍** | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位；vh≥400（1536×864@2 的 768×432）HUD 面板 ≈104 高、vh<400（512×288 / 427×240）HUD ≤100 且日志区 24 | 待真机 |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全绿：5 档内 zoom=1、6/9/15/20 → 1.2/1.8/3/4、>20 夹 4、单调不减、1 CSS px=1 GUI px、4K 屏公式 | ✅ 6 条全 PASSED |
+| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 3 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 里日志区 24 / 面板 `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高算术 52 ≤ 100 | ✅ 3 条全 PASSED |
 
 尺寸契约（GUI px）：chat-screen 360×250（留白 8）、config 320×220（留白 8）、
 chat-hud 宽 380（留白 4，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
+矮视口（CSS 视口高 ≤400，如 512×288、427×240）：HUD 日志区 24（2 行）、面板总高硬上限 100、不出滚动条（`@media (max-height: 400px)`）。
 
 复跑命令：
 
@@ -891,6 +893,7 @@ chat-hud 宽 380（留白 4，日志区 76）、字号统一 9 / 行高 11。旧
 grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html
 git grep -n "mode=browser" -- ':!build' || echo "0 命中"
 ./gradlew test --tests '*AuiGuiScaleTest' --console=plain
+./gradlew test --tests '*AuiPageCssTest' --console=plain
 ```
 
 真机部分（117-G16/G17/G18/G20）的跑法：先
