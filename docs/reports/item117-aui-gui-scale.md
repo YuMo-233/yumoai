@@ -96,9 +96,26 @@ HUD 是常驻叠层，竖向吃太多会把事件日志和 LLM 面板挤掉。`c
 | `.ya-plan-step-detail` / `#ya-plan-risk` 字号 | 12 | `var(--ya-font)` | 同上 |
 | 按钮间距 | 8 | 4 | 9px 按钮不需要那么宽的空 |
 
-`AuiPageCssTest` 加了两条把这件事钉死：`everyFontSizeUsesToken`（两份样式表里出现
-`font-size: <数字>` 就红）、`planCardFollowsCompactContract`（`#ya-plan` 字号走 token、
-高 ≤96、HTML 里必须有容器与确认 / 取消两个按钮）。
+这不是顺手改的样式债：面板从 720×520 收到 360×250 之后，卡片按 main 的 206 高照样挤进来，
+`#ya-log` 拿到的高度会变成 0 —— 玩家开着计划卡片就看不到聊天记录，等于计划一出来对话就瞎了。
+
+卡片高度预算（全部 CSS px = GUI px）：
+
+```
+摘要行 11 + 步骤区 44 + 按钮行 16 + 上下内边距 7（3+4）+ 上下边框 4（2+2）= 82 ≤ 96
+```
+
+96 是硬上限（`max-height`），82 是内容撑满时的实际占用，中间 14 px 是给中文折行多出一行的余量。
+步骤区 44 = 4 行 × 11，计划最多 6 步，第 5 步起在步骤区内部滚动，不再往面板要高度。
+
+`AuiPageCssTest` 加了两条把这件事钉死，槽被占着也能拦住回退：
+- `everyFontSizeUsesToken`：两份样式表里出现 `font-size: <数字>` 就红；
+- `planCardFollowsCompactContract`：`#ya-plan` 字号走 token、`max-height` ≤96，
+  且 `chat-screen.html` 里容器与确认 / 取消两个按钮都在。
+
+**`/yumoai plandemo` 只是取证入口，不是新玩法**：它塞一份固定示例计划并打开聊天面板，
+让门禁能截到「有计划卡片」的聊天页、能量到卡片矩形；不加任何玩法逻辑，也不改玩家路径 ——
+玩家点「就这么干」走的还是 `PlanCard.confirm()` 那条原有链路。
 
 换算示例：
 
