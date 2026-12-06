@@ -22,6 +22,9 @@ import org.junit.jupiter.api.Test;
  *
  * <p>矮视口契约（2026-12-07 主人拍板）：GUI 视口高 &lt; 400（3 档 512×288、854×480@2 的 427×240
  * 都属这类）时，HUD 面板总高必须 ≤ 100 CSS px，只留 2 行历史 + 提示行，超出部分不画（不给滚动条）。</p>
+ *
+ * <p>字号契约：三个页面所有字号都必须走 {@code var(--ya-font)}，不许再出现硬编码 px ——
+ * 计划卡片是 main 分支带进来的，原先按 14/15/12px 写，合并后必须跟 9px 统一。</p>
  */
 class AuiPageCssTest {
 
@@ -78,6 +81,43 @@ class AuiPageCssTest {
                 + logHeight
                 + hintMarginTop + hintPaddingTop + hintBorder + line;
         assertTrue(total <= cap, "矮视口 HUD 总高 " + total + " 超过硬上限 " + cap);
+    }
+
+    @Test
+    @DisplayName("所有字号都走 var(--ya-font)，没有硬编码 px 字号")
+    void everyFontSizeUsesToken() throws IOException {
+        for (String sheet : List.of(CHAT_CSS, "/yumoai-ai/pages/config.css")) {
+            String css = read(sheet);
+            Matcher hardcoded = Pattern.compile("font-size\\s*:\\s*\\d").matcher(css);
+            if (hardcoded.find()) {
+                int from = Math.max(0, hardcoded.start() - 40);
+                int to = Math.min(css.length(), hardcoded.end() + 10);
+                throw new AssertionError(sheet + " 里有硬编码字号：" + css.substring(from, to));
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("计划卡片按 9px 契约收口，卡片总高不挤掉输入行")
+    void planCardFollowsCompactContract() throws IOException {
+        String css = read(CHAT_CSS);
+        String card = blockAfter(css, "#ya-plan {", CHAT_CSS);
+        assertNotNull(card, "chat.css 里要有 #ya-plan");
+        assertTrue(card.contains("font-size: var(--ya-font)"), "#ya-plan 字号要走 token");
+        int cardHeight = pxNear(card, "max-height: ", "#ya-plan 高度上限");
+        // 面板 250 = 标题 16 + 日志（最少 3 行 = 33）+ 卡片 96 + 状态 15 + 输入行 24 + 边框内边距，
+        // 卡片 96 是「摘要 + 4 行步骤 + 两个按钮」的量，再大就会把 #ya-log 压到 0。
+        assertTrue(cardHeight <= 96, "计划卡片高 " + cardHeight + " 太大，会把聊天记录挤没");
+
+        String steps = blockAfter(css, "#ya-plan-steps {", CHAT_CSS);
+        assertNotNull(steps, "chat.css 里要有 #ya-plan-steps");
+        assertTrue(steps.contains("font-size") == false || !steps.contains("font-size: 12px"),
+                "步骤区不该再有 12px 字号");
+
+        String toggle = read("/yumoai-ai/pages/chat-screen.html");
+        assertTrue(toggle.contains("id=\"ya-plan\""), "chat-screen.html 要有计划卡片容器");
+        assertTrue(toggle.contains("id=\"ya-plan-confirm\"") && toggle.contains("id=\"ya-plan-cancel\""),
+                "计划卡片要有确认 / 取消两个按钮");
     }
 
     // ------------------------------------------------------------------ 工具

@@ -243,23 +243,25 @@ body.ya-screen {
 /* 默认隐藏，Java 侧收到计划时把 inline display 改成 flex 才出现。
    卡片在 log 和 status 之间，出现时 #ya-log 靠 flex-shrink 自动让出高度。
    宽度用 margin + stretch 跟面板对齐；子元素一律 width:100% + box-sizing，
-   沿用 .ya-msg 那套折行属性，中文才不会冲出边框。 */
+   沿用 .ya-msg 那套折行属性，中文才不会冲出边框。
+   尺寸按 item 117 的契约走：字号 9 / 行高 11、留白跟面板内边距一致（8），
+   卡片竖向最多 96（摘要 + 4 行步骤 + 两个按钮），不能把输入行挤出去。 */
 #ya-plan {
     display: none;
     flex: 0 0 auto;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
     box-sizing: border-box;
-    max-height: 206px;
-    margin: 0 16px 10px;
-    padding: 9px 12px 10px;
+    max-height: 96px;
+    margin: 0 8px 4px;
+    padding: 3px 5px 4px;
     overflow: hidden;
     color: var(--ore-ink);
     background: rgba(0, 0, 0, 0.55);
-    border: 3px solid var(--ore-gold);
-    box-shadow: inset 2px 2px rgba(255, 255, 255, 0.08);
-    font-size: 14px;
-    line-height: 1.45;
+    border: 2px solid var(--ore-gold);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.08);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
 }
 
 #ya-plan-summary {
@@ -267,25 +269,25 @@ body.ya-screen {
     box-sizing: border-box;
     width: 100%;
     color: var(--ore-gold);
-    font-size: 15px;
+    font-size: var(--ya-font);
     font-weight: 700;
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
 }
 
-/* 步骤最多 6 行，再多就内部滚动，别把输入框挤没。 */
+/* 步骤区最多 44（4 行 × 11 + 3 × 0 间距留量），再多就内部滚动，别把输入框挤没。 */
 #ya-plan-steps {
     flex: 1 1 auto;
     box-sizing: border-box;
     width: 100%;
     min-height: 0;
-    max-height: 104px;
+    max-height: 44px;
     overflow-x: hidden;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 1px;
     scrollbar-width: thin;
     scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
 }
@@ -306,7 +308,7 @@ body.ya-screen {
 
 .ya-plan-step-detail {
     color: var(--ore-ink-muted);
-    font-size: 12px;
+    font-size: var(--ya-font);
 }
 
 #ya-plan-risk {
@@ -314,7 +316,7 @@ body.ya-screen {
     box-sizing: border-box;
     width: 100%;
     color: #f6c9c5;
-    font-size: 12px;
+    font-size: var(--ya-font);
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
@@ -324,7 +326,7 @@ body.ya-screen {
     flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 4px;
 }
 
 .ya-plan-actions .button {
