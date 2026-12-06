@@ -901,7 +901,7 @@ gh run watch <run-id> --exit-status
 | 117-G23 | HUD 面板底边给快捷栏让位 + HUD 缩到 320（真机 `#ya-hud-panel` 读数） | 每组 HUD 宽 320；`bottom ≤ guiHeight-24` 且不与快捷栏带 `y∈[guiHeight-22, guiHeight]` 相交；样式表写 `--ya-hud-w: 320px` / `--ya-hud-bottom: 26px`，Java `YumoAiUi.positionHud` 对下边锚点把 offsetY 兜到 `HUD_BOTTOM_CLEARANCE_PX = 26`（inline style 优先级高于样式表，所以下限必须在代码里兜） | ✅ 静态 1 条（`AuiPageCssTest.hudWidthAndHotbarClearance`）：HUD 宽 320、CSS 与 Java 下限同为 26；真机读数待补 |
 
 尺寸契约（GUI px）：chat-screen 360×250（留白 8）、config 320×220（留白 8）、
-chat-hud 宽 380（留白 4，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
+chat-hud 宽 320（留白 4、底边 26 让开快捷栏，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
 矮视口（CSS 视口高 ≤400，如 512×288、427×240）：HUD 日志区 24（2 行）、面板总高硬上限 100、不出滚动条（`@media (max-height: 400px)`）。
 
 
