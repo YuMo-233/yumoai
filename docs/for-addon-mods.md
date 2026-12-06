@@ -19,7 +19,7 @@ repositories {
 }
 
 dependencies {
-    implementation "com.yumo233:yumoai:1.1.0"
+    implementation "com.yumo233:yumoai:1.1.1"
 }
 ```
 
@@ -29,7 +29,7 @@ dependencies {
 |---|---|
 | groupId | `com.yumo233` |
 | artifactId | `yumoai` |
-| version | `1.1.0`（跟 `gradle.properties` 的 `mod_version` 走） |
+| version | `1.1.1`（跟 `gradle.properties` 的 `mod_version` 走） |
 
 `mods.toml` 里不需要声明对 yumoai 的依赖（它不是运行期硬依赖，缺了也不炸）：
 你的模组在客户端没装 yumoai 时，`YumoAi.chat(...)` 之类的调用会走不到 —— 所以
@@ -190,11 +190,17 @@ YumoAi.sendPhoto("看看我面前是什么，值不值得挖", png, "坐标 12 3
 
 ```toml
 [engine]
-mmproj = "models/mmproj-Qwen3.5-4B.gguf"   # 相对引擎目录；也可以写绝对路径
+mmproj = "mmproj-F16.gguf"   # models/ 下的文件名；也可以写相对引擎目录的路径或绝对路径
 ```
 
+mmproj 要去**主权重同一个 HuggingFace / ModelScope 仓库**里找 `mmproj-*.gguf`（文件名必须带
+`mmproj`，Qwen3.5-4B 的 F16 约 0.64 GB），下下来和主权重放同一目录。Ollama 不支持外挂 mmproj，
+只能用 llama.cpp 的 `llama-server`。配好之后引擎命令行会同时带 `--mmproj <绝对路径>` 和
+`--image-min-tokens 1024`（Qwen-VL 动态分辨率下每图至少要 1024 tokens，引擎加载时也会这么提示）。
+
 没配 mmproj 时 `sendPhoto` 会直接 `onError("当前模型看不了图（没有视觉投影文件），先在设置里配上再拍")`，
-不会把请求发出去。配好或改了 mmproj，下次对话前引擎会自动用 `--mmproj <绝对路径>` 重启。
+不会把请求发出去。配好或改了 mmproj，下次对话前引擎会自动用 `--mmproj <绝对路径>` 重启
+（引擎启动指纹里带了 mmproj 路径，换文件一定会重启）。
 
 ## 7. 计划（结构化交付）
 

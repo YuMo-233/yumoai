@@ -899,3 +899,26 @@ grep -rn "apricity\|com.anthropic" \
   src/main/java/com/yumo233/yumoai/plan \
   src/main/java/com/yumo233/yumoai/YumoAi.java || echo "no matches"
 ```
+
+## 视觉投影（拍照看图）门禁（G-AICORE-20 ~ G-AICORE-24）
+
+覆盖 1.1.1 的「本地 GGUF 配上 mmproj 后拍照真能看图」：mmproj 从主权重同仓库下载，
+运行时用 `--mmproj` + `--image-min-tokens 1024` 起引擎，客户端 `sendPhoto` 走完整链路。
+
+| # | 命令 / 怎么验 | 期望 | 结果（2026-12-06） |
+|---|---|---|---|
+| G-AICORE-20 | `./gradlew build --console=plain` + `./gradlew test --rerun-tasks --console=plain` | 两次都 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 `failures=0 errors=0` | 通过：build 7s、test 13s 均 BUILD SUCCESSFUL；14 个结果文件聚合 `tests=109 failures=0 errors=0 skipped=4` |
+| G-AICORE-21 | 游戏内引擎起来后 `curl -s http://127.0.0.1:<端口>/props -H "Authorization: Bearer <key>"` | `modalities.vision` 为 `true`，贴原始片段 | 通过：`{"vision": true, "video": true, "audio": false}`；启动命令含 `--mmproj D:\app\yumoai\models\mmproj-F16.gguf --image-min-tokens 1024`（证据 `docs/debug_shots/props-with-mmproj.json`、`engine-with-mmproj.log`） |
+| G-AICORE-22 | 游戏里拍照 → 问「图里有什么」 | 截图文件 + 模型回答原文，内容与画面一致 | 通过：截图 `docs/debug_shots/vision-arena-final2.png`（红 40.8% / 黄 19.2% / 蓝 4.9% / 白 20.6%）+ mod 截图 `vision-photo-final.png`；回答「…有红色、黄色和蓝色的方块…」，原文见 `vision-answer4.txt` |
+| G-AICORE-23 | 把 `[engine] mmproj` 清空后重启引擎再拍照 | 回「当前模型看不了图（没有视觉投影文件），先在设置里配上再拍」，客户端不崩、不卡死 | 通过：清空后 `/props` `{"vision": false, "video": false, "audio": false}`，启动命令无 `--mmproj`；拍照日志 `[yumoai-photo] ERROR 当前模型看不了图（没有视觉投影文件），先在设置里配上再拍`，随后 `/api/health` 仍 `world:true`（证据 `vision-no-mmproj.log`、`props-no-mmproj.json`） |
+| G-AICORE-24 | `git diff --stat` | 只含 `config/`、`core/YumoAiRuntime.java`、`docs/`、`GATES.md`、`gradle.properties` 版本号 | 通过：7 个文件 `GATES.md`、`docs/debug_md/yumoai_debug.md`、`docs/for-addon-mods.md`、`docs/reports/vision-mmproj.md`、`gradle.properties`、`config/YumoAiConfig.java`、`core/YumoAiRuntime.java`，无其它路径 |
+
+复跑：
+
+```bash
+./gradlew build --console=plain
+./gradlew test --rerun-tasks --console=plain
+# 引擎起来后（端口看 logs/llama-server.log 的 listening on）
+curl -s http://127.0.0.1:11434/props -H "Authorization: Bearer <api-key>" | python -c "import sys,json;print(json.load(sys.stdin)['modalities'])"
+git diff --stat
+```

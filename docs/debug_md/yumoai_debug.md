@@ -87,7 +87,8 @@
 
 ### 3.3 引擎启动参数（换引擎/换模型时要对齐）
 
-实测启动命令行：模型路径、`--host 127.0.0.1`、`--port <选中的端口>`、`-c 8192`（上下文）、`-ngl 99`（全下显卡）、`-t 10`（线程）、`--no-webui`、`-fa on`、`--no-context-shift`、`-rea off`。工作目录是 `yumoai-ai/bin`。
+实测启动命令行：模型路径、`--host 127.0.0.1`、`--port <选中的端口>`、`-c 8192`（上下文）、`-ngl 99`（全下显卡）、`-t 10`（线程）、`-a <模型别名>`、`--no-webui`、`-fa on`、`--no-context-shift`、`-rea off`。工作目录是 `yumoai-ai/bin`。
+配了 `[engine] mmproj` 时还会多两项：`--mmproj <mmproj 绝对路径>`、`--image-min-tokens 1024`（见 §5-P9）。
 
 其中三件事必须保持：
 - `-fa on` 里的 `on` 不能省（见 §5-P5）。
@@ -140,6 +141,11 @@
 
 - **P12 AUI 页面里按钮「矩形在、人看不见、点不到」（2026-12-05 记录）。** 症状：`POST /api/input/tap` 打在按钮矩形内，返回 `mode:"screen-event"`（没被 hook 吃掉），像素图上那块只有面板底色。真因多是同一行被撑爆后按钮落到行外被裁剪：布局还留着矩形（`getBoundingClientRect` 有值），但既不绘制也不进命中表，`doc.hitTest(point)` 在该点返回 `BODY`。本仓库踩的具体是 ore 主题 `.form-input { width: 100% }` 盖掉了页面 `.ya-number { width: 88px }`（同权重类选择器、主题后加载），端口输入框吃掉整行，把「启动 / 重启引擎」挤出可视区 —— 修法是给输入框加 id 选择器 `#ya-port { width: 88px; flex: 0 0 88px; }`。排查手法：开 `YumoAiLayoutDump`（游戏目录放 `yumoai-debug-layout.on`）拿元素矩形和 GUI 坐标，再用 `injectClick` 的「点击探测」日志看命中的到底是哪个元素；`GET /api/screen/ui` 的 `widgets` 恒为空，别指望它。
 
+- **P9 纯文本 GGUF 拍照只会回「看不了图」。** GGUF 多模态是两件套：主权重 + `mmproj-*.gguf`（视觉投影，4B 的 F16 约 0.64 GB）；纯文本量化里没有视觉 tensor，`llama-server` 只有显式 `--mmproj` 才启用多模态，否则 `/props` 的 `modalities.vision=false`，图片请求直接被拒。本机 2026-12-06 实测：`Qwen3.5-4B-Q4_K_M.gguf`（2,740,937,888 B，sha256 `00fe7986…`）来自 `unsloth/Qwen3.5-4B-GGUF`，同仓库的 `mmproj-F16.gguf`（672,423,616 B，sha256 `cd88edcf…`）与它配套，放 `models/` 下、`[engine] mmproj = "mmproj-F16.gguf"` 即可。Ollama 不支持外挂 mmproj。判断链：`logs/llama-server.log` 出现 `loaded multimodal model, '<路径>'` → `/props` 的 `modalities.vision` 为 `true`。注意：
+  - 启动指纹是「主权重绝对路径 + mmproj 绝对路径」，换 mmproj 文件会重启引擎，但只改 `[engine] mmproj` 不点重启不会自己换。
+  - Qwen-VL 动态分辨率下每图至少 1024 tokens 才能正常定位（引擎加载时会打这条警告），运行时已默认带 `--image-min-tokens 1024`；上限仍用模型默认（约 4096），截图长边限 1024px，单图实际约 1k tokens，8192 上下文放得下一张。
+  - 显存：4B Q4 + F16 mmproj 实测约 4.3 / 6 GB，比纯文本多约 0.7 GB。
+
 ## 6. 卡住判定
 
 通用判定见使用方 `common_debug.md`。本模组特有：
@@ -158,6 +164,7 @@
 - [x] 干净端口上跑一整轮对话：发一句 → 看到流式回复 → 气泡正确出现在 `#ya-log`（2026-12-05 已验：`REPORT-item57.md`，yumoai 自己的引擎在 `gameDir/yumoai-ai` 起在 11434，模型 `Qwen3.5-4B-Q4_K_M.gguf`，首字约 3 分钟是模型加载不是链路问题）。
 - [x] 聊天气泡里长中文按气泡宽度折行、原文换行仍分段、`**加粗**` 渲染成粗体、用户气泡不溢出（2026-12-05 已验：`REPORT-chat-wrap.md`，实机证据截图 + 像素检查全零越出白墨迹）。
 - [x] Esc 关面板不弹原版暂停菜单（2026-12-05 已验：按 Esc 后 `/api/screen/state` 的 `screen.name` 由 `YumoAiUi$ChatScreen` 变 `null`）。
+- [x] 拍照看图整条链路（2026-12-06 已验：`docs/reports/vision-mmproj.md`，mmproj-F16.gguf 配好后引擎带 `--mmproj`，`/props` `modalities.vision=true`，游戏内拍照问「图里有什么」回答与画面一致；清空 mmproj 回「看不了图」不崩）。
 - [ ] 设置页「重启引擎」按钮的实际点击（按钮与绑定已有、截图已有，但 AUI 页面取不到控件坐标，点击没实测）。
 - [ ] 换端口 / 换模型后点「立即启动」的重启流程（停旧进程、起新进程、状态回到「就绪」）。
 - [x] HUD 修好后补真实锚点采样与截图。（2026-12-04 已完成，见 §5-P3 与 `docs/debug_shots/`）

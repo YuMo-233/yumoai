@@ -102,6 +102,7 @@ public final class YumoAiConfig {
         ENGINE_MMPROJ = b
                 .comment("视觉投影文件（mmproj）的路径，留空 = 这个模型看不了图。",
                         "可以写相对引擎目录的路径、models/ 下的文件名，或者绝对路径。",
+                        "例如 models/ 里放了 mmproj-F16.gguf，这里写 mmproj-F16.gguf 就行。",
                         "配上之后引擎启动会带 --mmproj；改了这一项，下次对话前会自动重启引擎。",
                         "只有配了它，玩法模组才能用 YumoAi.sendPhoto 发截图给 AI 看。")
                 .define("mmproj", "");

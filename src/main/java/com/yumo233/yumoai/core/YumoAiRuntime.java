@@ -51,6 +51,15 @@ public final class YumoAiRuntime {
     /** 引擎日志最多回看这么多行，拼给玩家看。 */
     private static final int LOG_TAIL_LINES = 6;
 
+    /**
+     * 每张图最少给这么多 token。
+     *
+     * <p>Qwen-VL 系列在动态分辨率下每图至少 1024 tokens 才能正常做定位类任务；引擎自己
+     * 加载 mmproj 时也会打这条提示（{@code --image-min-tokens 1024}）。上限仍用模型默认
+     * （约 4096），截图长边已经限到 1024px，单图实际也就一千 tokens 上下，8192 上下文放得下。</p>
+     */
+    private static final int IMAGE_MIN_TOKENS = 1024;
+
     private static volatile State state = State.NOT_STARTED;
     /** 最近一次检查缺了什么：{@link EnginePaths.Missing#NONE} 表示引擎和模型都齐了。 */
     private static volatile EnginePaths.Missing missing = EnginePaths.Missing.NONE;
@@ -425,6 +434,8 @@ public final class YumoAiRuntime {
             if (mmproj != null) {
                 cmd.add("--mmproj");
                 cmd.add(mmproj.toAbsolutePath().toString());
+                cmd.add("--image-min-tokens");
+                cmd.add(Integer.toString(IMAGE_MIN_TOKENS));
             }
             cmd.add("--no-webui");
             // -fa 在新版 llama.cpp 里带可选值 [on|off|auto]，
