@@ -40,7 +40,7 @@ mmproj 清空后回到原来的提示，客户端不崩。
 其他仓库也翻过，作为对照：
 
 - `ggml-org/Qwen3.5-4B-GGUF`：`mmproj-Qwen3.5-4B-Q8_0.gguf`（366,894,560 B）与
-  `mmproj-Qwen3.5-4B-BF16.gguf`（675,569,120 B）。Q8_0 更小，旧实验（`REPORT-tool-calling.md` §5）
+  `mmproj-Qwen3.5-4B-BF16.gguf`（675,569,120 B）。Q8_0 更小，旧实验（`docs/reports/tool-calling.md` §5）
   用它验过能看图；但它的 Q4_K_M 是 3,032,091,584 B，和本机主权重不是同一个量化文件，所以只作备选。
 - `lmstudio-community/Qwen3.5-4B-GGUF`：`mmproj-Qwen3.5-4B-BF16.gguf`（675,568,768 B）；
   它的 Q4_K_M 是 2,707,513,696 B，同样与主权重对不上。

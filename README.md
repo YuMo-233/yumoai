@@ -37,8 +37,8 @@ YumoAi.chat("帮我规划这一关", new ChatCallbacks() {
 ## 构建
 
 ```bash
-./gradlew build                 # 出 build/libs/yumoai-1.0.2.jar
-./gradlew publishToMavenLocal   # 装到 ~/.m2，别的模组 implementation "com.yumo233:yumoai:1.0.2"
+./gradlew build                 # 出 build/libs/yumoai-1.1.1.jar
+./gradlew publishToMavenLocal   # 装到 ~/.m2，别的模组 implementation "com.yumo233:yumoai:1.1.1"
 ./gradlew runClient             # 开发环境直接起客户端
 ```
 
@@ -58,7 +58,7 @@ YumoAi.chat("帮我规划这一关", new ChatCallbacks() {
 - 不写 `implementation`、不进 `jarJar`，发布 jar 里没有任何性能模组
 - Sodium 仅客户端，`runServer` / `runGameTestServer` / `runData` 只带 FerriteCore + C2ME
 - 版本号在 `gradle.properties` 的 `perf_*_version` 里；细节与实测见
-  [`REPORT-perfmods.md`](REPORT-perfmods.md)
+  [`docs/reports/perf-mods.md`](docs/reports/perf-mods.md)
 
 ## 许可
 

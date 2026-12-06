@@ -7,7 +7,7 @@ yumoai 核心模组 v1 的验收清单。自动项谁都跑得出来，人工项
 - Minecraft 1.21.1 / NeoForge 21.1.268 / ModDevGradle
 - 依赖：ApricityUI 1.3.2（必需，客户端）、anthropic-java 3.16.0（jarJar 内嵌）
 - 开发环境默认带性能模组（Sodium + FerriteCore + C2ME），`-PnoPerfMods` 一键回纯净档，
-  只影响 `run*` 任务，对 `build` 产物零影响。详见 [`REPORT-perfmods.md`](REPORT-perfmods.md)。
+  只影响 `run*` 任务，对 `build` 产物零影响。详见 [`docs/reports/perf-mods.md`](docs/reports/perf-mods.md)。
 
 ## 自动项
 
@@ -380,7 +380,7 @@ AdapterRAM=4293918720                    ← 32 位字段溢出，只能当 wmi-
 
 ## 多人共享推理门禁（Item #60）
 
-工单：`specs/yumoai-node-sharing.md`。报告：`REPORT-node-sharing.md`。
+工单：`specs/yumoai-node-sharing.md`。报告：`docs/reports/node-sharing.md`。
 一句话：一个玩家开着的 llama-server 能被同服别的玩家借走，服务端只维护一张节点表。
 
 复跑命令（Windows + Git Bash，工作目录为仓库根）：
@@ -600,7 +600,7 @@ AI 跑在：本机｜按 V 说话
 
 ## 节点失效切换门禁（Item #66）
 
-工单：`specs/yumoai-node-failover.md`。报告：`REPORT-item66.md`。
+工单：`specs/yumoai-node-failover.md`。报告：`docs/reports/item66-node-failover.md`。
 一句话：借来的节点进程被 kill 时，客户端几秒内换到下一个可用节点，不再干等 60 秒。
 
 ### 做了什么（实现摘要）
@@ -706,7 +706,7 @@ EXPECT: 出现「已下线（连接被重置），换到 手动节点（…）�
 CWD: .
 ```
 
-见 [`REPORT-item66.md`](REPORT-item66.md) 第 3 节完整过程与日志原文。三个场景的实测结论：
+见 [`docs/reports/item66-node-failover.md`](docs/reports/item66-node-failover.md) 第 3 节完整过程与日志原文。三个场景的实测结论：
 
 | 场景 | 判死方式 | 切换耗时 | 结果 |
 |---|---|---|---|
@@ -731,7 +731,7 @@ kill 场景与全灭场景各留了一张截图：`run/screenshots/item66-n15-b-
 ## 合成输入桥接门禁（Item #57）
 
 脚手架（`aiscaffold`）的 `POST /api/input/text` 与 `POST /api/input/tap` 要能打进 yumoai 自己的 AUI 对话面板。
-实现见 [`REPORT-item57.md`](REPORT-item57.md)，证据在 `docs/evidence-item57/`。
+实现见 [`docs/reports/item57-aui-input.md`](docs/reports/item57-aui-input.md)，证据在 `docs/evidence-item57/`。
 
 | # | 检查 | 期望 | 结果 |
 |---|---|---|---|
