@@ -900,7 +900,7 @@ gh run watch <run-id> --exit-status
 | 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 8 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 日志区 24 / `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高 52 ≤ 100；样式表无硬编码 px 字号；计划卡片 `#ya-plan` ≤96 且字号走 token；HUD 宽 320 且底边 CSS/Java 同为 26；两处 `version.txt` 同号 | ✅ 8 条全 PASSED（本轮 + `panelSurfacesAreOpaqueAndStatusStaysBelowPlan` = 第 8 条） |
 | 117-G23 | HUD 面板底边给快捷栏让位 + HUD 缩到 320（真机 `#ya-hud-panel` 读数） | 每组 HUD 宽 320；`bottom ≤ guiHeight-24` 且不与快捷栏带 `y∈[guiHeight-22, guiHeight]` 相交；样式表 `--ya-hud-w: 320px` / `--ya-hud-bottom: 26px`，Java `YumoAiUi.positionHud` 对下边锚点兜到 `HUD_BOTTOM_CLEARANCE_PX = 26`（inline style 优先于样式表，下限必须在代码里兜） | ✅ 静态 1 条（`AuiPageCssTest.hudWidthAndHotbarClearance`）+ 真机 6 组：宽 320、`bottom = guiHeight-26`（262/406/214/838/358/248 六组精确吻合），与快捷栏带恒有 4 px 空隙；面板高 104（vh 864/432）/ 52（vh 384/288/274/240） |
 | 117-G24 | 面板底必须完全不透明 + 日志必须裁剪 + 状态行必须排在卡片之后（`AuiPageCssTest.panelSurfacesAreOpaqueAndStatusStaysBelowPlan`） | ① `.ya-panel` / `.ya-hud-panel` / `.ya-config-panel` 的 `background` 解开 `var()` 后为完全不透明的 `#rgb` / `#rrggbb` / `rgb()` / alpha=1 的 `rgba()`（4/8 位 hex、`transparent`、认不出的颜色一律判红）；② `#ya-log` 有 `overflow-x: hidden` + `overflow-y: auto` + `flex: 1 1 auto` + `min-height: 0`；③ `#ya-plan` / `#ya-status` 为 `flex: 0 0 auto` 且不 `position: absolute|fixed`，`chat-screen.html` 里状态行排在卡片之后 | ✅ 1 条 PASSED；变异自检：把 `.ya-panel` 改回 `rgba(0,0,0,0.55)` → 红，改回 → 绿；把 `.ya-config-panel` 改回 `rgba(0,0,0,0.62)` → 红，改回 → 绿 |
-| 117-G25 | 运行时布局不重叠：每次 `uirects` 的聊天页多打一行 `[yumoai-ai] uistack doc=… planShown=… log=[a..b] plan=[c..d] status=[e..f] input=[g..h] noOverlap=… insidePanel=…`（`YumoAiUiProbe.emitChatStack`，只读已有 rect 做加减，不碰 DOM） | `noOverlap` = 日志底 ≤ 卡片顶 ≤ 卡片底 ≤ 状态行顶 ≤ 状态行底 ≤ 输入行顶；`insidePanel` = 四块都在 `.ya-panel` 内。它钉「布局半」（117-G24 钉「面板底不透」那半，两条合起来才堵住状态行叠字） | ⏳ 代码已合入，真机读数待复拍（本轮 visual 槽被别人占着、可用内存 0.9 GB < 1.2 GB 门槛）；复拍要求：六组 `noOverlap=true insidePanel=true` + 协调方看图确认状态行只剩一条字 |
+| 117-G25 | 运行时布局不重叠：每次 `uirects` 的聊天页多打一行 `[yumoai-ai] uistack doc=… planShown=… log=[a..b] plan=[c..d] status=[e..f] input=[g..h] noOverlap=… insidePanel=…`（`YumoAiUiProbe.emitChatStack`，只读已有 rect 做加减，不碰 DOM） | `noOverlap` = 日志底 ≤ 卡片顶 ≤ 卡片底 ≤ 状态行顶 ≤ 状态行底 ≤ 输入行顶；`insidePanel` = 四块都在 `.ya-panel` 内。它钉「布局半」（117-G24 钉「面板底不透」那半，两条合起来才堵住状态行叠字） | ✅ 真机 6 组（2026-12-07 09:31–09:43）全部 `planShown=true noOverlap=true insidePanel=true`；四块区间 s3 45..126/126..222/226..241/241..267、s2-1536 117..198/198..294/298..313/313..339、s2-854 34..89/89..185/189..204/204..230、s1 333..414/414..510/514..529/529..555、s2-1024 93..174/174..270/274..289/289..315、s2-1280 38..119/119..215/219..234/234..260 |
 
 尺寸契约（GUI px）：chat-screen 360×250（留白 8）、config 320×220（留白 8）、
 chat-hud 宽 320（留白 4、底边 26 让开快捷栏，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
@@ -950,6 +950,9 @@ grep -rn "apricity\|com.anthropic" \
 ② 页面是被 `YumoAiRuntime.extractPages()` 复制到 `run/apricity/yumoai/ai/` 再读的，
 只改了 CSS 而 `src/main/resources/yumoai-ai/pages/version.txt` 没跟着加号，真机读的还是旧副本
 （实测 HUD 宽度停在 380）—— 现在改成逐文件 sha1 比对，并且两处 `version.txt` 必须同号（`AuiPageCssTest` 钉死）。
+③ 内存红线要按「一台客户端自己就吃 1.2–2 GB」来定：`run-all.sh` 原本写 1.2 GB，且是在上一组客户端
+还活着时测的，结果 2026-12-07 09:29 那遍六组全被判「内存不足收手」（跑完 0 组）；改成 0.8 GB 后六组连跑通过。
+另外那遍的 `trap cleanup` 已经把槽 release 掉了，重启前必须重新 `mcgate acquire`。
 
 **窗口尺寸必须写 `run/config/fml.toml` 的 `earlyWindowWidth/earlyWindowHeight`**：
 NeoForge 开发运行时先起早期进度窗（默认 854×480），`DisplayWindow.positionWindow`
