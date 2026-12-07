@@ -72,5 +72,5 @@
 - 记录 80 条封顶，超出挤掉最老的；清空聊天（`clearHistory` → `resetChatState`）时一起清。
 - 计划文字清洗是正则拍平，模型要是写出「用某工具做某事」这种没英文名的中文工具描述，清洗不会动它（只认 snake_case 与固定字段词）。
 
-## 未走 CI 的一条
-本机跑的是同一套 `./gradlew test/build`（无 MC 客户端、不占槽位），CI 结论见 PR。
+## CI
+PR `#12`（分支 `YuMo-233/chat-tool-records`）→ `build` pass 57s，`e2e` skipping（只在 main push 跑）。CI 日志：`Unit tests BUILD SUCCESSFUL in 23s`、`Datagen BUILD SUCCESSFUL in 14s`、`Build jar BUILD SUCCESSFUL in 3s`，三件套全过，跑的是同一套 `./gradlew test/build`（无 MC 客户端、不占槽位）。
