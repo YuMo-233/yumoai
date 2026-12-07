@@ -897,12 +897,21 @@ gh run watch <run-id> --exit-status
 | 117-G19 | `git diff --stat` | 只含 3 html + 2 css + version.txt + 探针/补偿接线 + GATES/报告 | ✅ 3 html + 2 css + `version.txt` + `YumoAiCommands`（`/yumoai uirects`）+ `YumoAiUi` / `YumoAiConfigScreen`（补偿接线）+ 新增 `AuiGuiScale` / `AuiViewportCompensation` / `YumoAiUiProbe` / `AuiGuiScaleTest` + 本表 + 报告 |
 | 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行；**两种视口高度各测一遍** | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位；vh≥400（1536×864@2 的 768×432）HUD 面板 ≈104 高、vh<400（512×288 / 427×240）HUD ≤100 且日志区 24 | ✅ 6 组全部 `stage=READY_PAINT` ×3、`resourceFailures=0`、`[yumoai-ai] viewport … zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全绿：5 档内 zoom=1、6/9/15/20 → 1.2/1.8/3/4、>20 夹 4、单调不减、1 CSS px=1 GUI px、4K 屏公式 | ✅ 6 条全 PASSED |
-| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 7 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 日志区 24 / `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高 52 ≤ 100；样式表无硬编码 px 字号；计划卡片 `#ya-plan` ≤96 且字号走 token；HUD 宽 320 且底边 CSS/Java 同为 26；两处 `version.txt` 同号 | ✅ 7 条全 PASSED |
+| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 8 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 日志区 24 / `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高 52 ≤ 100；样式表无硬编码 px 字号；计划卡片 `#ya-plan` ≤96 且字号走 token；HUD 宽 320 且底边 CSS/Java 同为 26；两处 `version.txt` 同号 | ✅ 8 条全 PASSED（本轮 + `panelSurfacesAreOpaqueAndStatusStaysBelowPlan` = 第 8 条） |
 | 117-G23 | HUD 面板底边给快捷栏让位 + HUD 缩到 320（真机 `#ya-hud-panel` 读数） | 每组 HUD 宽 320；`bottom ≤ guiHeight-24` 且不与快捷栏带 `y∈[guiHeight-22, guiHeight]` 相交；样式表 `--ya-hud-w: 320px` / `--ya-hud-bottom: 26px`，Java `YumoAiUi.positionHud` 对下边锚点兜到 `HUD_BOTTOM_CLEARANCE_PX = 26`（inline style 优先于样式表，下限必须在代码里兜） | ✅ 静态 1 条（`AuiPageCssTest.hudWidthAndHotbarClearance`）+ 真机 6 组：宽 320、`bottom = guiHeight-26`（262/406/214/838/358/248 六组精确吻合），与快捷栏带恒有 4 px 空隙；面板高 104（vh 864/432）/ 52（vh 384/288/274/240） |
+| 117-G24 | 面板底必须完全不透明 + 日志必须裁剪 + 状态行必须排在卡片之后（`AuiPageCssTest.panelSurfacesAreOpaqueAndStatusStaysBelowPlan`） | ① `.ya-panel` / `.ya-hud-panel` / `.ya-config-panel` 的 `background` 解开 `var()` 后为完全不透明的 `#rgb` / `#rrggbb` / `rgb()` / alpha=1 的 `rgba()`（4/8 位 hex、`transparent`、认不出的颜色一律判红）；② `#ya-log` 有 `overflow-x: hidden` + `overflow-y: auto` + `flex: 1 1 auto` + `min-height: 0`；③ `#ya-plan` / `#ya-status` 为 `flex: 0 0 auto` 且不 `position: absolute|fixed`，`chat-screen.html` 里状态行排在卡片之后 | ✅ 1 条 PASSED；变异自检：把 `.ya-panel` 改回 `rgba(0,0,0,0.55)` → 红，改回 → 绿；把 `.ya-config-panel` 改回 `rgba(0,0,0,0.62)` → 红，改回 → 绿 |
+| 117-G25 | 运行时布局不重叠：每次 `uirects` 的聊天页多打一行 `[yumoai-ai] uistack doc=… planShown=… log=[a..b] plan=[c..d] status=[e..f] input=[g..h] noOverlap=… insidePanel=…`（`YumoAiUiProbe.emitChatStack`，只读已有 rect 做加减，不碰 DOM） | `noOverlap` = 日志底 ≤ 卡片顶 ≤ 卡片底 ≤ 状态行顶 ≤ 状态行底 ≤ 输入行顶；`insidePanel` = 四块都在 `.ya-panel` 内。它钉「布局半」（117-G24 钉「面板底不透」那半，两条合起来才堵住状态行叠字） | ⏳ 代码已合入，真机读数待复拍（本轮 visual 槽被别人占着、可用内存 0.9 GB < 1.2 GB 门槛）；复拍要求：六组 `noOverlap=true insidePanel=true` + 协调方看图确认状态行只剩一条字 |
 
 尺寸契约（GUI px）：chat-screen 360×250（留白 8）、config 320×220（留白 8）、
 chat-hud 宽 320（留白 4、底边 26 让开快捷栏，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
 矮视口（CSS 视口高 ≤400，如 512×288、427×240）：HUD 日志区 24（2 行）、面板总高硬上限 100、不出滚动条（`@media (max-height: 400px)`）。
+
+**原版聊天 HUD 是跨界面的邻居，半透明面板会被它透上来**（2026-12-07 复核缺陷）：
+MC 的 `ChatHud` 在任意 `Screen` 打开时照样画在左下角 —— 底边 = GUI 视口高 − 40、每行 9 px（`Font.lineHeight`，不是我们 `--ya-line` 的 11）、往上堆，且随消息条数往上长。
+我们三个面板都在左下角/下半屏，面板底半透明（原先 `.ya-panel` 0.55、`.ya-hud-panel` 0.45、`.ya-config-panel` 0.62）时，
+面板里的字底下就压着原版聊天那几行，实测 3 档 512×288 的状态行与聊天带差 8 个物理行 = 肉眼一条基线的叠字。
+**规律**：面板底必须完全不透明（117-G24）；靠按视口算位置补不掉（聊天带随消息条数变长）。
+面板外仍会看到原版聊天那几行 —— 那是设计层面遗留（要彻底干净只能藏原版聊天或挪面板），未在 item 117 内处理。
 
 
 ```bash

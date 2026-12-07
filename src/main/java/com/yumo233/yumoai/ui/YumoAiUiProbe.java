@@ -129,6 +129,68 @@ final class YumoAiUiProbe {
         dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, PLAN_SELECTORS, ".ya-panel", guiWidth, guiHeight);
+        for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
+            if (doc != null && !doc.isDisposed()) {
+                emitChatStack(doc, YumoAiUi.SCREEN_PATH);
+            }
+        }
+    }
+
+    /**
+     * 聊天页的纵向叠放自检（item 117 复核缺陷的运行时判据，117-G25）。
+     *
+     * <p>为什么要在探针里算这一行：状态行和日志最后一行「叠在一起」的截图肉眼分不清是
+     * 布局真的重叠，还是别的图层透上来的。矩形本身能算清楚——日志底 ≤ 卡片顶 ≤ 卡片底 ≤
+     * 状态行顶 ≤ 状态行底 ≤ 输入行顶，并且四块都在面板里、都在视口里。这一行只做加减法，
+     * 不碰 DOM，门禁 grep {@code noOverlap=true}。</p>
+     */
+    private static void emitChatStack(Document doc, String path) {
+        Element.DOMRect log = rectOf(doc, "#ya-log");
+        Element.DOMRect plan = rectOf(doc, "#ya-plan");
+        Element.DOMRect status = rectOf(doc, "#ya-status");
+        Element.DOMRect input = rectOf(doc, ".ya-input-row");
+        Element.DOMRect outer = rectOf(doc, ".ya-panel");
+        if (log == null || status == null) {
+            YumoAiMod.LOGGER.info(PREFIX + " uistack doc=" + path + " state=incomplete");
+            return;
+        }
+        boolean planShown = plan != null && plan.height > 0.5d;
+        // 卡片没显示时它就是 display:none（高 0），日志直接顶到状态行。
+        double nextTop = planShown ? plan.y : status.y;
+        boolean logFits = log.bottom <= nextTop + 0.5d;
+        boolean planFits = !planShown || plan.bottom <= status.y + 0.5d;
+        boolean statusFits = input == null || status.bottom <= input.y + 0.5d;
+        boolean insidePanel = true;
+        if (outer != null) {
+            boolean topOk = log.y >= outer.y - 0.5d;
+            boolean bottomOk = status.bottom <= outer.bottom + 0.5d
+                    && (input == null || input.bottom <= outer.bottom + 0.5d);
+            insidePanel = topOk && bottomOk;
+        }
+        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                "%s uistack doc=%s planShown=%b log=%s plan=%s status=%s input=%s noOverlap=%b insidePanel=%b",
+                PREFIX,
+                path,
+                planShown,
+                band(log),
+                band(plan),
+                band(status),
+                band(input),
+                logFits && planFits && statusFits,
+                insidePanel));
+    }
+
+    private static Element.DOMRect rectOf(Document doc, String selector) {
+        Element element = doc.querySelector(selector);
+        return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /** 矩形的纵向区间 `[y..bottom]`；拿不到就写 {@code none}。 */
+    private static String band(Element.DOMRect rect) {
+        if (rect == null) {
+            return "none";
+        }
+        return "[" + Math.round(rect.y) + ".." + Math.round(rect.bottom) + "]";
     }
 
     private static void dumpPage(String path, List<String> selectors, String panelSelector,

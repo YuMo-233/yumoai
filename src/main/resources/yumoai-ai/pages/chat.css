@@ -41,6 +41,12 @@ body.ya-config-body {
     --ya-config-w: 320px;
     --ya-config-h: 220px;
     --ya-config-margin: 8px;
+
+    /* 面板实心底色（不透明）。面板底下永远垫着游戏世界，也垫着左下角的
+       原版聊天 HUD —— 面板半透明时原版那两行聊天字会透出来，跟
+       #ya-status 的白字叠在同一条基线上（3 档 512×288 视口实测，见报告）。
+       底必须全不透明，这是唯一不靠视口算数、任何档位都不再糊的修法。 */
+    --ya-surface: #0e1013;
 }
 
 html,
@@ -104,7 +110,7 @@ body.ya-screen {
     flex-direction: column;
     overflow: hidden;
     color: var(--ore-ink);
-    background: rgba(0, 0, 0, 0.55);
+    background: var(--ya-surface);
     border: 2px solid var(--ore-edge);
     box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
                 inset -1px -1px rgba(0, 0, 0, 0.35);
@@ -365,7 +371,7 @@ body.ya-hud {
     flex-direction: column;
     overflow: hidden;
     padding: 3px 5px;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--ya-surface);
     border: 2px solid var(--ore-edge);
     box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
                 inset -1px -1px rgba(0, 0, 0, 0.35);
