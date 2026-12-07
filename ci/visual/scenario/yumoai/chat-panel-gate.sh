@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# 判据：对话面板结构（gate_script = ci/visual/scenario/yumoai/chat-panel-gate.sh）
+#
+# 全部断言读 `/yumoai uirects` 写进客户端日志的实时矩形，**不做像素级断言**：
+# AUI 在 llvmpipe 下（云端只有软件渲染）与真 GPU 的合成结果不一样，观感一律留本机终验。
+# 结构判据只问「元素在不在、有没有尺寸、在不在视口/面板里、两个按钮有没有叠」。
+#
+# 退出码：0 = 全绿；1 = 至少一条硬判据挂（`conclusion=success` 不能当门禁绿，看这里的 verdict）。
+# 软判据（截图非黑比例、面板占屏比例）只打印，不参与 verdict。
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+: "${VB_LIB_DIR:?VB_LIB_DIR 未设置：云端由 reusable workflow 注入，本地跑请指向 mc-ai-scaffold 的 .github/visual 目录}"
+# shellcheck source=/dev/null
+. "$VB_LIB_DIR/lib.sh"
+
+RESULT="${VB_OUT_DIR}/gate-chat-panel.txt"
+CHAT_DOC="doc=yumoai/ai/chat-screen.html"
+LOG="${VB_RUN_LOG:-${VB_OUT_DIR}/client.log}"
+if [ ! -f "$LOG" ] && [ -n "${VB_RUN_DIR:-}" ] && [ -f "${VB_RUN_DIR}/logs/latest.log" ]; then
+    LOG="${VB_RUN_DIR}/logs/latest.log"
+fi
+
+mkdir -p "$VB_OUT_DIR"
+: >"$RESULT"
+VERDICT=0
+
+# 输出同时落盘 + 上 stdout（客户端日志里那份是给 gh run view --log 看的，这份是给 artifact 和报告引用）。
+say() { printf '%s\n' "$*" | tee -a "$RESULT"; }
+ok() { say "PASS  ${1}｜实得=${2}｜期望=${3}"; }
+bad() { say "FAIL  ${1}｜实得=${2}｜期望=${3}"; VERDICT=1; }
+info() { say "INFO  ${1}｜实得=${2}"; }
+soft() { say "SOFT  ${1}｜实得=${2}｜（只记录，不判红）"; }
+eq() { if [ "$2" = "$3" ]; then ok "$1" "$2" "$3"; else bad "$1" "$2" "$3"; fi; }
+# 要求「实得 > 阈值」：num <名字> <实得> <阈值>
+num() {
+    if [ -n "$2" ] && [ "$2" -gt "$3" ] 2>/dev/null; then
+        ok "$1" "$2" "> $3"
+    else
+        bad "$1" "${2:-（空）}" "> $3"
+    fi
+}
+
+say "== 对话面板结构门禁（读探针日志，不读像素）=="
+say "日志：$LOG"
+
+if [ ! -f "$LOG" ]; then
+    bad "客户端日志存在" "缺失" "$LOG"
+    say ""
+    say "verdict=$VERDICT"
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$RESULT" >>"$GITHUB_STEP_SUMMARY"
+    exit "$VERDICT"
+fi
+
+# 客户端日志在云端是 UTF-8；本机 Windows 上 log4j 可能写 GBK，读不出来再按 GBK 解一次。
+log_text() {
+    if iconv -f UTF-8 -t UTF-8 "$LOG" >/dev/null 2>&1; then
+        iconv -f UTF-8 -t UTF-8 "$LOG"
+    else
+        iconv -f GBK -t UTF-8 "$LOG"
+    fi
+}
+LOG_TEXT="$(log_text)"
+
+# 一次 uirects 会依次 dump 五个页面（HUD / SCREEN / CONFIG / PLAN / DETAIL），头部那行
+# `uirects window=` 只在该次 dump 开头打一条。所以「最后一条头部之后」就是最后一次 dump 的全部内容，
+# 里面既有头（window/guiScale/gui），也有各页面的 rect 行。取它，避开早期 dump 与旧状态的残留。
+BLOCK="$(printf '%s\n' "$LOG_TEXT" | awk '/\[yumoai-ai\] uirects window=/{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}')"
+HEADER="$(printf '%s' "$BLOCK" | grep -a 'uirects window=' | tail -1)"
+
+# 取某个选择器在聊天页面上的 rect 行。
+# 两个坑：① 只按 doc= 前缀过滤会串到别的页面；② 只按 `sel=` 整词比会串到
+# `sel=#ya-log .ya-tool` 那一行（复合选择器的第一个词同样是 `sel=#ya-log`）。
+# 所以要求 sel= 后面紧跟 `x=` 或 `state=`，才算是这个选择器自己的那行。
+rect_line() {
+    printf '%s\n' "$BLOCK" | awk -v d="$CHAT_DOC" -v s="sel=$1" '
+        {
+            okdoc = 0
+            for (i = 1; i <= NF; i++) if ($i == d) okdoc = 1
+            for (i = 1; i < NF; i++) {
+                if ($i == s && $(i + 1) ~ /^(x|state)=/) {
+                    if (okdoc) last = $0
+                }
+            }
+        }
+        END { if (last != "") print last }'
+}
+# 从一行里取字段值：field <行> <字段名>
+field() {
+    printf '%s' "$1" | grep -oE "[ ]$2=[^ ]+" | head -1 | cut -d= -f2-
+}
+
+say ""
+say "---- 探针原文（最后一次 uirects 里聊天页面的矩形）----"
+printf '%s\n' "$BLOCK" | grep -a "${CHAT_DOC}" | sed 's/^/    /' | tee -a "$RESULT"
+say ""
+
+# ---------------------------------------------------------------- 1. 探针在场
+if [ -n "$HEADER" ]; then
+    ok "探针块存在" "$HEADER" "至少一条 uirects window="
+else
+    bad "探针块存在" "日志里没有 uirects 行" "至少一条 uirects window="
+fi
+
+WIN="$(printf '%s' "$HEADER" | grep -oE 'window=[0-9]+x[0-9]+' | head -1 | cut -d= -f2)"
+SCALE="$(printf '%s' "$HEADER" | grep -oE 'guiScale=[0-9]+' | head -1 | cut -d= -f2)"
+GUI="$(printf '%s' "$HEADER" | grep -oE ' gui=[0-9]+x[0-9]+' | head -1 | sed 's/^ gui=//')"
+GUI_W="${GUI%%x*}"
+GUI_H="${GUI##*x}"
+
+say ""
+say "---- 环境（探针头实测）----"
+eq "窗口尺寸" "${WIN:-（空）}" "854x480"
+eq "界面缩放" "${SCALE:-（空）}" "2"
+eq "GUI 视口" "${GUI:-（空）}" "427x240"
+say ""
+
+# ---------------------------------------------------------------- 2. 七条选择器 present
+SELS=(".ya-panel" "#ya-log" "#ya-status" ".ya-input-row" "#ya-input" "#ya-send" "#ya-close")
+say "---- 断言 1：七条选择器 state=present ----"
+for sel in "${SELS[@]}"; do
+    line="$(rect_line "$sel")"
+    if [ -z "$line" ]; then
+        bad "选择器 $sel" "无 rect 行" "state=present"
+    else
+        case "$line" in
+            *state=absent*) bad "选择器 $sel" "state=absent" "state=present" ;;
+            *state=no-rect*) bad "选择器 $sel" "state=no-rect" "state=present" ;;
+            *) ok "选择器 $sel" "present" "state=present" ;;
+        esac
+    fi
+done
+say ""
+
+# ---------------------------------------------------------------- 3. 关键元素有尺寸
+SIZED=(".ya-panel" "#ya-log" "#ya-input" "#ya-send" "#ya-close")
+say "---- 断言 2：关键元素宽高 > 0 ----"
+for sel in "${SIZED[@]}"; do
+    line="$(rect_line "$sel")"
+    num "尺寸 $sel（w）" "$(field "$line" w)" 0
+    num "尺寸 $sel（h）" "$(field "$line" h)" 0
+done
+say ""
+
+# ---------------------------------------------------------------- 4. 在视口内、在面板内
+say "---- 断言 3：insideViewport=true，insidePanel=true ----"
+for sel in "${SIZED[@]}"; do
+    line="$(rect_line "$sel")"
+    eq "insideViewport $sel" "$(field "$line" insideViewport)" "true"
+    if [ "$sel" = ".ya-panel" ]; then
+        # 面板自己就是参照系，探针对它恒写 n/a；这里只把原文记下来，不当失败。
+        info "insidePanel .ya-panel（自身为参照系）" "$(field "$line" insidePanel)（期望 n/a）"
+    else
+        eq "insidePanel $sel" "$(field "$line" insidePanel)" "true"
+    fi
+done
+say ""
+
+# ---------------------------------------------------------------- 5. 面板完整落在 GUI 画面内
+say "---- 断言 4：面板矩形完整落在 GUI 画面内 ----"
+pline="$(rect_line ".ya-panel")"
+px="$(field "$pline" x)"
+py="$(field "$pline" y)"
+pr="$(field "$pline" right)"
+pb="$(field "$pline" bottom)"
+say "    面板 rect：x=${px:-?} y=${py:-?} right=${pr:-?} bottom=${pb:-?}，GUI=${GUI:-?}"
+if [ -n "$GUI_W" ] && [ -n "$px" ] && [ "$px" -eq "$px" ] 2>/dev/null \
+        && [ "$px" -ge 0 ] && [ "$py" -ge 0 ] \
+        && [ "$pr" -le "$GUI_W" ] && [ "$pb" -le "$GUI_H" ]; then
+    ok "面板在 GUI 画面内" "x=$px y=$py right=$pr bottom=$pb ∈ [0,0]-[$GUI_W,$GUI_H]" "整条 rect 不出界"
+else
+    bad "面板在 GUI 画面内" "x=${px:-?} y=${py:-?} right=${pr:-?} bottom=${pb:-?}" "0<=x,y 且 right<=$GUI_W、bottom<=$GUI_H"
+fi
+say ""
+
+# ---------------------------------------------------------------- 6. 发送与关闭不重叠
+say "---- 断言 5：#ya-send 与 #ya-close 互不重叠 ----"
+sline="$(rect_line "#ya-send")"
+cline="$(rect_line "#ya-close")"
+sx="$(field "$sline" x)"; sy="$(field "$sline" y)"; sw="$(field "$sline" w)"; sh="$(field "$sline" h)"
+cx="$(field "$cline" x)"; cy="$(field "$cline" y)"; cw="$(field "$cline" w)"; ch="$(field "$cline" h)"
+say "    #ya-send rect：x=${sx:-?} y=${sy:-?} w=${sw:-?} h=${sh:-?}"
+say "    #ya-close rect：x=${cx:-?} y=${cy:-?} w=${cw:-?} h=${ch:-?}"
+if [ -n "$sx" ] && [ -n "$cx" ] \
+        && [ "$((sx + sw))" -gt "$cx" ] && [ "$((cx + cw))" -gt "$sx" ] \
+        && [ "$((sy + sh))" -gt "$cy" ] && [ "$((cy + ch))" -gt "$sy" ]; then
+    bad "send/close 不重叠" "两个矩形相交" "并集不交叠"
+else
+    ok "send/close 不重叠" "x 区间 [$sx,$((sx + sw))] vs [$cx,$((cx + cw))]" "并集不交叠"
+fi
+say ""
+
+# ---------------------------------------------------------------- 软判据（只记录）
+say "---- 软判据（只记录，不改 verdict）----"
+STATS="${VB_OUT_DIR}/png-stats.txt"
+if [ -f "$STATS" ]; then
+    nb="$(grep -a 'chat-panel.png' "$STATS" | sed -n 's/.*nonblack=\([0-9.]*\).*/\1/p' | head -1)"
+    soft "截图非黑比例 nonblack_ratio" "${nb:-（统计里没有 chat-panel.png）}"
+else
+    soft "截图非黑比例 nonblack_ratio" "没有 png-stats.txt"
+fi
+pw="$(field "$pline" w)"
+ph="$(field "$pline" h)"
+if [ -n "$pw" ] && [ -n "$GUI_W" ] && [ "$pw" -gt 0 ] 2>/dev/null && [ "$((GUI_W * GUI_H))" -gt 0 ] 2>/dev/null; then
+    pct="$(awk -v a="$pw" -v b="$ph" -v w="$GUI_W" -v h="$GUI_H" 'BEGIN{printf "%.1f%%", 100.0*a*b/(w*h)}')"
+    soft "面板占屏比例" "$pct（${pw}x${ph} / ${GUI_W}x${GUI_H}）"
+else
+    soft "面板占屏比例" "面板 rect 读不到"
+fi
+say ""
+
+# ---------------------------------------------------------------- 判红时贴上下文
+if [ "$VERDICT" -ne 0 ]; then
+    say "==== 判红，附客户端日志尾部 40 行（找 uirects / 界面 / 异常）===="
+    printf '%s\n' "$LOG_TEXT" | tail -40 | sed 's/^/    /' | tee -a "$RESULT"
+    say ""
+fi
+
+say "verdict=$VERDICT"
+[ -n "${GITHUB_STEP_SUMMARY:-}" ] && cat "$RESULT" >>"$GITHUB_STEP_SUMMARY"
+exit "$VERDICT"
