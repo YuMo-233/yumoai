@@ -84,6 +84,8 @@ public final class YumoAiConfigScreen extends ApricityScreen {
         if (doc == null) {
             return;
         }
+        // 页面是 mode=gui：5 档以上给文档补 zoom（见 AuiGuiScale）。
+        AuiViewportCompensation.applyTo(doc, YumoAiUi.CONFIG_PATH);
         if (boundDoc == doc) {
             fillForm(doc);
             return;

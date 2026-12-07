@@ -775,36 +775,76 @@ public final class YumoAiRuntime {
         String jarVersion = readTextResource(PAGES_RES_PREFIX + VERSION_FILE);
         String localVersion = readTextFile(dest.resolve(VERSION_FILE));
 
-        boolean needCopy = false;
-        if (jarVersion != null && !jarVersion.equals(localVersion)) {
-            needCopy = true;
-        }
+        // 判据要「逐文件内容 sha1」为主、version.txt 为辅：只比版本号不够，
+        // 上一轮真机就是 pages/version.txt 忘了跟着改（停在 8），
+        // 于是 run/apricity/yumoai/ai/ 里的旧 CSS 一直没被覆盖，HUD 宽度实测还是 380。
+        int changed = 0;
         for (String name : PAGE_FILES) {
-            if (!Files.isRegularFile(dest.resolve(name))) {
-                needCopy = true;
-                break;
-            }
+            changed += syncResource(PAGES_RES_PREFIX + name, dest.resolve(name));
         }
-        if (!needCopy) {
-            return false;
-        }
-
-        int copied = 0;
-        for (String name : PAGE_FILES) {
-            copied += copyResource(PAGES_RES_PREFIX + name, dest.resolve(name));
-        }
-        if (jarVersion != null) {
-            copied += copyResource(PAGES_RES_PREFIX + VERSION_FILE, dest.resolve(VERSION_FILE));
-        } else {
+        if (jarVersion == null) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] jar 内没有 {}，页面资源可能不完整（本分支未包含页面文件时属正常）",
                     PAGES_RES_PREFIX + VERSION_FILE);
+        } else if (changed > 0 || !jarVersion.equals(localVersion)) {
+            changed += syncResource(PAGES_RES_PREFIX + VERSION_FILE, dest.resolve(VERSION_FILE));
         }
-        if (copied == 0) {
-            YumoAiMod.LOGGER.warn("[yumoai-ai] jar 内没有页面资源，AI 小窗的页面需要手动放到 {}", dest.toAbsolutePath());
+        if (changed == 0) {
             return false;
         }
-        YumoAiMod.LOGGER.info("[yumoai-ai] 已同步 {} 个页面文件到 {}", copied, dest.toAbsolutePath());
+        YumoAiMod.LOGGER.info("[yumoai-ai] 已同步 {} 个页面文件到 {}（jar version={}，本地 version={}）",
+                changed, dest.toAbsolutePath(), jarVersion, localVersion);
         return true;
+    }
+
+    /**
+     * 只在内容不同才覆盖：返回 1 表示这次真的写了。
+     *
+     * <p>用 sha1 比较（页面文件最大几 KB，成本可忽略），这样改了 CSS / HTML 但漏改
+     * {@code version.txt} 的分支也能自愈，不会出现「改了样式真机却还读旧副本」。</p>
+     */
+    private static int syncResource(String resource, Path target) {
+        try {
+            byte[] want = readResourceBytes(resource);
+            if (want == null) {
+                return 0;
+            }
+            if (Files.isRegularFile(target)
+                    && sha1(Files.readAllBytes(target)) == sha1(want)
+                    && Files.size(target) == want.length) {
+                return 0;
+            }
+            return copyResource(resource, target);
+        } catch (IOException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 同步 {} 失败：{}", resource, e.toString());
+            return 0;
+        }
+    }
+
+    private static byte[] readResourceBytes(String resource) {
+        try (InputStream in = YumoAiRuntime.class.getClassLoader().getResourceAsStream(resource)) {
+            if (in == null) {
+                return null;
+            }
+            return in.readAllBytes();
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private static String sha1(byte[] bytes) {
+        try {
+            return toHex(java.security.MessageDigest.getInstance("SHA-1").digest(bytes));
+        } catch (Exception e) {
+            return Integer.toHexString(bytes.hashCode());
+        }
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     private static int copyResource(String resource, Path target) {

@@ -13,11 +13,13 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.NodeKey;
+import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.EnginePaths;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -45,6 +47,8 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
  * /yumoai hud pos &lt;锚点&gt; &lt;x&gt; &lt;y&gt;
  * /yumoai config
  * /yumoai hardware
+ * /yumoai uirects
+ * /yumoai plandemo
  * </pre>
  */
 public final class YumoAiCommands {
@@ -81,6 +85,10 @@ public final class YumoAiCommands {
                                                         .executes(YumoAiCommands::hudPos))))))
                 .then(Commands.literal("config").executes(YumoAiCommands::config))
                 .then(Commands.literal("hardware").executes(YumoAiCommands::hardware))
+                // 只读探针：把三个页面的视口 / 元素矩形写进客户端日志（界面缩放门禁取证用）。
+                .then(Commands.literal("uirects").executes(YumoAiCommands::uirects))
+                // 取证用：塞一份固定计划再开聊天面板，让 #ya-plan 能被截图 / 量矩形。
+                .then(Commands.literal("plandemo").executes(YumoAiCommands::planDemo))
                 .then(Commands.literal("node").executes(YumoAiCommands::node));
 
         event.getDispatcher().register(root);
@@ -159,6 +167,7 @@ public final class YumoAiCommands {
     // ------------------------------------------------------------------ HUD
 
     private static int hudOnOff(CommandContext<CommandSourceStack> ctx, boolean visible) {
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai hud {} 收到", visible ? "on" : "off");
         YumoAiConfig.setHudEnabled(visible);
         YumoAiUi.setHudVisible(visible);
         YumoAiUi.applyHudConfig();
@@ -286,8 +295,52 @@ public final class YumoAiCommands {
     // ------------------------------------------------------------------ 设置页
 
     private static int config(CommandContext<CommandSourceStack> ctx) {
+        // 指令通道取证要靠这行：日志里有没有它，决定「指令到底进没进来」。
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai config 收到");
         YumoAiUi.openConfig();
         return 1;
+    }
+
+    // ------------------------------------------------------------------ 界面探针
+
+    /** 只读：三个 AUI 页面的视口 / 元素矩形写进客户端日志，给界面缩放门禁取证。 */
+    private static int uirects(CommandContext<CommandSourceStack> ctx) {
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai uirects 收到");
+        YumoAiUi.dumpUiRects();
+        return tell(ctx, "视口/矩形已写进客户端日志（搜 uirects）。");
+    }
+
+    /**
+     * 塞一份固定计划再打开聊天面板。
+     *
+     * <p>{@code #ya-plan} 平时要模型真的调 {@code submit_plan} 才出现，
+     * 真机取证（界面缩放门禁）需要「有计划的聊天页」这张截图，
+     * 所以留一条不需要引擎、不需要聊天的入口。只影响本机显示，
+     * 玩家点「就这么干」走的是同一个确认链路。</p>
+     */
+    private static int planDemo(CommandContext<CommandSourceStack> ctx) {
+        // 顺序要紧：先开面板再塞计划。反过来的话 showPlan() 里那次 renderChatNow()
+        // 碰上「文档还没建」是空转，卡片要等下一次重绘才出现，取证时量到的是 0×0。
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai plandemo 收到");
+        YumoAiUi.openChat();
+        YumoAiUi.showPlan(demoPlan());
+        YumoAiUi.dumpUiRects();
+        return tell(ctx, "塞了一份示例计划，聊天面板开着，矩形已写日志（搜 uirects）。");
+    }
+
+    /** 一份够长的示例计划：摘要一行 + 6 步 + 风险一行，能把卡片内容撑满再量尺寸。 */
+    private static AiPlan demoPlan() {
+        AiPlan plan = new AiPlan();
+        plan.summary = "把这块地改成自动浇水：挖沟、铺管道、接阀门、再接水源。";
+        plan.steps = new ArrayList<>();
+        plan.steps.add(new AiPlan.Step("挖主沟", "从水源往东挖一条两格深的沟，长度先量一遍。"));
+        plan.steps.add(new AiPlan.Step("铺管道", "沟底铺主管道，接口要缠麻丝再拧死。"));
+        plan.steps.add(new AiPlan.Step("接阀门", "每六格装一个阀门，方便之后分区。"));
+        plan.steps.add(new AiPlan.Step("接水源", "把末端接回水井，注意留一格检修口。"));
+        plan.steps.add(new AiPlan.Step("回填压实", "回填土分层夯实，别把管道压扁。"));
+        plan.steps.add(new AiPlan.Step("试水验收", "开阀走一遍，看有没有渗漏点。"));
+        plan.risk = "试水阶段地面会湿，先跟同队的说一声再开。";
+        return plan;
     }
 
     // ------------------------------------------------------------------ 小工具

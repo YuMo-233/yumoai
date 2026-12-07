@@ -60,6 +60,16 @@ public final class YumoAiUi {
     /** 设置页页面逻辑路径。 */
     public static final String CONFIG_PATH = "yumoai/ai/config.html";
 
+    /**
+     * HUD 贴下边时离视口底最少留多少 GUI px：快捷栏 22 高 + 4 留白。
+     *
+     * <p>快捷栏在视口底部居中（3 档实测 gui y=266..288、x=165..347，视口 512×288），
+     * 配置里的 {@code hudOffsetY} 默认只有 10，会让面板底边压在快捷栏上；这里兜住下限。
+     * 样式表里的 {@code --ya-hud-bottom} 也是 26，但 Java 写的 inline style 优先级更高，
+     * 所以真正的下限在 {@link #positionHud()} 里。</p>
+     */
+    static final int HUD_BOTTOM_CLEARANCE_PX = 26;
+
     /** HUD 只显示最近这么多条。 */
     private static final int HUD_LINES = 6;
     /** HUD 刷新节流：每隔这么多 tick 更新一次（20 tick = 1 秒）。 */
@@ -147,6 +157,14 @@ public final class YumoAiUi {
         if (mc == null) {
             return;
         }
+
+        // AUI 文档的档位补偿：页面是 mode=gui，AUI 自己把文档档位封顶在 5 档，
+        // 实际档位更高时得给文档补一个 zoom（见 AuiGuiScale）。创建 / 重载 / 玩家改界面缩放
+        // 三种时机都靠这一句收口，zoom 没变时不会被重新布局。
+        AuiViewportCompensation.tick(mc);
+
+        // 只读探针的自动模式（同理：环境变量 / -D / run/ 下的开关文件），默认关，不产生日志。
+        YumoAiUiProbe.tickAuto();
 
         // 页面资源必须先落到 gameDir 下并让 AUI 重扫一遍，后面建 HUD / 开面板才有页面可读。
         // 放在第一次 tick 做：模组构造期 Minecraft.getInstance() 还不一定有 gameDir。
@@ -577,6 +595,8 @@ public final class YumoAiUi {
             hudFailedOnce = false;
             hudKey = "";
             hudHintKey = "";
+            // 页面是 mode=gui：5 档以上给文档补 zoom，建完立刻设，别等下一 tick。
+            AuiViewportCompensation.applyTo(created, HUD_PATH);
             hudBornAtNs = System.nanoTime();
             hudRefreshGenerationAtCreate = created.getRefreshGeneration();
             hudGenerationSeen = hudRefreshGenerationAtCreate;
@@ -654,7 +674,11 @@ public final class YumoAiUi {
             return;
         }
         int x = YumoAiConfig.hudOffsetX();
-        int y = YumoAiConfig.hudOffsetY();
+        // 下边锚点的 offsetY 不能小于快捷栏高度，否则面板会被快捷栏压住。
+        int y = switch (YumoAiConfig.hudAnchor()) {
+            case BOTTOM_LEFT, BOTTOM_RIGHT -> Math.max(YumoAiConfig.hudOffsetY(), HUD_BOTTOM_CLEARANCE_PX);
+            case TOP_LEFT, TOP_RIGHT -> YumoAiConfig.hudOffsetY();
+        };
         String px = "px;";
         String anchor = switch (YumoAiConfig.hudAnchor()) {
             case TOP_LEFT -> "left:" + x + px + "top:" + y + px + "right:auto;bottom:auto;";
@@ -780,6 +804,8 @@ public final class YumoAiUi {
         if (doc == null) {
             return;
         }
+        // 页面是 mode=gui：5 档以上给文档补 zoom（resize 会重跑 init，这里顺带兜重载）。
+        AuiViewportCompensation.applyTo(doc, SCREEN_PATH);
         if (boundChatDoc == doc) {
             renderChat(doc);
             focusPending = true;
@@ -1085,5 +1111,15 @@ public final class YumoAiUi {
     /** 让外部的 {@link Event} 监听器也能拿到当前 chat 文档（配置页之类会用）。 */
     static Document currentChatDocument() {
         return chatDoc();
+    }
+
+    /**
+     * 只读探针：把 HUD / 聊天 / 设置三个页面的视口尺寸和关键元素矩形写进客户端日志。
+     *
+     * <p>入口是 {@code /yumoai uirects}，给界面缩放门禁（item 117 / G16、G17）取证用；
+     * 不写屏幕、不改 DOM，截图和探针可以随便穿插跑。</p>
+     */
+    public static void dumpUiRects() {
+        YumoAiUiProbe.dump();
     }
 }
