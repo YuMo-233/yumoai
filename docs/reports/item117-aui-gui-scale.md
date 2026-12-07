@@ -179,59 +179,72 @@ HUD 面板   x=10  y=226  w=380  h=52  bottom=278
    判定；另有自动模式（`YUMOAI_DEBUG_UIRECTS=1`、`-Dyumoai.debugUirects=true` 或 `run/yumoai-debug-uirects.on`），
    每 40 tick 打一份。
 6. **矮视口 HUD**：`@media (max-height: 400px)` 把 HUD 压到 2 行 + 总高 ≤100（详见下一节）。
-7. **文档**：`GATES.md` 新增 117-G13…117-G21；本报告。
+7. **页面副本同步**：`YumoAiRuntime.extractPages()` 从「只比 `pages/version.txt`」改成
+   **逐文件 sha1 比对**（`syncResource`：内容相同就跳过，不同才覆盖），日志打
+   `已同步 N 个页面文件到 …（jar version=…，本地 version=…）`。两个 `version.txt` 同步到 10，
+   新增测试 `pageVersionFilesAgree` 钉住两者同号 —— 上一轮真机白拍就是栽在这（详见「真机读数」末尾）。
+8. **文档**：`GATES.md` 新增 117-G13…117-G23；本报告。
 
 ## 门禁读数
 
-| # | 命令 | 实际读数 |
+| # | 命令 | 实际读数（2026-12-07 07:39–07:58 复跑） |
 |---|---|---|
-| 117-G13 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL` |
-| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | 合入 main（`f997189`）后 `tests=137 failures=0 errors=0 skipped=4`（main 带进 25 条，本支 +11：`AuiGuiScaleTest` 6 + `AuiPageCssTest` 5） |
+| 117-G13 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL`（3s） |
+| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | `tests=139 failures=0 errors=0 skipped=4`（main 基线 101，本支 +12 → 本轮又 +1 条版本一致性测试，共 +13：`AuiGuiScaleTest` 6 + `AuiPageCssTest` 7） |
 | 117-G15 | 三页 `mode=gui` + 全仓 `mode=browser` | ✅ 均 `mode=gui`；`mode=browser` 0 命中 |
-| 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | ✅ 6/6 组探针 `viewport` 与 GUI 尺寸逐像素相等、`sizeOk=true`（见下方读数表） |
-| 117-G17 | 同上 rect 越界判定 | ✅ 6 组各 40 个 rect，`insideViewport=false` / `insidePanel=false` **0 个**（未出现的计划卡片 5 个元素记 `hidden`，见下方说明） |
-| 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | ✅ 30 张（6 组 × `hud/chat/config/plan/after`）；其中 config 与 plan 两张拍的是「界面没开」，见下方缺口说明 |
-| 117-G19 | `git diff --stat` | 3 html + 2 css + `version.txt`（7→8）+ 补偿 / 探针 / 命令接线 + 新增 3 类 + `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 5 条 + GATES/报告 |
-| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；**两种视口高度各测一遍** | ✅ 6 组全部 `stage=READY_PAINT` ×3（hud / chat / 每个界面各一次）、`status=ready` 或 `ready-no-paint`、`resourceFailures=0`；`[yumoai-ai] viewport` 6 组全部 `zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
-| 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全 PASSED；5 档内 zoom=1、6/9/15/20→1.2/1.8/3/4、>20 夹 4、单调、1 CSS px=1 GUI px、4K 屏公式 |
-| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 5 条全绿：三页 mode=gui；`@media (max-height: 400px)` 存在且日志区 24 / 面板封顶 100 / 不出滚动条 / 写在基础 token 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号；计划卡片高 ≤96 且字号走 token |
+| 117-G16 | `/yumoai uirects`：视口 vs `getGuiScaledWidth/Height` | ✅ 6/6 组 `viewport` 与 GUI 尺寸逐像素相等、`sizeOk=true`（读数表在下面） |
+| 117-G17 | 同上 rect 越界判定 | ✅ 6 组各 40 个 rect，`insideViewport=false` / `insidePanel=false` **0 个**；`#ya-plan` 等 5 个元素这轮不再是 0×0（见 G18） |
+| 117-G18 | `mcadb shot` ≥10 张，覆盖 6 组 | ✅ **30 张，全部是这一轮重拍**（6 组 × `hud/chat/config/plan/after`，文件时间 07:40–07:52）；`*-config.png`、`*-plan.png` 这次是真开着的界面 |
+| 117-G19 | `git diff --stat` | 3 html + 2 css + 两处 `version.txt` + 补偿 / 探针 / 命令接线 / 页面解压同步 + 新增 3 类 + 测试 13 条 + GATES/报告 |
+| 117-G20 | 日志 `stage=READY_PAINT` + `[yumoai-ai] viewport`；两种视口高度各测一遍 | ✅ 6 组全部 `stage=READY_PAINT` ×5（hud / chat / config / 计划卡片各触发一次）、`status=ready` 或 `ready-no-paint`、`resourceFailures=0`；`[yumoai-ai] viewport` 6 组全部 `zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
+| 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全 PASSED：5 档内 zoom=1、6/9/15/20→1.2/1.8/3/4、>20 夹 4、单调、1 CSS px=1 GUI px、4K 屏公式 |
+| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | **7 条**全绿：三页 mode=gui；`@media (max-height: 400px)` 存在且日志区 24 / 面板封顶 100 / 不出滚动条 / 写在基础 token 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号；计划卡片高 ≤96 且字号走 token；HUD 宽 320 / 底边 26 与 Java 常量一致；两处 `version.txt` 同号 |
+| 117-G23 | 真机 `#ya-hud-panel` 矩形 vs 快捷栏带 | ✅ 6/6 组 `面板 bottom = guiHeight - 26`、`≤ guiHeight-24`、且不与快捷栏带 `y ∈ [guiHeight-22, guiHeight]` 相交（读数表在下面） |
 
-### 真机读数（2026-12-07 06:18–06:27，6 组全部跑完）
+### 真机读数（2026-12-07 07:40–07:52，6 组全部重跑）
 
-本机物理屏 1280×720，窗口尺寸靠 `run/config/fml.toml` 的 `earlyWindowWidth/Height` 钉住（见下方
-「为什么只改 `options.txt` 不够」）。每组 `<tag>` = `s<档位>-<窗口宽>x<窗口高>`。
+本机物理屏 1280×720，窗口尺寸靠 `run/config/fml.toml` 的 `earlyWindowWidth/Height` 钉住（见「真机取证计划」里的根因）。
+每组 `<tag>` = `s<档位>-<窗口宽>x<窗口高>`。**这一轮是改了 HUD 宽 320 / 底边 26 之后、页面副本也真的换新之后拍的全部 6 组，上一轮（06:18–06:27）的读数已作废。**
 
-| 组 | 窗口 | 档位 | 探针视口（= GUI 尺寸） | `sizeOk` | HUD 面板高 | 越界 rect |
-|---|---|---|---|---|---|---|
-| `s3-1536x864` | 1536×864 | 3 | 512×288 | true | 52 css px | 0 |
-| `s2-1536x864` | 1536×864 | 2 | 768×432 | true | 104 css px | 0 |
-| `s2-854x480` | 854×480 | 2 | 427×240 | true | 52 css px | 0 |
-| `s1-1536x864` | 1536×864 | 1 | 1536×864 | true | 104 css px | 0 |
-| `s2-1024x768` | 1024×768 | 2 | 512×384 | true | 52 css px | 0 |
-| `s2-1280x548` | 1280×548 | 2 | 640×274 | true | 52 css px | 0 |
+| 组 | 窗口 | 档位 | 探针视口（= GUI 尺寸） | `sizeOk` | HUD `w×h` | HUD `bottom` | `guiHeight-26` | 越界 rect |
+|---|---|---|---|---|---|---|---|---|
+| `s3-1536x864` | 1536×864 | 3 | 512×288 | true | 320×52 | 262 | 262 | 0 |
+| `s2-1536x864` | 1536×864 | 2 | 768×432 | true | 320×104 | 406 | 406 | 0 |
+| `s2-854x480` | 854×480 | 2 | 427×240 | true | 320×52 | 214 | 214 | 0 |
+| `s1-1536x864` | 1536×864 | 1 | 1536×864 | true | 320×104 | 838 | 838 | 0 |
+| `s2-1024x768` | 1024×768 | 2 | 512×384 | true | 320×52 | 358 | 358 | 0 |
+| `s2-1280x548` | 1280×548 | 2 | 640×274 | true | 320×52 | 248 | 248 | 0 |
 
-* 视口：所有组都是「探针读到的 `viewport` == `mcadb status` 的 `width/height` == 窗口像素 ÷ 档位」，
-  换算零误差，`AuiViewportCompensation` 一次都没触发 zoom ≠ 1（`zoom=1.00`，`physical` 恒等于档位）。
-* HUD 收高按阈值分档：视口高 864 / 432 → 全量 104 css px；384 / 288 / 274 / 240 → 52 css px，
-  全部 ≤100，与 `@media (max-height: 400px)` 的预期一致（432 > 400 走全量，384 及以下走紧凑）。
-* 矩形：每组 40 个元素，`insideViewport` / `insidePanel` 无一个 false；面板自身 `insidePanel=n/a`。
-* 计划卡片的 5 个元素（`#ya-plan`、`-summary`、`-steps`、两个按钮）在日志里是 0×0 —— 它们是
-  `display:none`（没有计划时不占位），不算越界，`analyze.py` 把它们单独记成 `hidden`。
+* **117-G16 / G20**：探针 `viewport` == `mcadb status` 的 `width/height` == 窗口像素 ÷ 档位，六组零误差；
+  `[yumoai-ai] viewport` 六组全是 `zoom=1.00`、`physical=<档位>`（1/2/3），补偿逻辑一次都没动过。
+* **117-G23（HUD 让位）**：六组 `bottom` 都精确等于 `guiHeight - 26`，快捷栏带从 `guiHeight-22` 起算，
+  所以面板底边与快捷栏之间恒有 4 GUI px 空隙；宽度六组都是 320（原版聊天框宽），比改前的 380 少 60。
+* **矮视口 HUD 收高**：视口高 864 / 432 → 全量 104 css px；384 / 288 / 274 / 240 → 52 css px，全部 ≤100，
+  与 `@media (max-height: 400px)` 的预期一致（432 > 400 仍是全量，384 及以下走紧凑）。
+* **117-G17**：每组 40 个元素，`insideViewport` / `insidePanel` 无一个 false。
+* **config 页**（原先的缺口已补齐）：六组日志每组 `path=yumoai/ai/config.html` 出现 20 次 `[AUI Open]`，
+  `CONFIG_SELECTORS` 的 rect 行 30–35 条，全部 `insideViewport=true`；`*-config.png` 六张都是真开着的设置页。
+* **计划卡片**：`/yumoai plandemo` 六组都生效，`#ya-plan` 稳定 `340×96`、`#ya-plan-steps` `326×38`、
+  `#ya-log` 55–81 高（`#ya-log` 在 427×240 那组降到 55，其余 81），全部 `insideViewport=true`、`insidePanel=true`；
+  `*-plan.png` 六张都有卡片。
+* **指令通道**：每组 `commands.log` 里 `ping / hud on / uirects×3 / config / plandemo` 全部
+  `{"ok": true, "executed": "client"}`、`exit=0`（原文见 `docs/debug_shots/ui-scale/s3-1536x864-commands.log`）。
 
-**缺口（如实记录）**：这一轮 `/api/clientcommand` 打过去的 `/yumoai hud on` / `config` /
-`plandemo` 都没生效 —— 日志里只有 `chat-hud.html` 和 `chat-screen.html` 两个页面被创建过，
-没有任何 `config.html` 的 `[AUI Open]` 记录，所以 `*-config.png` 与 `*-plan.png` 拍的是
-「界面没开」，`#ya-plan` 也没量到非零尺寸。取证脚本当时把 `mcadb` 的返回都 `>/dev/null`
-吞了，具体是 `unknown_command` 还是 HTTP 层没通，这一轮无法判定。
-已补的对策（本分支）：
+#### 上一轮为什么全白拍：两个真根因（都在这一轮修掉）
 
-1. `run-matrix.sh` 进世界后先打一条 `/aiscaffoldclient ping` 做**指令通道预检**，
-   返回里没有 `"ok":true` 就直接 `exit 3` 判这组无效，不再拍没用的图；
-2. 其余 `mcadb` 调用不再吞输出；
-3. `/yumoai plandemo` 改成「先开面板、再塞计划」（原来反着来，`showPlan()` 里那次重绘
-   撞上文档还没建是空转）；探针选择器 `#ya-plan-actions` 改成 `.ya-plan-actions`（html 里是 class）。
-
-客户端指令通道一通，补跑一组 `s3-1536x864` 就能把 config / plan 两张图补齐，其余读数和门禁不受影响。
+1. **Git Bash 的 MSYS 路径转换**把以 `/` 开头的参数改写成 Windows 路径：
+   `mcadb command "/yumoai config"` 实际发到客户端的是 `C:/Program Files/Git/yumoai config`，
+   客户端回 `{"ok": false, "error": "unknown_command"}`。（对照实验：去掉斜杠的
+   `command "yumoai status"` 直接 `ok:true`；`MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'` 下带斜杠也 `ok:true`。）
+   修法：取证脚本顶部 `export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'`。
+   顺带修了脚本里 `"ok":true` 的匹配——`mcadb` 返回是 PowerShell 缩进序列化（`"ok":  true` 中间有空格），
+   硬匹配会把成功的调用判成失败（`grep -Eq '"ok":[[:space:]]*true'`）。
+2. **页面副本的版本闸门比的是 `pages/version.txt`，而我只改过顶层 `yumoai-ai/version.txt`**：
+   `YumoAiRuntime.extractPages()` 读的是 `yumoai-ai/pages/version.txt`，它一直停在 8，
+   于是 `run/apricity/yumoai/ai/` 里的旧 CSS 从没被覆盖，真机量到的 HUD 宽度还是 380。
+   修法：`extractPages()` 改成**逐文件 sha1 比对**（`syncResource`），内容不同才覆盖，版本号只作为日志信息；
+   两个 `version.txt` 都同步到 10，并加测试 `pageVersionFilesAgree` 钉住两者同号。
+   教训：改样式只看 `./gradlew` 绿没用，**页面是被复制到游戏目录再读的**，复制闸门写错等于没改。
 
 ## 真机取证计划
 
@@ -304,13 +317,19 @@ HUD 面板   x=10  y=226  w=380  h=52  bottom=278
 1. **4 档以上没有真机验证**：本机 1536×864 被 MC 夹在 3 档，854×480 最多 2 档；
    6/7/9/15/20 档只有纯函数单测 + 公式核对。
 2. 补偿上限 4.0（对应 20 档），20 档以上 1 CSS px 会小于 1 GUI px，页面比原版略小 —— 刻意不给 zoom 无限涨。
-3. 9px 字号下按钮文字若在实机上被挤，需要单独调 `.button` 的 padding，不动字号（等真机读数）。
+3. 9px 字号下按钮文字若在实机上被挤，需要单独调 `.button` 的 padding，不动字号。
+   这一轮六组截图都存着，肉眼判断交给主人。
 4. 页面视觉（颜色、字重）没改，只改尺寸、字号与溢出策略；视觉回归靠截图存档。
-5. **计划卡片还没有非零尺寸的真机读数**：这一轮 `/yumoai plandemo` 因为客户端指令通道没生效
-   没把卡片叫出来（见「缺口」），所以 `#ya-plan` 的 96 高上限仍只有声明级算术 + 单测
-   （`planCardFollowsCompactContract`）。`plandemo` 的调用顺序和探针选择器已修，补跑一组就能补上。
-6. 矮视口 HUD 的 100 px 上限已真机验证：视口高 432 时面板 104 css px（全量 6 行），
+5. **计划卡片已有真机读数**（原缺口已补）：六组 `#ya-plan` 稳定 `340×96`、`#ya-plan-steps` `326×38`，
+   全部 `insideViewport` / `insidePanel` 为 true；`#ya-log` 在最小视口（427×240）降到 55 高，
+   仍能显示 3 行多历史 —— 96 的上限用满了但没有把对话压没。
+6. 矮视口 HUD 的 100 px 上限已真机验证：视口高 432 时面板 104 css px（全量 6 行，>400 不走紧凑），
    384 / 288 / 274 / 240 时统一 52 css px，全部 ≤100。
-7. **真机取证的客户端指令通道这一轮没通**：`/api/clientcommand` 发过去的 `/yumoai config`
-   等没有生效，于是 config 页与计划卡片两张截图是空的。脚本已加 `/aiscaffoldclient ping`
-   预检，通道不通就判该组无效；G16/G17/G20/G22 的读数是真机实测，不受影响。
+7. **真机取证依赖客户端的 `/api/clientcommand`**：本轮通道是通的（每组 `commands.log` 全部 `ok:true`），
+   但两个坑要记住 —— Git Bash 会把 `/` 开头的参数转成 Windows 路径（脚本必须
+   `export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'`），`mcadb` 返回是 PowerShell 缩进 JSON
+   （`"ok":  true` 中间有空格，别硬匹配 `"ok":true`）。
+8. **本机 RAM 只有 15.7 GB、visual 槽只有 1 个**：一组客户端约吃 2–3 GB，六组连跑时中途会掉到
+   1.1 GB，取证脚本为此带 `free < 1.2 GB 收手` 的闸门（这一轮就是被它切成 3+3 两批，不是失败）。
+9. **窗口尺寸只能靠 `run/config/fml.toml`**：`options.txt` 的 `overrideWidth/Height` 会被 NeoForge
+   早期进度窗（默认 854×480）在启动后写回，见「真机取证计划」里的根因链。

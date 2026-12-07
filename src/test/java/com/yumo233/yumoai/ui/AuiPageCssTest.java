@@ -1,5 +1,6 @@
 package com.yumo233.yumoai.ui;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +32,23 @@ class AuiPageCssTest {
     private static final String CHAT_CSS = "/yumoai-ai/pages/chat.css";
     private static final List<String> PAGES =
             List.of("/yumoai-ai/pages/chat-screen.html", "/yumoai-ai/pages/chat-hud.html", "/yumoai-ai/pages/config.html");
+
+    /**
+     * 页面副本的版本闸门：{@code pages/version.txt} 与顶层 {@code yumoai-ai/version.txt} 必须同号。
+     *
+     * <p>上一轮真机就栽在这：改了 CSS 只把顶层版本号从 8 加到 9，{@code pages/version.txt} 停在 8，
+     * 于是 {@code run/apricity/yumoai/ai/} 的旧副本一直没被覆盖，HUD 实测还是 380 宽。
+     * 现在 {@code YumoAiRuntime.extractPages()} 改成逐文件 sha1 比对能自愈，这条测试守住版本号一端。</p>
+     */
+    @Test
+    void pageVersionFilesAgree() throws IOException {
+        String nested = read("/yumoai-ai/pages/version.txt").trim();
+        String top = read("/yumoai-ai/version.txt").trim();
+        assertFalse(nested.isEmpty(), "yumoai-ai/pages/version.txt 是空的");
+        assertEquals(top, nested,
+                "顶层 version.txt=" + top + " 与 pages/version.txt=" + nested + " 不同号，"
+                        + "改了页面就得两边一起加，不然 run/apricity/yumoai/ai/ 会留旧副本");
+    }
 
     @Test
     @DisplayName("三个页面都是 mode=gui，没有 mode=browser")

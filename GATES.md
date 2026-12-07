@@ -889,16 +889,16 @@ gh run watch <run-id> --exit-status
 | # | 命令 / 操作 | 期望 | 结果 |
 |---|---|---|---|
 | 117-G13 | `./gradlew build --console=plain` | 含 `BUILD SUCCESSFUL` | ✅ `BUILD SUCCESSFUL` |
-| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ 合入 main（`f997189`，含 G-AICORE 那批 25 条）后 `tests=137 failures=0 errors=0 skipped=4`；本支新增 `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 5 条 |
+| 117-G14 | `./gradlew test --rerun-tasks --console=plain` | failures=0 / errors=0，总数 ≥ main 基线 | ✅ 07:39–07:58 复跑（含 HUD 320 / 底边 26、页面 sha1 同步、版本号一致性测试）`tests=139 failures=0 errors=0 skipped=4`；main 基线 101 + 本支 `AuiGuiScaleTest` 6 条 + `AuiPageCssTest` 7 条 |
 | 117-G15 | `grep -n "aui-viewport" src/main/resources/yumoai-ai/pages/*.html` + 全仓 `grep -rn "mode=browser"` | 三个页面都是 `mode=gui`，全仓无 `mode=browser` | ✅ 三个页面均 `content="mode=gui; user-scalable=false; max-zoom=4"`；`mode=browser` 0 命中 |
 | 117-G16 | `/yumoai uirects`：每档 `getViewportSize()` vs `getGuiScaledWidth/Height` | 四组窗口/档位一致（±1） | ✅ 6 组实测逐像素相等、`sizeOk=true`：1536×864@1→1536×864、1536×864@2→768×432、1536×864@3→512×288、854×480@2→427×240、1024×768@2→512×384、1280×548@2→640×274 |
-| 117-G17 | 同上 6 组下聊天页 / 设置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | ✅ 6 组各 40 个 rect，越界 0 个；计划卡片 5 个元素未出现（`display:none`，0×0，记 `hidden`）。设置页/计划卡片两个界面这一轮没被指令通道叫出来（见 117-G18 备注） |
-| 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | ✅ 30 张（6 组 × `hud/chat/config/plan/after`）。缺口：`/api/clientcommand` 这一轮没生效，`*-config.png` 与 `*-plan.png` 拍的是「界面没开」；脚本已加 `/aiscaffoldclient ping` 预检，通道通了补跑一组即可 |
+| 117-G17 | 同上 6 组下聊天页 / 设置页 / HUD 的 rect | 全部 `x≥0,y≥0,x+w≤视口宽,y+h≤视口高`；输入区与发送按钮高 >0 且完整在面板内 | ✅ 6 组各 40 个 rect，`insideViewport` / `insidePanel` 无一 false；`#ya-plan` 六组都是非零 `340×96`（上一轮的 0×0 已修），`#ya-log` 55–81 高 |
+| 117-G18 | `mcadb shot -o docs/debug_shots/ui-scale/<档>-<宽>x<高>-<页面>.png` | ≥10 张，覆盖 6 组窗口/档位 | ✅ 30 张，**全部 07:40–07:52 重拍**（6 组 × `hud/chat/config/plan/after`），`*-config.png` 与 `*-plan.png` 这次是真开着的界面。前提：脚本 `export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'`，否则 `/` 开头的命令被 Git Bash 转成 Windows 路径 |
 | 117-G19 | `git diff --stat` | 只含 3 html + 2 css + version.txt + 探针/补偿接线 + GATES/报告 | ✅ 3 html + 2 css + `version.txt` + `YumoAiCommands`（`/yumoai uirects`）+ `YumoAiUi` / `YumoAiConfigScreen`（补偿接线）+ 新增 `AuiGuiScale` / `AuiViewportCompensation` / `YumoAiUiProbe` / `AuiGuiScaleTest` + 本表 + 报告 |
 | 117-G20 | 客户端日志 `stage=READY_PAINT status=ready resourceFailures=0` + `[yumoai-ai] viewport` 每文档一行；**两种视口高度各测一遍** | 页面加载无资源失败；1/2/3 档 zoom 都是 1.0、physical=档位；vh≥400（1536×864@2 的 768×432）HUD 面板 ≈104 高、vh<400（512×288 / 427×240）HUD ≤100 且日志区 24 | ✅ 6 组全部 `stage=READY_PAINT` ×3、`resourceFailures=0`、`[yumoai-ai] viewport … zoom=1.00 physical=<档位>`；视口高 864/432 → HUD 104 css px，384/288/274/240 → 52 css px |
 | 117-G21 | `./gradlew test --tests '*AuiGuiScaleTest'` | 6 条全绿：5 档内 zoom=1、6/9/15/20 → 1.2/1.8/3/4、>20 夹 4、单调不减、1 CSS px=1 GUI px、4K 屏公式 | ✅ 6 条全 PASSED |
-| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 6 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 里日志区 24 / 面板 `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高算术 52 ≤ 100；两份样式表无硬编码 px 字号（全走 `var(--ya-font)`）；计划卡片 `#ya-plan` 高 ≤96 且字号走 token；HUD 宽 320 且底边留白 CSS/Java 同为 26 | ✅ 6 条全 PASSED |
-| 117-G23 | HUD 面板底边给快捷栏让位 + HUD 缩到 320（真机 `#ya-hud-panel` 读数） | 每组 HUD 宽 320；`bottom ≤ guiHeight-24` 且不与快捷栏带 `y∈[guiHeight-22, guiHeight]` 相交；样式表写 `--ya-hud-w: 320px` / `--ya-hud-bottom: 26px`，Java `YumoAiUi.positionHud` 对下边锚点把 offsetY 兜到 `HUD_BOTTOM_CLEARANCE_PX = 26`（inline style 优先级高于样式表，所以下限必须在代码里兜） | ✅ 静态 1 条（`AuiPageCssTest.hudWidthAndHotbarClearance`）：HUD 宽 320、CSS 与 Java 下限同为 26；真机读数待补 |
+| 117-G22 | `./gradlew test --tests '*AuiPageCssTest'` | 7 条全绿：三页 `mode=gui`；`@media (max-height: 400px)` 日志区 24 / `max-height: 100px` / `overflow-y: hidden` / 覆盖写在 76px 之后；矮视口 HUD 总高 52 ≤ 100；样式表无硬编码 px 字号；计划卡片 `#ya-plan` ≤96 且字号走 token；HUD 宽 320 且底边 CSS/Java 同为 26；两处 `version.txt` 同号 | ✅ 7 条全 PASSED |
+| 117-G23 | HUD 面板底边给快捷栏让位 + HUD 缩到 320（真机 `#ya-hud-panel` 读数） | 每组 HUD 宽 320；`bottom ≤ guiHeight-24` 且不与快捷栏带 `y∈[guiHeight-22, guiHeight]` 相交；样式表 `--ya-hud-w: 320px` / `--ya-hud-bottom: 26px`，Java `YumoAiUi.positionHud` 对下边锚点兜到 `HUD_BOTTOM_CLEARANCE_PX = 26`（inline style 优先于样式表，下限必须在代码里兜） | ✅ 静态 1 条（`AuiPageCssTest.hudWidthAndHotbarClearance`）+ 真机 6 组：宽 320、`bottom = guiHeight-26`（262/406/214/838/358/248 六组精确吻合），与快捷栏带恒有 4 px 空隙；面板高 104（vh 864/432）/ 52（vh 384/288/274/240） |
 
 尺寸契约（GUI px）：chat-screen 360×250（留白 8）、config 320×220（留白 8）、
 chat-hud 宽 320（留白 4、底边 26 让开快捷栏，日志区 76）、字号统一 9 / 行高 11。旧值：720×520 / 660×540 / 字号 13–20。
@@ -933,6 +933,14 @@ grep -rn "apricity\|com.anthropic" \
 然后对 6 组窗口/档位逐个跑 `docs/debug_shots/ui-scale/run-matrix.sh <宽> <高> <档>`
 （整批用 `run-all.sh`，蹲槽用 `arm-and-run.sh`；读日志用 `analyze.py`），
 收工 `mcadb.cmd stop --keep-gate` + `mcgate.cmd release --holder "aui-scale-ya" --kind visual`。
+
+**取证脚本两个必踩的坑**（2026-12-07 07:39 那轮修掉，之前六组白拍）：
+① Git Bash 的 MSYS 路径转换会把 `/` 开头的参数改写成 Windows 路径
+（`mcadb command "/yumoai config"` 实际发出去是 `C:/Program Files/Git/yumoai config`，客户端回
+`unknown_command`），脚本必须 `export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'`；
+② 页面是被 `YumoAiRuntime.extractPages()` 复制到 `run/apricity/yumoai/ai/` 再读的，
+只改了 CSS 而 `src/main/resources/yumoai-ai/pages/version.txt` 没跟着加号，真机读的还是旧副本
+（实测 HUD 宽度停在 380）—— 现在改成逐文件 sha1 比对，并且两处 `version.txt` 必须同号（`AuiPageCssTest` 钉死）。
 
 **窗口尺寸必须写 `run/config/fml.toml` 的 `earlyWindowWidth/earlyWindowHeight`**：
 NeoForge 开发运行时先起早期进度窗（默认 854×480），`DisplayWindow.positionWindow`
