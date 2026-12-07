@@ -26,9 +26,11 @@
   若哪天要独立分发，再单独做发布件。
 - 界面变更的验收顺序：云端起客户端 → V 键打开对话面板 → 截图拍 PNG → 统计/基线 → 真机终验留本机。
 - 一轮云端约 7 分钟；失败时 `gh run download` 拉 artifact 看 `client.log` 与统计数字，**图只存盘不回看**。
-- **新项目接入**（NeoForge 1.21.1 + 本脚手架）：复制薄壳 workflow
-  （`uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1`）+ 写自己的场景脚本
-  （固定种子 / 机位 / 指令序列 / 结构判据），**同技术栈半天出第一张云图**；不同加载器或 MC 版本另做一次 spike。
+- **本仓库已有薄壳**：`.github/workflows/visual.yml`（只有 `workflow_dispatch`，不挂 push 触发——私有库分钟数有限）
+  + 场景三件套在 `ci/visual/scenario/yumoai/`（`prep.sh` / `<scene>.sh` / `<scene>-gate.sh`）。
+  复跑一条：`gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> -f scene=yumoai/chat-panel`。
+  **门禁只认判据脚本自己打印的 `verdict=`**，`conclusion=success` 不算绿（step 的 exit 会被吞）。
+  别的项目/别的加载器接入，另做一次 spike，别改这里的场景。
 - **边开发边接入**：每加一个画面特性，同一个 PR 里加一条场景跑一次出基线。
 
 ## 文档与记忆同步规则
