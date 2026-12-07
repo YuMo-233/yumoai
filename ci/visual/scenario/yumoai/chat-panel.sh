@@ -114,7 +114,7 @@ case "$resp" in
     *'"ok":true'*) ;;
     *)
         say "【失败】建世界没成功，后面没法拍面板"
-        kv scene=abort_create_world
+        kv scene abort_create_world
         exit 1
         ;;
 esac
@@ -148,7 +148,7 @@ if [ "$panel_v" -ne 1 ]; then
     say "诊断结论：命令开面板=$diag（1=面板本身能开，坏的是 V 键注入这条路；0=面板本身打不开）"
     kv panel_v 0
     kv panel_via_command "$diag"
-    kv scene=fail_panel
+    kv scene fail_panel
     say "【失败】不拍「干净面板帧」，也不在这里凑绿——这是产品缺陷，写进报告。"
     exit 1
 fi
@@ -181,6 +181,6 @@ shot "chat-panel"
 hdr=$(grep -a 'uirects window=' "$LOG" 2>/dev/null | tail -1)
 kv probe_header "$hdr"
 kv shot "${SHOT_DIR%/}/chat-panel.png"
-kv scene=ok
+kv scene ok
 say "完成。scene.txt："
 sed 's/^/  /' "$SCENE_TXT"
