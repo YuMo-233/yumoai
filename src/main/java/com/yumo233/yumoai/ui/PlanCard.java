@@ -5,32 +5,45 @@ import com.yumo233.yumoai.core.YumoAiTools;
 import com.yumo233.yumoai.plan.AiPlan;
 
 /**
- * 计划卡片的纯逻辑：当前挂着哪份计划、「已取消」提示、确认/取消怎么走，
- * 以及卡片里那几段 HTML 怎么拼。
+ * 计划卡的状态与渲染片段：摘要、节点链、状态行。纯显示逻辑，不碰 DOM。
  *
- * <p>刻意不 import 任何 Minecraft / ApricityUI 类：界面那一层只负责把这里的
- * 字符串塞进 DOM，所以单测可以直接调这个类，不用起游戏。</p>
+ * <p>卡片只负责「让玩家知道有个计划、现在什么状态、点开能看细的」；
+ * 「就这么干 / 算了」两个决定按钮在独立详情面板里（{@link PlanDetailScreen}）。</p>
+ *
+ * <p>文字一律先过 {@link com.yumo233.yumoai.plan.PlanText} 清洗（在 {@link AiPlan#parse} 里做），
+ * 这里只负责转义与拼 HTML，不再出现工具名、字段名。</p>
  */
 final class PlanCard {
 
-    /** 卡片上最多列这么多步；模型的 submit_plan 本来就只给 3~6 步。 */
+    /** 详情面板最多画几步（超过的忽略，防止模型一次给二十步撑爆界面）。 */
     static final int MAX_STEPS = 6;
 
-    /** 点了「算了」之后聊天里显示的那句话。 */
-    static final String CANCEL_NOTICE = "已取消";
+    /** 卡片上预览几步，剩下的让玩家点开看。 */
+    static final int PREVIEW_STEPS = 2;
 
-    /** 「就这么干」的三种结果。 */
+    /** 计划状态。文案直接给玩家看，别出现英文。 */
+    enum Status {
+        PENDING("待确认"),
+        CONFIRMED("已确认"),
+        CANCELLED("已取消"),
+        FAILED("处理失败");
+
+        final String text;
+
+        Status(String text) {
+            this.text = text;
+        }
+    }
+
+    /** 「就这么干」的三种结局。 */
     enum ConfirmOutcome {
-        /** 卡片上本来就没有计划。 */
         NO_PLAN,
-        /** 有计划，但没人注册确认处理方。 */
         NO_HANDLER,
-        /** 计划已经交给处理方。 */
         ACCEPTED
     }
 
     private static AiPlan current;
-    private static String notice;
+    private static Status status;
 
     private PlanCard() {
     }
@@ -39,102 +52,166 @@ final class PlanCard {
         return current;
     }
 
-    static String notice() {
-        return notice;
+    /** 当前状态；没计划时返回 null。 */
+    static Status status() {
+        return current == null ? null : status;
     }
 
-    /** 收到新计划：替换旧卡片，顺手收掉「已取消」。 */
+    /** 状态文案；没计划时返回空串。 */
+    static String statusText() {
+        Status now = status();
+        return now == null ? "" : now.text;
+    }
+
+    /** 还能不能点「就这么干 / 算了」。 */
+    static boolean canDecide() {
+        return current != null && status == Status.PENDING;
+    }
+
+    /** 收到新计划：换成它，状态回到「待确认」。 */
     static void show(AiPlan plan) {
         if (plan == null) {
             return;
         }
         current = plan;
-        notice = null;
+        status = Status.PENDING;
     }
 
-    /** 点「就这么干」：有计划就交给处理方，交出去之后卡片收起。 */
+    /** 玩家点了「就这么干」。 */
     static ConfirmOutcome confirm() {
-        AiPlan plan = current;
-        if (plan == null) {
+        if (current == null || status != Status.PENDING) {
             return ConfirmOutcome.NO_PLAN;
         }
-        if (!YumoAiTools.confirmPlan(plan)) {
+        if (!YumoAiTools.confirmPlan(current)) {
+            status = Status.FAILED;
             return ConfirmOutcome.NO_HANDLER;
         }
-        current = null;
+        status = Status.CONFIRMED;
         return ConfirmOutcome.ACCEPTED;
     }
 
-    /** 点「算了」：收起卡片并记下「已取消」。返回 false 表示本来就没卡片。 */
+    /** 玩家点了「算了」：状态改「已取消」，计划留着给玩家看个回执。 */
     static boolean cancel() {
-        if (current == null) {
+        if (current == null || status != Status.PENDING) {
             return false;
         }
-        current = null;
-        notice = CANCEL_NOTICE;
+        status = Status.CANCELLED;
         return true;
     }
 
-    /** 开始新一轮对话时收掉一次性提示（卡片本身留着等玩家表态）。 */
-    static void clearNotice() {
-        notice = null;
-    }
-
-    /** 清空全部状态（退世界 / 清历史）。 */
+    /** 清空（清历史 / 换新计划时由调用方决定要不要用）。 */
     static void clear() {
         current = null;
-        notice = null;
+        status = null;
     }
 
-    /** 卡片内容指纹：内容没变就不用重写 DOM。 */
+    /** 内容 + 状态指纹：一样就不用重画。 */
     static String key(AiPlan plan) {
         if (plan == null) {
             return "";
         }
-        String stepKey = plan.steps == null ? "0" : plan.steps.size() + ":" + plan.steps.hashCode();
-        return plan.summary + "\u0001" + stepKey + "\u0001" + riskHtml(plan);
+        StringBuilder stepsKey = new StringBuilder();
+        int limit = Math.min(plan.steps.size(), MAX_STEPS);
+        for (int i = 0; i < limit; i++) {
+            AiPlan.Step step = plan.steps.get(i);
+            stepsKey.append(step.title).append('\u0002').append(step.detail).append('\u0002');
+        }
+        return plan.summary + "\u0001" + plan.steps.size() + ":" + stepsKey + "\u0001"
+                + plan.risk + "\u0001" + statusText();
     }
 
-    /** 计划摘要那一行。 */
+    /** 摘要原文（转义后），详情面板用；卡片上的版本末尾多一个「展开」。 */
+    static String summaryText(AiPlan plan) {
+        return plan == null ? "" : YumoAiInlineHtml.toHtml(plan.summary);
+    }
+
+    /** 摘要行，末尾挂一个行内「展开」（同文本流，不是按钮控件）。 */
     static String summaryHtml(AiPlan plan) {
-        return plan == null ? "" : YumoAiInlineHtml.toHtml(plan.summary == null ? "" : plan.summary.trim());
-    }
-
-    /** 步骤列表：最多 6 行，每行粗体标题 + 小字说明。 */
-    static String stepsHtml(AiPlan plan) {
-        if (plan == null || plan.steps == null) {
+        if (plan == null) {
             return "";
         }
+        return "<span class=\"ya-plan-summary-text\">" + YumoAiInlineHtml.toHtml(plan.summary)
+                + "</span><span class=\"ya-plan-expand\">展开</span>";
+    }
+
+    /** 卡片上的节点链预览：只看前几步，后面的点开详情看。 */
+    static String previewChainHtml(AiPlan plan) {
+        return chainHtml(plan, PREVIEW_STEPS, plan.steps.size() > PREVIEW_STEPS);
+    }
+
+    /** 详情面板的完整节点链：每步一行，中间用单独一行的「→」往下指。 */
+    static String chainHtml(AiPlan plan) {
+        return chainHtml(plan, MAX_STEPS, false);
+    }
+
+    private static String chainHtml(AiPlan plan, int maxSteps, boolean more) {
+        if (plan == null || plan.steps.isEmpty()) {
+            return "";
+        }
+        int limit = Math.min(plan.steps.size(), maxSteps);
         StringBuilder sb = new StringBuilder(256);
-        int shown = 0;
-        for (AiPlan.Step step : plan.steps) {
-            if (shown >= MAX_STEPS) {
-                break;
+        sb.append("<div class=\"ya-plan-chain\">");
+        for (int i = 0; i < limit; i++) {
+            AiPlan.Step step = plan.steps.get(i);
+            if (i > 0) {
+                // 箭头单独占一行往下指，始终贴在步骤左边。
+                sb.append("<div class=\"ya-plan-arrow\">→</div>");
             }
-            if (step == null) {
-                continue;
-            }
-            sb.append("<div class=\"ya-plan-step\">")
+            sb.append("<div class=\"ya-plan-node\">")
+                    .append("<span class=\"ya-plan-node-mark\">")
+                    .append(connector(i, limit))
+                    .append("</span>")
+                    .append("<span class=\"ya-plan-node-text\">")
                     .append("<strong class=\"ya-plan-step-title\">")
                     .append(YumoAiInlineHtml.toHtml(step.title))
                     .append("</strong>");
-            String detail = step.detail == null ? "" : step.detail.trim();
-            if (!detail.isEmpty()) {
-                sb.append("<span class=\"ya-plan-step-detail\"> ")
-                        .append(YumoAiInlineHtml.toHtml(detail))
+            if (step.detail != null && !step.detail.isBlank()) {
+                sb.append("<span class=\"ya-plan-step-detail\">")
+                        .append(YumoAiInlineHtml.toHtml(step.detail))
                         .append("</span>");
             }
-            sb.append("</div>");
-            shown++;
+            sb.append("</span></div>");
         }
+        if (more) {
+            sb.append("<div class=\"ya-plan-arrow\">…</div>")
+                    .append("<div class=\"ya-plan-node ya-plan-node-more\">")
+                    .append("<span class=\"ya-plan-node-text\">还有 ")
+                    .append(plan.steps.size() - limit)
+                    .append(" 步，点开看全的</span></div>");
+        }
+        sb.append("</div>");
         return sb.toString();
     }
 
-    /** 风险那一行；没有风险返回空串，界面据此隐藏该行。 */
+    /** 节点前的口语连接词：先 / 然后 / 再 / 最后。 */
+    static String connector(int index, int total) {
+        if (total <= 1) {
+            return "先";
+        }
+        if (index == 0) {
+            return "先";
+        }
+        if (index == total - 1) {
+            return "最后";
+        }
+        if (index == 1) {
+            return "然后";
+        }
+        return "再";
+    }
+
+    /** 状态行；没计划时返回空串。 */
+    static String statusHtml() {
+        Status now = status();
+        return now == null ? "" : "<span class=\"ya-plan-state\">" + now.text + "</span>";
+    }
+
+    /** 风险行；没风险返回空串。 */
     static String riskHtml(AiPlan plan) {
         if (plan == null || plan.risk == null || plan.risk.isBlank()) {
             return "";
         }
-        return YumoAiInlineHtml.toHtml(plan.risk.trim());
+        return "<span class=\"ya-plan-risk-label\">可能要留个心</span>"
+                + YumoAiInlineHtml.toHtml(plan.risk);
     }
 }

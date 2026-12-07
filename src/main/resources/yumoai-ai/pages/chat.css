@@ -28,6 +28,10 @@ body.ya-config-body {
     --ya-panel-h: 250px;
     --ya-panel-margin: 8px;
 
+    /* 计划详情面板：比对话屏宽一点（420），步骤一行一句才不至于一行折三次；
+       高度交给 max-height: 100vh - 16px，窄视口自己收。 */
+    --ya-detail-w: 420px;
+
     /* HUD：宽 320（= 原版聊天框宽，主人给的原版锚点表）；底边 26 给快捷栏让位
        （快捷栏 22 高 + 4 边距，3 档下快捷栏占 y=266..288，HUD 底边 26 就不压上去）。
        日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。
@@ -207,6 +211,47 @@ body.ya-screen {
     border-color: var(--ore-danger);
 }
 
+/* 工具调用记录：<div class="ya-tool ya-tool-running|ya-tool-ok|ya-tool-fail" title="全文">
+   刻意跟气泡区分开 —— 没有头像框、没有底色、没有边框、不进 78% 那一列，而是一条铺满
+   宽度的流水账；字比气泡淡，靠行首的 ⚙ 认。宽度写死 100% + box-sizing：AUI 折行
+   量的是最近一层祖先的「已用宽度」，只写 max-width 的话中文会整行冲出容器。 */
+#ya-log .ya-tool {
+    flex: 0 0 auto;
+    align-self: stretch;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0 2px;
+    color: var(--ore-ink-muted);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+#ya-log .ya-tool .ya-tool-icon {
+    color: var(--ore-gold);
+}
+
+#ya-log .ya-tool .ya-tool-label {
+    color: var(--ore-ink);
+}
+
+#ya-log .ya-tool .ya-tool-state {
+    color: var(--ore-ink-muted);
+}
+
+#ya-log .ya-tool.ya-tool-ok .ya-tool-state {
+    color: var(--ore-green);
+}
+
+/* 失败那行整体偏红，扫一眼就知道哪个工具没成。 */
+#ya-log .ya-tool.ya-tool-fail,
+#ya-log .ya-tool.ya-tool-fail .ya-tool-label,
+#ya-log .ya-tool.ya-tool-fail .ya-tool-state {
+    color: #f6c9c5;
+}
+
 /* 空历史时的引导语 */
 #ya-log .ya-empty {
     align-self: center;
@@ -246,14 +291,15 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
-/* ==================== 计划确认卡片 ==================== */
+/* ==================== 计划卡（摘要 + 节点链预览 + 状态） ==================== */
 
 /* 默认隐藏，Java 侧收到计划时把 inline display 改成 flex 才出现。
    卡片在 log 和 status 之间，出现时 #ya-log 靠 flex-shrink 自动让出高度。
    宽度用 margin + stretch 跟面板对齐；子元素一律 width:100% + box-sizing，
    沿用 .ya-msg 那套折行属性，中文才不会冲出边框。
-   尺寸按 item 117 的契约走：字号 9 / 行高 11、留白跟面板内边距一致（8），
-   卡片竖向最多 96（摘要 + 4 行步骤 + 两个按钮），不能把输入行挤出去。 */
+   卡片自己**不滚动**（滚动只留消息区）：高度自适应，最多 96（摘要 + 展开 + 两步预览 + 状态），
+   超出的靠 overflow:hidden 裁掉，玩家点开详情面板看全的。
+   尺寸按 item 117/119 的契约走：字号 9 / 行高 11、留白跟面板内边距一致（8）。 */
 #ya-plan {
     display: none;
     flex: 0 0 auto;
@@ -270,6 +316,8 @@ body.ya-screen {
     box-shadow: inset 1px 1px rgba(255, 255, 255, 0.08);
     font-size: var(--ya-font);
     line-height: var(--ya-line);
+    /* 整张卡都能点开详情面板：手型光标告诉玩家这里能点。 */
+    cursor: pointer;
 }
 
 #ya-plan-summary {
@@ -284,29 +332,71 @@ body.ya-screen {
     overflow-wrap: break-word;
 }
 
-/* 步骤区最多 44（4 行 × 11 + 3 × 0 间距留量），再多就内部滚动，别把输入框挤没。 */
-#ya-plan-steps {
-    flex: 1 1 auto;
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 0;
-    max-height: 44px;
-    overflow-x: hidden;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    scrollbar-width: thin;
-    scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
+/* 「展开」是摘要文字流里的一段，不做独立按钮控件：同字号、带下划线的提示色，
+   左边留一点空隙，点整张卡（含这里）都算。 */
+#ya-plan .ya-plan-expand {
+    margin-left: 4px;
+    color: var(--ore-edge-light);
+    font-weight: 400;
+    text-decoration: underline;
 }
 
-.ya-plan-step {
+/* 节点链预览：竖向排，箭头单独一行。这里不滚动（滚动只留消息区），
+   超出卡片上限的部分由 #ya-plan 的 overflow:hidden 裁掉。 */
+#ya-plan-steps {
     flex: 0 0 auto;
     box-sizing: border-box;
     width: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.ya-plan-chain {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+/* 箭头单独占一行，贴着左边往下指。 */
+.ya-plan-arrow {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ore-gold);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+}
+
+/* 一行一个节点：连接词（先 / 然后 / 再 / 最后）+ 步骤正文；
+   窄窗口下正文自己折行，连接词不让位。 */
+.ya-plan-node {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 3px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.ya-plan-node-mark {
+    flex: 0 0 auto;
+    color: var(--ore-gold);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+}
+
+.ya-plan-node-text {
+    flex: 1 1 auto;
+    min-width: 0;
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
+}
+
+.ya-plan-node-more .ya-plan-node-text {
+    color: var(--ore-ink-muted);
 }
 
 /* AUI 没有 UA 默认样式，粗体得自己给重量；step 标题和 detail 之间留个空格。 */
@@ -317,6 +407,19 @@ body.ya-screen {
 .ya-plan-step-detail {
     color: var(--ore-ink-muted);
     font-size: var(--ya-font);
+}
+
+/* 状态行：待确认 / 已确认 / 已取消 / 处理失败。只在卡片和详情面板里出现，
+   消息区不再打「计划已确认」这类回执。 */
+#ya-plan-state,
+.ya-plan-state-row {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ore-ink-muted);
+    font-size: var(--ya-font);
+    white-space: pre-wrap;
+    word-break: break-all;
 }
 
 #ya-plan-risk {
@@ -330,14 +433,92 @@ body.ya-screen {
     overflow-wrap: break-word;
 }
 
-.ya-plan-actions {
+.ya-plan-risk-label {
+    margin-right: 4px;
+    font-weight: 700;
+}
+
+/* ==================== 计划详情面板（独立 AUI 页面） ==================== */
+
+/* 空间比卡片宽裕：竖向滚动只给这个面板，卡片和消息区都不滚。
+   宽高都留上限，窄窗口（854×480、GUI 缩放 2）下不撑出视口。 */
+.ya-detail-panel {
+    position: fixed;
+    left: var(--ya-panel-margin);
+    top: var(--ya-panel-margin);
+    box-sizing: border-box;
+    width: min(var(--ya-detail-w), calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 4px 6px;
+    overflow: hidden;
+    color: var(--ore-ink);
+    background: var(--ya-surface);
+    border: 2px solid var(--ore-edge);
+    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10), inset -1px -1px rgba(0, 0, 0, 0.45);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+}
+
+.ya-detail-status {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ore-gold);
+    font-weight: 700;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.ya-detail-summary {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+/* 详情里的节点链是唯一能滚的区域。 */
+.ya-detail-chain {
+    flex: 1 1 auto;
+    min-height: 0;
+    box-sizing: border-box;
+    width: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
+}
+
+.ya-detail-risk {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: #f6c9c5;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.ya-detail-hint {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    color: var(--ore-ink-muted);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.ya-detail-actions {
     flex: 0 0 auto;
     display: flex;
     justify-content: flex-end;
     gap: 4px;
 }
 
-.ya-plan-actions .button {
+.ya-detail-actions .button {
     width: auto;
 }
 

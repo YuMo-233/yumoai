@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <!-- 与聊天面板同一套 GUI px 规则：1 CSS px = 1 个 MC GUI px，档位 >5 由
+         AuiViewportCompensation 在 Java 侧补缩放，这里 max-zoom 只留上限。 -->
+    <meta name="aui-viewport" content="mode=gui; user-scalable=false; max-zoom=4">
+    <meta name="aui-mouse-events" content="intercept">
+    <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
+    <link rel="stylesheet" href="chat.css">
+    <title>Yumo AI 计划详情</title>
+</head>
+<body class="ore-theme ya-screen ya-detail-screen">
+    <div class="ya-detail-panel">
+        <div class="ya-header">
+            <div class="ya-title">这个计划要干什么</div>
+            <button id="ya-detail-close" class="button button-small button-tertiary">关闭</button>
+        </div>
+        <div id="ya-detail-status" class="ya-detail-status"></div>
+        <div id="ya-detail-summary" class="ya-detail-summary"></div>
+        <div id="ya-detail-chain" class="ya-detail-chain"></div>
+        <div id="ya-detail-risk" class="ya-detail-risk"></div>
+        <div class="ya-detail-hint" id="ya-detail-hint">想改的话，回聊天框把要求打进去，再点「继续规划」。</div>
+        <div class="ya-detail-actions">
+            <button id="ya-detail-cancel" class="button button-small button-tertiary">取消计划</button>
+            <button id="ya-detail-revise" class="button button-small">继续规划</button>
+            <button id="ya-detail-exec" class="button button-small">执行计划</button>
+        </div>
+    </div>
+</body>
+</html>

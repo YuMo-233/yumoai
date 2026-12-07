@@ -14,6 +14,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.loader.ClientLoader;
 import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
@@ -24,6 +25,7 @@ import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
+import com.yumo233.yumoai.tool.ToolObserver;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -92,6 +94,52 @@ public final class YumoAiUi {
     /** 面板底部状态行。 */
     private static String statusText = "按 Enter 发送，Esc 关闭";
 
+    // ------------------------------------------------------------------ 工具调用记录（只给眼睛看）
+
+    /**
+     * 聊天区里的工具调用痕迹：每次调用一行，结束了就地改成成功/失败。
+     *
+     * <p>为什么默认就开、不给开关：玩家看不见 AI 到底调没调工具，就只会看到一句「已全部改好」，
+     * 没法判断它是不是只说不做。少一行记录换不来什么性能，多这一行才让人踏实。</p>
+     */
+    private static final ToolCallLog TOOL_LOG = new ToolCallLog();
+
+    static {
+        // 记录插在哪：历史里已经有多少条 + 待发的那句用户消息占不占位。
+        TOOL_LOG.setAnchorSource(() -> YumoAiSession.history().size() + (pendingUser == null ? 0 : 1));
+    }
+
+    /** 模组自己的工具观察者：记一行，然后把消息区重画一遍。 */
+    private static final ToolObserver TOOL_RECORDER = new ToolObserver() {
+        @Override
+        public void onToolStart(String toolName, String humanLabel) {
+            TOOL_LOG.onToolStart(toolName, humanLabel);
+            logKey = "";
+            renderChatNow();
+        }
+
+        @Override
+        public void onToolResult(String toolName, boolean ok, String brief) {
+            TOOL_LOG.onToolResult(toolName, ok, brief);
+            logKey = "";
+            renderChatNow();
+        }
+    };
+
+    /**
+     * 内置记录器（{@code YumoAiClientSetup} 拿去当 {@code YumoAiTools} 的内置观察者）。
+     *
+     * <p>和玩家自己 {@code YumoAi.setToolObserver} 挂的那份互不影响。</p>
+     */
+    public static ToolObserver toolRecordObserver() {
+        return TOOL_RECORDER;
+    }
+
+    /** 当前的工具记录（探针 / 单测用）。 */
+    public static ToolCallLog toolCallLog() {
+        return TOOL_LOG;
+    }
+
     // ------------------------------------------------------------------ HUD 状态
 
     private static Document hudDoc;
@@ -131,6 +179,9 @@ public final class YumoAiUi {
     private static boolean scrollPending;
     /** 上一次渲染 log 用的「内容指纹」，变了才重建 DOM。 */
     private static String logKey = "";
+
+    /** 聊天输入框的草稿：打开计划详情面板时存下来，回来时填回去（「继续规划」用的就是它）。 */
+    private static String draftInput = "";
 
     // ------------------------------------------------------------------ 计划卡片状态
 
@@ -268,9 +319,8 @@ public final class YumoAiUi {
         errorText = null;
         busy = true;
         statusText = "AI 正在想…";
-        // 新一轮开始，「已取消」这类一次性提示就收掉；计划卡片本身留着，
-        // 等玩家确认/取消，或者被下一份计划替换。
-        PlanCard.clearNotice();
+        // 计划卡的状态（待确认 / 已确认 / 已取消）留着不动：它只在卡片和详情面板里显示，
+        // 消息区不打回执，所以这里不用清任何一次性提示。
         logKey = "";
         renderChatNow();
     }
@@ -342,6 +392,9 @@ public final class YumoAiUi {
         statusText = "按 Enter 发送，Esc 关闭";
         logKey = "";
         hudKey = "";
+        // 聊天记录清空 = 工具记录也清空：那些行属于这副面板，留着会跟新对话对不上。
+        TOOL_LOG.clear();
+        draftInput = "";
         PlanCard.clear();
         planKey = "";
     }
@@ -365,30 +418,116 @@ public final class YumoAiUi {
         renderChatNow();
     }
 
-    /** 玩家点了「就这么干」：把计划交给注册的确认处理方，然后收起卡片。 */
+    /** 玩家在详情面板点了「执行计划」：把计划交给注册的确认处理方。 */
     public static void confirmCurrentPlan() {
         PlanCard.ConfirmOutcome outcome = PlanCard.confirm();
-        planKey = "";
         switch (outcome) {
-            case NO_PLAN -> statusText = "现在没有要确认的计划。";
-            case NO_HANDLER -> statusText = "这份计划没人接手（没注册确认处理方）。";
-            case ACCEPTED -> {
-                statusText = "开始执行计划了。";
-                logKey = "";
-            }
+            case NO_PLAN -> statusText = "现在没有可执行的计划（可能已经处理过了）。";
+            case NO_HANDLER -> statusText = "这份计划没人接手（没注册执行处理方）。";
+            case ACCEPTED -> statusText = "开始执行计划了。";
         }
+        planKey = "";
+        logKey = "";
         renderChatNow();
     }
 
-    /** 玩家点了「算了」：收起卡片，并在聊天里追加一条「已取消」。 */
+    /** 玩家在详情面板点了「取消计划」：作废这份计划，状态改「已取消」并留在卡片上。 */
     public static void cancelCurrentPlan() {
         if (!PlanCard.cancel()) {
+            statusText = "现在没有可取消的计划。";
+            renderChatNow();
             return;
         }
         planKey = "";
-        statusText = "计划取消了，有事再说。";
         logKey = "";
+        statusText = "计划已取消。";
         renderChatNow();
+    }
+
+    /**
+     * 玩家在详情面板点了「继续规划」：把输入框里那句话发给 AI 让它<b>改这份计划</b>，
+     * 不是新开一轮对话。
+     *
+     * <p>计划原文通过系统提示的附加段落带过去（{@code YumoAiClient.revisePlan}），
+     * 玩家的原话照常作为一条用户消息进聊天记录 —— 注入的计划原文不进消息区。</p>
+     */
+    public static void submitPlanRevision() {
+        AiPlan plan = PlanCard.current();
+        if (plan == null || !PlanCard.canDecide()) {
+            statusText = "现在没有要改的计划。";
+            logKey = "";
+            renderChatNow();
+            return;
+        }
+        if (busy) {
+            statusText = "上一句还没答完，等它说完。";
+            renderChatNow();
+            return;
+        }
+        captureChatDraft();
+        String text = draftInput == null ? "" : draftInput.trim();
+        if (text.isEmpty()) {
+            statusText = "先在输入框里写一句想怎么改，比如「别打仗，先攒粮」。";
+            renderChatNow();
+            return;
+        }
+        draftInput = "";
+        YumoAi.revisePlan(text, plan.toJson());
+    }
+
+    /**
+     * 打开计划详情面板（点卡片任意位置、点行内「展开」都走这里）。
+     *
+     * <p>换屏前先把聊天输入框里的字存进 {@link #draftInput}：详情面板里的「继续规划」
+     * 用的就是这句话，回来时再填回去。</p>
+     */
+    public static void openPlanDetail() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || PlanCard.current() == null) {
+            return;
+        }
+        runOnClientThread(mc, () -> {
+            Minecraft client = Minecraft.getInstance();
+            if (client == null || PlanCard.current() == null) {
+                return;
+            }
+            captureChatDraft();
+            PlanDetailScreen.open(client.screen);
+        });
+    }
+
+    /** 把聊天输入框当前内容记到静态草稿里（换屏前调）。 */
+    private static void captureChatDraft() {
+        Document doc = currentChatDocument();
+        if (doc == null) {
+            return;
+        }
+        Element input = doc.getElementById("ya-input");
+        if (input == null) {
+            return;
+        }
+        String value = input.getValue();
+        draftInput = value == null ? "" : value;
+    }
+
+    /** 回到聊天面板时把草稿填回输入框（输入框已经有人打了字就不动）。 */
+    private static void restoreChatDraft(Document doc) {
+        if (doc == null || draftInput == null || draftInput.isEmpty()) {
+            return;
+        }
+        Element input = doc.getElementById("ya-input");
+        if (input == null) {
+            return;
+        }
+        String value = input.getValue();
+        if (value != null && !value.isEmpty()) {
+            return;
+        }
+        input.setValue(draftInput);
+        if (input instanceof com.sighs.apricityui.element.AbstractText text) {
+            // 光标跟着放到末尾：setValue 之后 selection 还停在 0，直接打字会插到最前面。
+            text.setSelectionRange(draftInput.length(), draftInput.length(), "none");
+        }
     }
 
     /** 把当前计划画进卡片；没有计划时收起卡片。 */
@@ -405,7 +544,6 @@ public final class YumoAiUi {
         }
         card.setInlineStyleProperty("display", "flex");
 
-        String riskHtml = PlanCard.riskHtml(plan);
         String key = PlanCard.key(plan);
         if (key.equals(planKey)) {
             return;
@@ -418,10 +556,15 @@ public final class YumoAiUi {
         }
         Element steps = doc.getElementById("ya-plan-steps");
         if (steps != null) {
-            steps.setInnerHTML(PlanCard.stepsHtml(plan));
+            steps.setInnerHTML(PlanCard.previewChainHtml(plan));
+        }
+        Element state = doc.getElementById("ya-plan-state");
+        if (state != null) {
+            state.setInnerHTML(PlanCard.statusHtml());
         }
         Element risk = doc.getElementById("ya-plan-risk");
         if (risk != null) {
+            String riskHtml = PlanCard.riskHtml(plan);
             if (riskHtml.isEmpty()) {
                 risk.setInlineStyleProperty("display", "none");
             } else {
@@ -829,19 +972,13 @@ public final class YumoAiUi {
             });
         }
 
-        // 计划卡片上的两个按钮：显不显示都在 DOM 里，先绑上。
-        Element planConfirm = doc.getElementById("ya-plan-confirm");
-        if (planConfirm != null) {
-            planConfirm.addEventListener("click", e -> {
+        // 计划卡：整张卡（摘要、行内「展开」、节点链预览、状态行）都能点开详情面板。
+        // 决定按钮只在详情面板里 —— 卡片不塞按钮，省下的高度留给步骤预览。
+        Element planCard = doc.getElementById("ya-plan");
+        if (planCard != null) {
+            planCard.addEventListener("click", e -> {
                 e.preventDefault();
-                confirmCurrentPlan();
-            });
-        }
-        Element planCancel = doc.getElementById("ya-plan-cancel");
-        if (planCancel != null) {
-            planCancel.addEventListener("click", e -> {
-                e.preventDefault();
-                cancelCurrentPlan();
+                openPlanDetail();
             });
         }
 
@@ -885,11 +1022,14 @@ public final class YumoAiUi {
 
         setStatus(doc, statusText);
         renderChat(doc);
+        restoreChatDraft(doc);
         focusPending = true;
     }
 
     /** 面板被关掉（Esc / 点关闭 / 切到别的界面）时清状态。 */
     static void onChatScreenGone() {
+        // 关面板前把没发出去的字留住：切到计划详情再回来，玩家打得一半的话还在。
+        captureChatDraft();
         chatScreen = null;
         boundChatDoc = null;
         focusPending = false;
@@ -917,6 +1057,7 @@ public final class YumoAiUi {
             return;
         }
         input.setValue("");
+        draftInput = "";
         // AUI 的 Element#setValue 只换 value、不挪光标：发完这一句光标还停在上句的长度上，
         // 下次打字 insertText 会做 value.substring(0, cursor) 直接抛
         // StringIndexOutOfBoundsException（Range [0, N) out of bounds for length 0）崩客户端。
@@ -947,11 +1088,9 @@ public final class YumoAiUi {
             return;
         }
         List<YumoAiHistory.Entry> snapshot = YumoAiSession.history().snapshot();
-        String key = snapshot.size()
-                + "\u0001" + (snapshot.isEmpty() ? "" : snapshot.get(snapshot.size() - 1).text)
-                + "\u0001" + pendingUser
-                + "\u0001" + errorText
-                + "\u0001" + PlanCard.notice();
+        // 指纹里必须带上工具记录（条数 + 每行状态）：工具结束时历史没动，
+        // 不把记录算进去的话 DOM 不会重建，那一行就永远停在「进行中」。
+        String key = ChatLogHtml.key(snapshot, pendingUser, errorText, TOOL_LOG);
         if (!key.equals(logKey)) {
             logKey = key;
             rebuildLog(log, snapshot, liveText);
@@ -978,7 +1117,7 @@ public final class YumoAiUi {
     }
 
     /**
-     * 一次性把整块消息区写成 HTML 串。
+     * 一次性把整块消息区写成 HTML 串（拼装逻辑在 {@link ChatLogHtml}，那边是纯函数、有单测）。
      *
      * <p>为什么不用「createElement + appendChild + setTextContent」逐条拼：
      * AUI 1.3.2 的 {@code Element.setTextContent} 只对<b>已经在文档里、已经排过版</b>的
@@ -988,35 +1127,8 @@ public final class YumoAiUi {
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
     private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
-        StringBuilder sb = new StringBuilder(256);
-        String notice = PlanCard.notice();
-        if (snapshot.isEmpty() && pendingUser == null && errorText == null && notice == null) {
-            sb.append("<div class=\"ya-empty\">").append(EMPTY_HINT).append("</div>");
-        }
-        for (YumoAiHistory.Entry e : snapshot) {
-            appendBubbleHtml(sb, e.user ? "ya-user" : "ya-ai", e.text);
-        }
-        if (pendingUser != null) {
-            appendBubbleHtml(sb, "ya-user", pendingUser);
-        }
-        if (errorText != null) {
-            appendBubbleHtml(sb, "ya-error", errorText);
-        }
-        if (notice != null) {
-            appendBubbleHtml(sb, "ya-ai", notice);
-        }
-        if (liveText != null && !liveText.isEmpty()) {
-            sb.append("<div id=\"ya-live\" class=\"ya-msg ya-ai ya-live\">")
-                    .append(YumoAiInlineHtml.toHtml(liveText))
-                    .append("</div>");
-        }
-        log.setInnerHTML(sb.toString());
-    }
-
-    private static void appendBubbleHtml(StringBuilder sb, String classes, String text) {
-        sb.append("<div class=\"ya-msg ").append(classes).append("\">")
-                .append(YumoAiInlineHtml.toHtml(text == null ? "" : text))
-                .append("</div>");
+        log.setInnerHTML(ChatLogHtml.build(snapshot, pendingUser, errorText,
+                liveText, TOOL_LOG.entries(), EMPTY_HINT));
     }
 
     private static void appendBubble(Document doc, Element log, String classes, String text, String id) {

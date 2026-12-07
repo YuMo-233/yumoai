@@ -239,11 +239,71 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("消息是空的，先写点什么吧。"));
             return req;
         }
-        return submit(new UserTurn(userText, userText, null), listener);
+        return submit(new UserTurn(userText, userText, null, null), listener);
     }
 
-    /** 一轮要发给引擎的东西：历史里写什么、系统提示词按哪句话算、是不是带图的 user 消息。 */
-    private record UserTurn(String historyText, String systemText, MessageParam photoMessage) {
+    /**
+     * 一轮要发给引擎的东西：历史里写什么、系统提示词按哪句话算、是不是带图的 user 消息、
+     * 以及只在本次请求里追加到系统提示后面的额外段落（例如玩家要改的那份计划原文）。
+     *
+     * <p>{@code extraSystem} 只进请求体，不进历史、不进聊天区 —— 注入的计划原文
+     * 玩家不该在消息里看到（他看的是卡片和详情面板）。</p>
+     */
+    /**
+     * 让 AI 在<b>现有计划</b>上改一版。
+     *
+     * <p>和 {@link #converse} 的区别只有一个：把当前计划原文塞进系统提示的附加段落，
+     * 并要求模型用 {@code submit_plan} 交回完整的新计划。历史里只留玩家那句原话。</p>
+     *
+     * @param text     玩家要求怎么改（就是他打在输入框里的话）
+     * @param planJson 当前计划原文（{@code AiPlan#toJson()}，已清洗过人话）
+     * @param listener 回调
+     */
+    public static Request revisePlan(String text, String planJson, Listener listener) {
+        String userText = text == null ? "" : text.trim();
+        if (userText.isEmpty()) {
+            Request req = new Request();
+            req.markDone();
+            onClient(() -> listener.onError("要先说一句想怎么改，比如「别打仗，先攒粮」。"));
+            return req;
+        }
+        return submit(new UserTurn(userText, userText, null, revisionExtra(planJson)), listener);
+    }
+
+    /**
+     * 改计划时的附加系统段落：计划原文 + 一通要求。
+     *
+     * <p>单独拎出来是为了能单测「计划原文只在这里、不在消息里」这条。</p>
+     */
+    static String revisionExtra(String planJson) {
+        String plan = planJson == null || planJson.isBlank()
+                ? "（没有带计划原文，按玩家的要求重新出一份）"
+                : planJson;
+        return "## 正在改的计划（不是新对话，是改这一份）\n" + plan
+                + "\n\n玩家对这份计划的修改要求写在用户消息里。"
+                + "请按玩家的要求改，然后用 submit_plan 提交**完整的新计划**："
+                + "summary 一句话说清干什么，steps 全部重写（别只说改了哪步），"
+                + "照旧用玩家能看懂的人话，不要出现任何工具名、参数名、字段名。";
+    }
+
+    /** 系统提示 = 基础提示（+ 世界状态等）+ 本次请求的附加段落。 */
+    private static String systemPrompt(UserTurn turn) {
+        return composeSystemPrompt(YumoAiSession.resolveSystemPrompt(turn.systemText()), turn.extraSystem());
+    }
+
+    /**
+     * 拼系统提示：基础提示在前，附加段落空就原样返回基础提示。
+     *
+     * <p>包可见，方便单测钉死「附加段落只进请求体」。</p>
+     */
+    static String composeSystemPrompt(String base, String extra) {
+        if (extra == null || extra.isBlank()) {
+            return base;
+        }
+        return base + "\n\n" + extra;
+    }
+
+    private record UserTurn(String historyText, String systemText, MessageParam photoMessage, String extraSystem) {
     }
 
     /**
@@ -284,7 +344,7 @@ public final class YumoAiClient {
             return req;
         }
         String historyText = userText.isEmpty() ? "[发了一张截图]" : userText;
-        return submit(new UserTurn(historyText, userText, photo), listener);
+        return submit(new UserTurn(historyText, userText, photo, null), listener);
     }
 
     /** 没配 mmproj 时给玩家的提示；配了返回 {@code null}。 */
@@ -575,8 +635,7 @@ public final class YumoAiClient {
                 historyEnd = trimHistoryPrefix(working, historyEnd);
 
                 MessageCreateParams params = buildRequest(
-                        YumoAiRuntime.modelAlias(), YumoAiSession.resolveSystemPrompt(turn.systemText()),
-                        working, tools);
+                        YumoAiRuntime.modelAlias(), systemPrompt(turn), working, tools);
 
                 RoundResult round = streamRound(id, node, params, listener, acc, truncated, queueWatch);
                 if (round == null) {

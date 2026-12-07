@@ -56,6 +56,9 @@ public final class YumoAiTools {
     /** 工具过程观察者；null 表示没人要看，执行路径不会多做事。 */
     private static volatile ToolObserver toolObserver;
 
+    /** 模组自带的观察者（聊天区的工具记录）；和玩家那份并存。 */
+    private static volatile ToolObserver builtinObserver;
+
     /** 内置聊天界面用的计划显示钩子，和玩家的 {@link #planListener} 各走各的。 */
     private static volatile PlanListener planCardListener;
 
@@ -159,6 +162,22 @@ public final class YumoAiTools {
 
     public static ToolObserver toolObserver() {
         return toolObserver;
+    }
+
+    /**
+     * 模组自己的观察者：聊天区那几行工具记录就靠它。
+     *
+     * <p>和玩家挂的 {@link #setToolObserver} 并存、各自收到同一份通知——玩家那份可能会被下游
+     * 覆盖（worldbox 就自己挂了一个），界面记录不能跟着丢，所以单独留一路。</p>
+     *
+     * <p>由客户端初始化时挂上，默认一直开着；传 null 取消（只有单测会这么干）。</p>
+     */
+    public static void setBuiltinObserver(ToolObserver observer) {
+        builtinObserver = observer;
+    }
+
+    public static ToolObserver builtinObserver() {
+        return builtinObserver;
     }
 
     /**
@@ -278,7 +297,8 @@ public final class YumoAiTools {
      * <p>解析失败会把人话原因原样回去，模型可以改一版再交。</p>
      */
     public static Outcome submitPlan(String inputJson) {
-        notifyToolStart(PLAN_TOOL_NAME, "正在整理计划");
+        // 交计划也是一次工具调用：聊天区会留一行「⚙ 提交计划」，计划卡片旁边看得见痕迹。
+        notifyToolStart(PLAN_TOOL_NAME, "提交计划");
         Outcome outcome = runSubmitPlan(inputJson);
         notifyToolResult(PLAN_TOOL_NAME, outcome);
         return outcome;
@@ -345,10 +365,17 @@ public final class YumoAiTools {
             return PLAN_TOOL_NAME;
         }
 
+        /** 人话规则写死在工具描述里：模型每次看到 submit_plan 都会看到这一段。 */
+        private static final String SPOKEN_RULE = "写的时候必须像跟人说话，用玩家能看懂的人话，玩家会直接看到这份计划："
+                + "每一步一句话，说清做什么、对谁做、会有什么结果；"
+                + "绝对不许出现任何工具名、参数名、英文字段名（比如 send_mail、kind、declare_war），"
+                + "也不许写代码式的括号和引号。计划会按顺序画成一条链，所以步骤之间要有先后关系。";
+
         @Override
         public String description() {
             return "把一份干活计划交给游戏。玩家让你做一件多步骤的事时，先想清楚再调这个工具，"
-                    + "不要直接动手；把 summary、3~6 个 steps、risk 填好。交完这一轮就结束。";
+                    + "不要直接动手；把 summary、3~6 个 steps、risk 填好。交完这一轮就结束。"
+                    + SPOKEN_RULE;
         }
 
         @Override
@@ -393,35 +420,55 @@ public final class YumoAiTools {
 
     /** 通知观察者「要开始跑了」；没观察者时直接返回，执行路径和以前一模一样。 */
     private static void notifyToolStart(String name, String humanLabel) {
-        ToolObserver observer = toolObserver;
-        if (observer == null) {
+        ToolObserver external = toolObserver;
+        ToolObserver builtin = builtinObserver;
+        if (external == null && builtin == null) {
             return;
         }
         String toolName = name == null ? "" : name;
         String label = humanLabel == null || humanLabel.isBlank() ? "正在调用 " + toolName : humanLabel.trim();
         dispatch(() -> {
-            try {
-                observer.onToolStart(toolName, label);
-            } catch (Throwable t) {
-                LOGGER.warn("工具观察者 onToolStart 抛异常", t);
+            if (external != null) {
+                try {
+                    external.onToolStart(toolName, label);
+                } catch (Throwable t) {
+                    LOGGER.warn("工具观察者 onToolStart 抛异常", t);
+                }
+            }
+            if (builtin != null) {
+                try {
+                    builtin.onToolStart(toolName, label);
+                } catch (Throwable t) {
+                    LOGGER.warn("内置工具观察者 onToolStart 抛异常", t);
+                }
             }
         });
     }
 
     /** 通知观察者「跑完了」；brief 压成一行并截到 60 字以内。 */
     private static void notifyToolResult(String name, Outcome outcome) {
-        ToolObserver observer = toolObserver;
-        if (observer == null) {
+        ToolObserver external = toolObserver;
+        ToolObserver builtin = builtinObserver;
+        if (external == null && builtin == null) {
             return;
         }
         String toolName = name == null ? "" : name;
         Outcome out = outcome == null ? new Outcome(false, "") : outcome;
         String brief = brief(out);
         dispatch(() -> {
-            try {
-                observer.onToolResult(toolName, out.ok, brief);
-            } catch (Throwable t) {
-                LOGGER.warn("工具观察者 onToolResult 抛异常", t);
+            if (external != null) {
+                try {
+                    external.onToolResult(toolName, out.ok, brief);
+                } catch (Throwable t) {
+                    LOGGER.warn("工具观察者 onToolResult 抛异常", t);
+                }
+            }
+            if (builtin != null) {
+                try {
+                    builtin.onToolResult(toolName, out.ok, brief);
+                } catch (Throwable t) {
+                    LOGGER.warn("内置工具观察者 onToolResult 抛异常", t);
+                }
             }
         });
     }

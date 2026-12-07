@@ -750,7 +750,7 @@ public final class YumoAiRuntime {
     // ------------------------------------------------------------------ 页面资源
 
     private static final String PAGES_RES_PREFIX = "yumoai-ai/pages/";
-    private static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "chat.css", "config.html", "config.css" };
+    static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "plan-detail.html", "chat.css", "config.html", "config.css" };
     private static final String VERSION_FILE = "version.txt";
 
     /** 页面解压目标：{@code <gameDir>/apricity/yumoai/ai/}。 */
