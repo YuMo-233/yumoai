@@ -42,6 +42,15 @@ public final class YumoAiSession {
      */
     private static volatile Supplier<String> worldContextProvider;
 
+    /** 交计划时的写法规则（有计划接收方时拼在基础提示后面）。 */
+    private static final String PLAN_SPOKEN_RULE =
+            "## 交计划时怎么写\n"
+                    + "计划会原样显示给玩家看，所以每一句都要是人话：每一步一句话，"
+                    + "说清做什么、对谁做、会有什么结果，步骤之间要有先后顺序。\n"
+                    + "不要写工具名、参数名、英文字段名，也不要写代码式的括号和引号；"
+                    + "比如不要写「使用 send_mail 工具给 #2 号国发送 kind 为 declare_war 的信件」，"
+                    + "要写「向赤岩王国发出宣战书」。";
+
     /** 世界状态段的标题行，玩法模组和玩家都能一眼看出这段不是历史。 */
     public static final String WORLD_CONTEXT_HEADER = "## 当前世界状态（每轮刷新，不是历史）";
 
@@ -112,13 +121,17 @@ public final class YumoAiSession {
      */
     public static String resolveSystemPrompt(String userMessage) {
         String base = baseSystemPrompt();
+        String plan = planRuleText();
         String world = worldContextText();
         String legacy = legacyContextText(userMessage);
-        if (world == null && legacy == null) {
+        if (world == null && legacy == null && plan == null) {
             return base;
         }
-        StringBuilder sb = new StringBuilder(base.length() + 160);
+        StringBuilder sb = new StringBuilder(base.length() + 400);
         sb.append(base);
+        if (plan != null) {
+            sb.append("\n\n").append(plan);
+        }
         if (world != null) {
             sb.append("\n\n").append(WORLD_CONTEXT_HEADER).append('\n').append(world);
         }
@@ -126,6 +139,16 @@ public final class YumoAiSession {
             sb.append("\n\n").append(legacy);
         }
         return sb.toString();
+    }
+
+    /**
+     * 交计划时的写法规则：只有真的有计划接收方（面板 / 玩法模组）时才拼进系统提示。
+     *
+     * <p>玩家会直接看到计划卡和详情面板，所以这里把「用人话写」写死 ——
+     * 工具描述里也有一份，两条路都拦一遍，模型少照抄工具名。</p>
+     */
+    private static String planRuleText() {
+        return YumoAiTools.planEnabled() ? PLAN_SPOKEN_RULE : null;
     }
 
     /** 取世界状态文本；没挂、抛异常、空白都当没有。 */

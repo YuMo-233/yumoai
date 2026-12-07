@@ -120,6 +120,29 @@ public final class YumoAi {
     }
 
     /**
+     * 让 AI 在<b>现有计划</b>上改一版（详情面板的「继续规划」走这里）。
+     *
+     * <p>和 {@link #chat(String, ChatCallbacks)} 的唯一区别：把当前计划原文作为
+     * 本次请求的附加系统段落带过去，并要求模型用 {@code submit_plan} 交回完整的新计划。
+     * 计划原文只在请求体里，不进聊天记录，也不会出现在消息区。</p>
+     *
+     * @param instruction 玩家想怎么改（他在输入框里打的话）
+     * @param planJson    当前计划原文（{@code AiPlan#toJson()}）
+     * @return 句柄
+     */
+    public static ChatHandle revisePlan(String instruction, String planJson) {
+        if (!isClient()) {
+            return CancelledHandle.INSTANCE;
+        }
+        String text = instruction == null ? "" : instruction.trim();
+        if (text.isEmpty()) {
+            return CancelledHandle.INSTANCE;
+        }
+        YumoAiUi.noteUserSent(text);
+        return YumoAiClient.revisePlan(text, planJson, wrapCallbacks(new ChatCallbacks() { }));
+    }
+
+    /**
      * 把内部「累计快照」监听器转成对外的 {@link ChatCallbacks}。
      *
      * <p>chat 和 sendPhoto 共用这一份，保证两条通道的回调语义完全一致。</p>

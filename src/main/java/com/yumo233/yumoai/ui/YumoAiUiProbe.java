@@ -41,7 +41,9 @@ final class YumoAiUiProbe {
 
     /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、发送按钮、关闭按钮。 */
     private static final List<String> CHAT_SELECTORS = List.of(
-            ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close");
+            ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
+            // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
+            "#ya-log .ya-tool");
 
     /** 设置页：面板、滚动区、底部状态、保存、关闭。 */
     private static final List<String> CONFIG_SELECTORS = List.of(
@@ -53,8 +55,12 @@ final class YumoAiUiProbe {
 
     /** 计划确认卡片：只有 /yumoai plandemo 或模型真交计划时才出现，出现时也得守 360×250 的面板。 */
     private static final List<String> PLAN_SELECTORS = List.of(
-            "#ya-plan", "#ya-plan-summary", "#ya-plan-steps", ".ya-plan-actions",
-            "#ya-plan-confirm", "#ya-plan-cancel");
+            "#ya-plan", "#ya-plan-summary", "#ya-plan-steps", "#ya-plan-state", "#ya-plan-risk");
+
+    /** 计划详情页：状态、摘要、节点链、风险、三个决定按钮。 */
+    private static final List<String> DETAIL_SELECTORS = List.of(
+            ".ya-detail-panel", "#ya-detail-close", "#ya-detail-status", "#ya-detail-summary",
+            "#ya-detail-chain", "#ya-detail-risk", "#ya-detail-cancel", "#ya-detail-revise", "#ya-detail-exec");
 
     private YumoAiUiProbe() {
     }
@@ -129,6 +135,7 @@ final class YumoAiUiProbe {
         dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, PLAN_SELECTORS, ".ya-panel", guiWidth, guiHeight);
+        dumpPage(PlanDetailScreen.PATH, DETAIL_SELECTORS, ".ya-detail-panel", guiWidth, guiHeight);
         for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
             if (doc != null && !doc.isDisposed()) {
                 emitChatStack(doc, YumoAiUi.SCREEN_PATH);

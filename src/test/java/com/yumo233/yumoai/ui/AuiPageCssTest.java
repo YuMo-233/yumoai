@@ -134,8 +134,11 @@ class AuiPageCssTest {
 
         String toggle = read("/yumoai-ai/pages/chat-screen.html");
         assertTrue(toggle.contains("id=\"ya-plan\""), "chat-screen.html 要有计划卡片容器");
-        assertTrue(toggle.contains("id=\"ya-plan-confirm\"") && toggle.contains("id=\"ya-plan-cancel\""),
-                "计划卡片要有确认 / 取消两个按钮");
+        // 决定按钮搬进详情页了：卡片只留状态行，整卡可点开。
+        assertTrue(toggle.contains("id=\"ya-plan-state\""), "计划卡片要有状态行");
+        String detail = read("/yumoai-ai/pages/plan-detail.html");
+        assertTrue(detail.contains("id=\"ya-detail-exec\"") && detail.contains("id=\"ya-detail-cancel\""),
+                "详情页要有执行 / 取消按钮");
     }
 
     @Test

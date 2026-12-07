@@ -129,10 +129,30 @@ public final class AiPlan {
             steps.add(new Step(title, string(o.get("detail"))));
         }
 
+        // 展示用清洗：模型偶尔照抄工具名/字段名，玩家看不懂。这里统一剃成人话再交出去。
+        List<Step> spoken = new ArrayList<>(steps.size());
+        for (Step step : steps) {
+            String cleanTitle = PlanText.clean(step.title);
+            String cleanDetail = PlanText.clean(step.detail);
+            if (cleanTitle.isEmpty() && cleanDetail.isEmpty()) {
+                // 这一步整句都是内部名字：不展示，也算一步都说不清。
+                continue;
+            }
+            if (cleanTitle.isEmpty()) {
+                cleanTitle = cleanDetail;
+                cleanDetail = "";
+            }
+            spoken.add(new Step(cleanTitle, cleanDetail));
+        }
+        if (spoken.isEmpty()) {
+            throw new IllegalArgumentException("计划里全是工具名和字段名，玩家看不懂，用人话重写一遍。");
+        }
+
         AiPlan plan = new AiPlan();
-        plan.summary = summary;
-        plan.steps = steps;
-        plan.risk = string(root.get("risk"));
+        String cleanSummary = PlanText.clean(summary);
+        plan.summary = cleanSummary.isEmpty() ? spoken.get(0).title : cleanSummary;
+        plan.steps = spoken;
+        plan.risk = PlanText.clean(string(root.get("risk")));
         return plan;
     }
 

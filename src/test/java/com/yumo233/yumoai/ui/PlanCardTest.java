@@ -4,179 +4,315 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.yumoai.core.YumoAiTools;
 import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.core.YumoAiTools;
 
 /**
- * 计划确认卡片（G-AICORE-27）。
+ * 计划卡与计划详情面板：结构、文字、状态机。
  *
- * <p>无头断言：页面资源里有卡片骨架和两个按钮；步骤/风险的 HTML 结构对；
- * 点「就这么干」会调 handler、点「算了」不会。卡片的状态机在 {@link PlanCard}
- * 里（刻意不碰 Minecraft 类），所以这里直接测它，不用起游戏。
- * 真正的截图验收归用户。</p>
+ * <p>这一版把「就这么干 / 算了」从卡片搬进了独立详情面板，卡片只留摘要 / 节点链预览 / 状态行，
+ * 整张卡可点开。所以老的「卡片上有两个按钮」断言全部换成「卡片没有按钮、详情页才有」。</p>
  */
 class PlanCardTest {
 
+    private static final String SCREEN_PAGE = "/yumoai-ai/pages/chat-screen.html";
+    private static final String DETAIL_PAGE = "/yumoai-ai/pages/plan-detail.html";
+    private static final String CSS = "/yumoai-ai/pages/chat.css";
+
     @AfterEach
-    void cleanup() {
+    void tearDown() {
         YumoAiTools.setPlanConfirmHandler(null);
         YumoAiTools.setPlanCardListener(null);
         YumoAiTools.setPlanListener(null);
         PlanCard.clear();
     }
 
-    private static String readResource(String path) {
-        try (InputStream in = PlanCardTest.class.getResourceAsStream(path)) {
-            assertNotNull(in, "找不到页面资源：" + path);
+    // ------------------------------------------------------------------ 读资源
+
+    private static String resource(String name) {
+        try (InputStream in = PlanCardTest.class.getResourceAsStream(name)) {
+            assertNotNull(in, "找不到资源 " + name);
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new AssertionError("读页面资源失败：" + path, e);
+            throw new AssertionError("读不到资源 " + name, e);
         }
     }
 
-    private static AiPlan plan(String summary, int steps, String risk) {
+    private static String cssBlock(String css, String selector) {
+        int at = css.indexOf(selector);
+        assertTrue(at >= 0, "css 里没有 " + selector);
+        int open = css.indexOf('{', at);
+        int close = css.indexOf('}', open);
+        return css.substring(open + 1, close);
+    }
+
+    private static AiPlan plan(String summary, String risk, String... steps) {
         AiPlan plan = new AiPlan();
         plan.summary = summary;
-        for (int i = 1; i <= steps; i++) {
-            plan.steps.add(new AiPlan.Step("第" + i + "步", "说明" + i));
-        }
         plan.risk = risk;
+        for (int i = 0; i < steps.length; i += 2) {
+            plan.steps.add(new AiPlan.Step(steps[i], i + 1 < steps.length ? steps[i + 1] : ""));
+        }
         return plan;
     }
 
-    // ------------------------------------------------------------------ 结构
+    // ------------------------------------------------------------------ 卡片骨架
 
     @Test
-    void chat_page_has_plan_card_skeleton() {
-        String html = readResource("/yumoai-ai/pages/chat-screen.html");
-        for (String id : List.of("ya-plan", "ya-plan-summary", "ya-plan-steps", "ya-plan-risk",
-                "ya-plan-confirm", "ya-plan-cancel")) {
-            assertTrue(html.contains("id=\"" + id + "\""), "页面里缺元素：" + id);
+    @DisplayName("卡片只剩摘要 / 节点链 / 状态 / 风险四行，决定按钮不在卡片里")
+    void cardHasNoDecisionButtons() {
+        String page = resource(SCREEN_PAGE);
+        for (String id : new String[] { "ya-plan", "ya-plan-summary", "ya-plan-steps", "ya-plan-state", "ya-plan-risk" }) {
+            assertTrue(page.contains("id=\"" + id + "\""), "页面缺 " + id);
         }
-        assertTrue(html.contains("就这么干"), "确认按钮文案");
-        assertTrue(html.contains("算了"), "取消按钮文案");
-        // 卡片在消息区和状态行之间：出现时不会盖住日志，也不会挡住输入框。
-        assertTrue(html.indexOf("ya-log") < html.indexOf("ya-plan"), "卡片要在消息区后面");
-        assertTrue(html.indexOf("ya-plan") < html.indexOf("ya-status"), "卡片要在状态行前面");
+        assertFalse(page.contains("ya-plan-confirm"), "「就这么干」不该还在卡片里");
+        assertFalse(page.contains("ya-plan-cancel"), "「算了」不该还在卡片里");
+        // 顺序：日志 → 计划卡 → 状态行（老门禁 G20 的纵向叠放前提）
+        assertTrue(page.indexOf("id=\"ya-log\"") < page.indexOf("id=\"ya-plan\""));
+        assertTrue(page.indexOf("id=\"ya-plan\"") < page.indexOf("id=\"ya-status\""));
     }
 
     @Test
-    void card_styles_keep_it_inside_the_panel() {
-        String css = readResource("/yumoai-ai/pages/chat.css");
-        assertTrue(css.contains("#ya-plan"), "样式表里要有卡片样式");
-        assertTrue(css.contains("display: none"), "卡片默认要隐藏（Java 收到计划才显示）");
-        assertTrue(css.contains(".ya-plan-step-title"), "步骤标题要有粗体样式");
-        assertTrue(css.contains("font-weight: 700"), "AUI 没默认粗体，得自己给重量");
-        assertTrue(css.contains("word-break: break-all"), "中文长串要能折行，不能溢出卡片");
+    @DisplayName("详情页骨架：状态 / 摘要 / 节点链 / 风险 + 三个决定按钮")
+    void detailPageSkeleton() {
+        String page = resource(DETAIL_PAGE);
+        for (String id : new String[] {
+                "ya-detail-close", "ya-detail-status", "ya-detail-summary", "ya-detail-chain",
+                "ya-detail-risk", "ya-detail-cancel", "ya-detail-revise", "ya-detail-exec" }) {
+            assertTrue(page.contains("id=\"" + id + "\""), "详情页缺 " + id);
+        }
+        assertTrue(page.contains("取消计划"), "缺「取消计划」按钮文案");
+        assertTrue(page.contains("继续规划"), "缺「继续规划」按钮文案");
+        assertTrue(page.contains("执行计划"), "缺「执行计划」按钮文案");
+        assertTrue(page.contains("mode=gui"), "详情页也要走 gui 视口，否则 GUI 缩放下会错位");
     }
 
     @Test
-    void steps_html_caps_at_six_and_marks_title_bold() {
-        AiPlan plan = plan("跟木国结盟", 8, "可能被拒");
-        String html = PlanCard.stepsHtml(plan);
+    @DisplayName("样式：卡片不再内部滚动，详情页的节点链才是唯一滚动区")
+    void stylesKeepCardFlatAndDetailScrollable() {
+        String css = resource(CSS);
+        String steps = cssBlock(css, "#ya-plan-steps");
+        assertFalse(steps.contains("overflow-y: auto"), "卡片里的步骤区不该自己滚（细节去详情页看）");
+        assertTrue(steps.contains("overflow: hidden"), steps);
 
-        assertEquals(6, count(html, "class=\"ya-plan-step\""), "最多只列 6 步：" + html);
-        assertFalse(html.contains("第7步"), "第 7 步不该出现");
-        assertTrue(html.contains("<strong class=\"ya-plan-step-title\">第1步</strong>"), "标题要粗体：" + html);
-        assertTrue(html.contains("<span class=\"ya-plan-step-detail\"> 说明1</span>"), "说明要小字：" + html);
+        String plan = cssBlock(css, "#ya-plan");
+        assertTrue(plan.contains("max-height"), plan);
+        assertTrue(plan.contains("cursor: pointer"), "整卡可点开，光标要变成手型：" + plan);
+
+        String chain = cssBlock(css, ".ya-detail-chain");
+        assertTrue(chain.contains("overflow-y: auto"), "详情页的节点链要能滚：" + chain);
+
+        String panel = cssBlock(css, ".ya-detail-panel");
+        assertTrue(panel.contains("position: fixed"), panel);
+        assertTrue(panel.contains("100vw") || panel.contains("100vh"), "面板要按视口收窄/限高：" + panel);
+    }
+
+    // ------------------------------------------------------------------ 节点链
+
+    @Test
+    @DisplayName("节点链：每步一行、中间单独一行箭头、连接词是「先 / 然后 / 最后」")
+    void chainIsVerticalWithPlainConnectors() {
+        AiPlan p = plan("先攒兵再打仗", "", "攒粮", "把粮仓补满", "征兵", "补到五千", "出兵", "打西边");
+        String html = PlanCard.chainHtml(p);
+        assertTrue(html.contains("ya-plan-chain"), html);
+        assertTrue(html.contains(">先<"), "第一步用「先」：" + html);
+        assertTrue(html.contains(">然后<"), "第二步用「然后」：" + html);
+        assertTrue(html.contains(">最后<"), "最后一步用「最后」：" + html);
+        assertEquals(2, count(html, "class=\"ya-plan-arrow\""), "三步之间两个箭头：" + html);
+        assertEquals(3, count(html, "class=\"ya-plan-node\""), html);
+        // 箭头在节点之间，不在同一行里（每步独占一行）
+        assertTrue(html.indexOf("ya-plan-arrow") > html.indexOf("攒粮"), "箭头在第一步之后：" + html);
+        assertTrue(html.indexOf("ya-plan-arrow") < html.indexOf("征兵"), "箭头在第二步之前：" + html);
     }
 
     @Test
-    void step_text_is_escaped() {
-        AiPlan plan = plan("搞定 <script>", 1, null);
-        plan.steps.get(0).title = "<b>危险</b>";
-        String html = PlanCard.stepsHtml(plan);
-        assertFalse(html.contains("<b>"), "标题里的标签必须转义：" + html);
-        assertTrue(html.contains("&lt;b&gt;"), "转义后的文本要在：" + html);
-        assertFalse(PlanCard.summaryHtml(plan).contains("<script>"), "摘要也要转义");
+    @DisplayName("卡片预览只画前两步 + 一句「还有 N 步」")
+    void previewStopsAfterTwoSteps() {
+        AiPlan p = plan("五步计划", "", "一", "a", "二", "b", "三", "c", "四", "d", "五", "e");
+        String preview = PlanCard.previewChainHtml(p);
+        assertEquals(2, count(preview, "class=\"ya-plan-node\""), preview);
+        assertTrue(preview.contains("还有 3 步"), preview);
+        assertTrue(preview.contains("点开看全的"), preview);
+
+        String full = PlanCard.chainHtml(p);
+        assertEquals(5, count(full, "class=\"ya-plan-node\""), full);
+        assertFalse(full.contains("还有"), full);
     }
 
     @Test
-    void risk_row_appears_only_when_present() {
-        assertEquals("", PlanCard.riskHtml(plan("没事", 3, "")), "没风险就不给内容");
-        assertEquals("", PlanCard.riskHtml(plan("没事", 3, null)), "null 风险也不给内容");
-        assertEquals("可能亏钱", PlanCard.riskHtml(plan("有风险", 3, "可能亏钱")), "有风险就原样给文本");
-    }
-
-    // ------------------------------------------------------------------ 交互
-
-    @Test
-    void confirm_calls_handler_once_and_hides_card() {
-        List<AiPlan> handled = new ArrayList<>();
-        YumoAiTools.setPlanConfirmHandler(handled::add);
-
-        AiPlan plan = plan("赶紧出兵", 3, "");
-        PlanCard.show(plan);
-        assertEquals(plan, PlanCard.current(), "收到计划后卡片上要有它");
-
-        assertEquals(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm(), "有处理方时确认要成功");
-        assertEquals(1, handled.size(), "「就这么干」要把计划交出去一次");
-        assertEquals(plan, handled.get(0), "交出去的就是卡片上那份");
-        assertNull(PlanCard.current(), "点完确认卡片要收起");
+    @DisplayName("详情页最多画 6 步（模型给二十步也不撑爆界面）")
+    void chainCapsAtSixSteps() {
+        String[] steps = new String[20];
+        for (int i = 0; i < steps.length; i++) {
+            steps[i] = "第 " + i + " 步";
+        }
+        AiPlan p = plan("很多步", "", steps);
+        assertEquals(PlanCard.MAX_STEPS, count(PlanCard.chainHtml(p), "class=\"ya-plan-node\""));
     }
 
     @Test
-    void cancel_does_not_call_handler_and_appends_notice() {
-        List<AiPlan> handled = new ArrayList<>();
-        YumoAiTools.setPlanConfirmHandler(handled::add);
+    @DisplayName("摘要和步骤文字都转义（计划里有 < 也不会把页面搞坏）")
+    void textIsEscaped() {
+        AiPlan p = plan("<b>造反</b>", "有 <风险>", "打 <城>", "带 & 兵");
+        String summary = PlanCard.summaryHtml(p);
+        assertFalse(summary.contains("<b>造反"), summary);
+        assertTrue(summary.contains("&lt;b&gt;造反"), summary);
+        assertTrue(summary.contains("展开"), "卡片摘要后面要挂行内「展开」：" + summary);
 
-        PlanCard.show(plan("先别动", 3, ""));
-        assertTrue(PlanCard.cancel(), "有卡片时取消要生效");
+        String chain = PlanCard.chainHtml(p);
+        assertFalse(chain.contains("<城>"), chain);
+        assertTrue(chain.contains("&lt;城&gt;"), chain);
 
-        assertTrue(handled.isEmpty(), "「算了」不能触发 handler");
-        assertNull(PlanCard.current(), "取消后卡片要收起");
-        assertEquals("已取消", PlanCard.notice(), "聊天里要追加一条「已取消」");
+        String risk = PlanCard.riskHtml(p);
+        assertTrue(risk.contains("&lt;风险&gt;"), risk);
     }
 
     @Test
-    void new_plan_replaces_old_card_and_clears_notice() {
-        PlanCard.show(plan("旧计划", 3, ""));
+    @DisplayName("没风险就不出风险行")
+    void riskRowAppearsOnlyWhenPresent() {
+        assertTrue(PlanCard.riskHtml(plan("攒兵", "", "一", "a")).isEmpty());
+        assertFalse(PlanCard.riskHtml(plan("攒兵", "粮价会涨", "一", "a")).isEmpty());
+    }
+
+    // ------------------------------------------------------------------ 状态机
+
+    @Test
+    @DisplayName("新计划：待确认，可以决定")
+    void freshPlanIsPending() {
+        PlanCard.show(plan("攒兵", "", "一", "a"));
+        assertNotNull(PlanCard.current());
+        assertEquals("待确认", PlanCard.statusText());
+        assertTrue(PlanCard.canDecide());
+        assertEquals("<span class=\"ya-plan-state\">待确认</span>", PlanCard.statusHtml());
+    }
+
+    @Test
+    @DisplayName("执行计划：只调一次处理器，状态变「已确认」，之后不能再点")
+    void confirmCallsHandlerOnceAndLocksThePlan() {
+        AtomicInteger calls = new AtomicInteger();
+        YumoAiTools.setPlanConfirmHandler(p -> calls.incrementAndGet());
+        AiPlan p = plan("攒兵", "", "一", "a");
+        PlanCard.show(p);
+
+        assertSame(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm());
+        assertEquals(1, calls.get());
+        assertEquals("已确认", PlanCard.statusText());
+        assertFalse(PlanCard.canDecide(), "确认过就不能再确认一次");
+        assertSame(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm());
+        assertEquals(1, calls.get(), "第二次点不该再调处理器");
+        assertNotNull(PlanCard.current(), "计划留着给玩家看回执");
+    }
+
+    @Test
+    @DisplayName("取消计划：状态变「已取消」，计划不消失，也不能再执行")
+    void cancelKeepsPlanButLocksIt() {
+        AtomicInteger calls = new AtomicInteger();
+        YumoAiTools.setPlanConfirmHandler(p -> calls.incrementAndGet());
+        PlanCard.show(plan("攒兵", "", "一", "a"));
+
+        assertTrue(PlanCard.cancel());
+        assertEquals("已取消", PlanCard.statusText());
+        assertFalse(PlanCard.canDecide());
+        assertNotNull(PlanCard.current());
+        assertSame(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm());
+        assertEquals(0, calls.get(), "取消过的计划不该还能被执行");
+        assertFalse(PlanCard.cancel(), "已经取消的不再重复取消");
+    }
+
+    @Test
+    @DisplayName("没人接手执行：状态「处理失败」，计划留着")
+    void confirmWithoutHandlerMarksFailed() {
+        PlanCard.show(plan("攒兵", "", "一", "a"));
+        assertSame(PlanCard.ConfirmOutcome.NO_HANDLER, PlanCard.confirm());
+        assertEquals("处理失败", PlanCard.statusText());
+        assertNotNull(PlanCard.current());
+        assertFalse(PlanCard.canDecide());
+    }
+
+    @Test
+    @DisplayName("没有计划时的几个入口都不炸")
+    void noPlanIsSafe() {
+        assertNull(PlanCard.current());
+        assertNull(PlanCard.status());
+        assertEquals("", PlanCard.statusText());
+        assertFalse(PlanCard.canDecide());
+        assertSame(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm());
+        assertFalse(PlanCard.cancel());
+        assertEquals("", PlanCard.statusHtml());
+        assertEquals("", PlanCard.summaryHtml(null));
+        assertEquals("", PlanCard.chainHtml(null));
+        assertEquals("", PlanCard.riskHtml(null));
+        assertEquals("", PlanCard.key(null));
+    }
+
+    @Test
+    @DisplayName("新计划替换旧的：状态回到「待确认」")
+    void newPlanReplacesOldAndResetsStatus() {
+        PlanCard.show(plan("攒兵", "", "一", "a"));
         PlanCard.cancel();
-        assertEquals("已取消", PlanCard.notice());
+        assertEquals("已取消", PlanCard.statusText());
 
-        AiPlan next = plan("新计划", 2, "");
-        PlanCard.show(next);
-        assertEquals(next, PlanCard.current(), "新计划要替换旧卡片");
-        assertNull(PlanCard.notice(), "新计划来了旧提示就收掉");
+        PlanCard.show(plan("改去种田", "", "一", "a"));
+        assertEquals("待确认", PlanCard.statusText());
+        assertTrue(PlanCard.canDecide());
+        assertEquals("改去种田", PlanCard.current().summary);
     }
 
     @Test
-    void confirm_without_handler_keeps_card() {
-        YumoAiTools.setPlanConfirmHandler(null);
-        AiPlan plan = plan("没人接手", 3, "");
-        PlanCard.show(plan);
-        assertEquals(PlanCard.ConfirmOutcome.NO_HANDLER, PlanCard.confirm(), "没注册处理方要报 NO_HANDLER");
-        assertEquals(plan, PlanCard.current(), "没有处理方时卡片别消失，玩家还能看见计划");
+    @DisplayName("指纹：内容变了、只是状态变了，都要换指纹")
+    void keyTracksContentAndStatus() {
+        AiPlan p = plan("攒兵", "", "一", "a");
+        PlanCard.show(p);
+        String pending = PlanCard.key(p);
+        PlanCard.cancel();
+        String cancelled = PlanCard.key(p);
+        assertFalse(pending.equals(cancelled), "状态变了指纹必须变，否则卡片停在「待确认」");
+        assertTrue(cancelled.endsWith("已取消"), cancelled);
     }
 
     @Test
-    void confirm_without_plan_reports_nothing_to_do() {
-        assertEquals(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm(), "没卡片时确认是空操作");
-        assertFalse(PlanCard.cancel(), "没卡片时取消也是空操作");
-        assertNull(PlanCard.notice(), "空操作不该留下提示");
+    @DisplayName("清空后什么都不剩")
+    void clearResetsEverything() {
+        PlanCard.show(plan("攒兵", "", "一", "a"));
+        PlanCard.clear();
+        assertNull(PlanCard.current());
+        assertNull(PlanCard.status());
+        assertFalse(PlanCard.canDecide());
+    }
+
+    // ------------------------------------------------------------------ 版本与注册
+
+    @Test
+    @DisplayName("页面版本号两个文件同号，且不回到旧号（详情页是这一版新增的）")
+    void pageVersionsAgree() throws IOException {
+        Path root = Path.of("src/main/resources/yumoai-ai");
+        String a = Files.readString(root.resolve("pages/version.txt")).trim();
+        String b = Files.readString(root.resolve("version.txt")).trim();
+        assertEquals(a, b);
+        assertTrue(Integer.parseInt(a) >= 13, "加了详情页，版本号要 >= 13：" + a);
     }
 
     private static int count(String haystack, String needle) {
         int n = 0;
-        int from = 0;
-        while (true) {
-            int at = haystack.indexOf(needle, from);
-            if (at < 0) {
-                return n;
-            }
+        int at = 0;
+        while ((at = haystack.indexOf(needle, at)) >= 0) {
             n++;
-            from = at + needle.length();
+            at += needle.length();
         }
+        return n;
     }
 }

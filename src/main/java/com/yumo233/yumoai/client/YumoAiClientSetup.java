@@ -86,6 +86,11 @@ public final class YumoAiClientSetup {
         // submit_plan 根本不会出现在工具列表里，这里也就永远不会被调到。
         YumoAiTools.setPlanCardListener(YumoAiUi::showPlan);
 
+        // ---- 工具调用记录：聊天区里每调一次工具留一行 ----
+        // 走「内置观察者」这一路，不占玩家/下游模组挂的 setToolObserver：
+        // worldbox 那边自己挂了一个（只写日志），记录不能因为别人也挂了就消失。
+        YumoAiTools.setBuiltinObserver(YumoAiUi.toolRecordObserver());
+
         YumoAiMod.LOGGER.info("[yumoai] 客户端初始化完成。");
     }
 
