@@ -121,8 +121,10 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 
 ## 5. 门禁
 
-`GATES.md` 的 `G-WIRE-01..09`（本机维护，不进 git），外加复跑新基线时追加的 `G-WIRE-10`。
-十条都是真实跑出来的读数（2026-12-09 在 rebase 后的 `d40bcc0` 上复跑）：
+`GATES.md` 的 `G-WIRE-01..09`（本机维护，不进 git），外加复跑新基线时追加的 `G-WIRE-10` 与
+`G-TINY-09`。
+前十条都是真实跑出来的读数（2026-12-09 在 rebase 后的 `d40bcc0` 上复跑）；末一条是 PR rebase 到
+`origin/main` 之后的复拍（head `8ab5312`），口径与 G-TINY-08 一致。
 
 | 编号 | 一句话结论 |
 |---|---|
@@ -137,6 +139,7 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 | G-WIRE-09 | `git diff --stat origin/main...HEAD` = 19 个文件、1359 增 54 删；目录只在 ui / pages / test / docs / ci-visual / visual.yml |
 | G-WIRE-10 | 新基线复跑（本次）：构建 8s、238 测试 0 失败、矩阵正负例、`AuiOverlayWireTest` 11 条、云端四组 `verdict=0` —— 逐项读数见 `GATES.md` |
 | G-TINY-01..08 | 小形态文字适配的门禁（见 §7）：构建 15s、`files=30 tests=245 failures=0 errors=0 skipped=4`、`AuiTinyTextTest` 7 条全绿、矩阵正负例不变、云端四组各 `verdict=0` —— 逐项读数见 `GATES.md` 的 G-TINY 段 |
+| G-TINY-09 | **rebase 后四组云端复拍**（新基线 `7ea2537` 语义下），head `8ab5312`：构建 2s 出 `yumoai-1.1.6.jar`、`files=31 tests=248 failures=0 errors=0 skipped=4`、矩阵正负例不变、四 run 全 `conclusion=success` 且 `verdict=0`（46/56 PASS、0 FAIL、3 SOFT） |
 
 ## 6. 已知限制
 
@@ -175,19 +178,25 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 | `src/test/java/com/yumo233/yumoai/ui/AuiTinyTextTest.java`（新增） | 7 条静态门禁：`G-TINY-03a/03b`（页脚不是 scroll 后代、无 sticky）、`G-TINY-04a`..`04d`（按钮 nowrap、小形态 `.ya-row` 折行、空态折行、标签可收缩）、`G-TINY-05`（11 个原 id 全在） |
 | `ci/visual/scenario/yumoai/overlay-wire-gate.sh` | 新增 `G-TINY-06` 段：小形态下每个按钮 `h ≤ 20`（单行）、页脚 `bottom ≤ panel bottom-2`、按钮 `right ≤ panel right-2`、空态 `w ≤ panel w-12` |
 
-### 7.3 四组真机读数（云端 `visual.yml`，`scaffold_ref=visual-v4`，head `2abcd78`）
+### 7.3 四组真机读数（云端 `visual.yml`，`scaffold_ref=visual-v4`，head `8ab5312`）
+
+> head `2abcd78` 那一轮四组读数已作废：PR rebase 到 `origin/main` 时基线变更（`7ea2537` 小视口收窄上限），
+> 且云端 `1024x768@2` 组出现一次「面板宽 512 / 高 97 / 输入框宽 0」的判红。查日志是探针抢跑，不是接线问题：
+> 面板刚 open 就发 `/yumoai uirects`，AUI 只到 `FIRST_PAINT`（elapsedMs=327），样式要 `CSS_SETTLED`(413ms) / 
+> `READY_PAINT`(597ms) 才落定，量到的是没套样式的布局。已在 `overlay-wire.sh` 的三处探针前加 `wait_paint`
+（等对应文档的 `stage=READY_PAINT`，等不到只记一笔照常探针由门禁判红），提交 `8ab5312`，四组云端重拍。
 
 四次 `workflow_dispatch` 全 `conclusion=success`，四份判据全 `verdict=0`：
 
 | 组 | run id | artifact | 窗口×档位 | GUI 视口 | 形态（对话 / 设置 / HUD） | 设置页页脚 | 按钮 | 空态 | 非黑比（hud / chat / config） |
 |---|---|---|---|---|---|---|---|---|---|
-| 1 | 48144599170 | `visual-yumoai-67` | 1536×864@1 | 1536×864 | `modal-full` 360×250 / `modal-full` 320×220 / `persistent-full` 320×104 | 610,515 316×25，bottom=540 ≤ 542-2 | 10 个，全 h=19 | 344×13（panel 360） | 0.9992 / 0.9992 / 0.9990 |
-| 2 | 48144608182 | `visual-yumoai-68` | 1536×864@3 | 512×288 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 158,181 196×25，bottom=206 ≤ 208-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9925 / 0.9926 / 0.9913 |
-| 3 | 48144616494 | `visual-yumoai-69` | 854×480@2 | 427×240 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 116,157 196×25，bottom=182 ≤ 184-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9901 / 0.9901 / 0.9881 |
-| 4 | 48144623685 | `visual-yumoai-70` | 1024×768@2 | 512×384 | `modal-compact` 300×180 / `modal-compact` 300×180 / `persistent-compact` 240×52 | 108,255 296×25，bottom=280 ≤ 282-2 | 10 个，全 h=19 | 284×13（panel 300） | 0.9939 / 0.9942 / 0.9927 |
+| 1 | 48170492564 | `visual-yumoai-75` | 1536×864@1 | 1536×864 | `modal-full` 360×250 / `modal-full` 320×220 / `persistent-full` 320×104 | 610,515 316×25，bottom=540 ≤ 542-2 | 10 个，全 h=19 | 344×13（panel 360） | 0.9983 / 0.9985 / 0.9983 |
+| 2 | 48170512639 | `visual-yumoai-76` | 1536×864@3 | 512×288 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 158,181 196×25，bottom=206 ≤ 208-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9924 / 0.9926 / 0.9912 |
+| 3 | 48170526951 | `visual-yumoai-77` | 854×480@2 | 427×240 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 116,157 196×25，bottom=182 ≤ 184-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9901 / 0.9901 / 0.9881 |
+| 4 | 48170554143 | `visual-yumoai-78` | 1024×768@2 | 512×384 | `modal-compact` 300×180 / `modal-compact` 300×180 / `persistent-compact` 240×52 | 108,255 296×25，bottom=280 ≤ 282-2 | 10 个，全 h=19 | 284×13（panel 300） | 0.9948 / 0.9948 / 0.9933 |
 
 判据条数：第 1、4 组各 46 PASS / 0 FAIL / 3 SOFT（非小形态，不跑按钮单行那 10 条）；第 2、3 组各
-56 PASS / 0 FAIL / 3 SOFT。SOFT 全是截图非黑比，只记录不判红。
+56 PASS / 0 FAIL / 3 SOFT。四份末行都是 `verdict=0`。SOFT 全是截图非黑比，只记录不判红。
 
 关键对照（改前 → 改后，第 3 组 854×480@2 为例）：
 
@@ -215,4 +224,7 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 3. **滚动区内容仍可能 `insidePanel=false`**：`modal-tiny` 面板只有 128 高，设置页内容比它长，未滚到的
    行（`ya-engine-start/restart`、`ya-hud-enabled`、四个 anchor）矩形落在面板外属正常；判据只断横向不出框。
 4. **本机终验未做**：按约束不起本机客户端，字形观感仍只有云端软件渲染。
+5. **探针要等样式落定**：`/yumoai uirects` 必须在文档 `stage=READY_PAINT` 之后再发，否则量到的是没套样式的
+   布局（面板占满整屏、输入框宽 0），门禁会假红。场景脚本已用 `wait_paint` 兜住，但将来加新页面探针时，
+   仍然要等这一拍——别「open 完立刻量」。
 
