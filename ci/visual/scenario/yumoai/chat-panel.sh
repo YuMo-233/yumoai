@@ -88,6 +88,74 @@ panel_open() {
     esac
 }
 
+# 最后一次 uirects dump 里某个选择器的完整 rect 行（读不到输出空）。
+last_rect_line() {
+    grep -a "uirects rect doc=yumoai/ai/chat-screen.html sel=$1 " "$LOG" 2>/dev/null | tail -1
+}
+
+# 从 rect 行里取 w 和 h（空格分隔）。
+rect_wh() {
+    sed -n 's/.* w=\([0-9-]*\) h=\([0-9-]*\).*/\1 \2/p'
+}
+
+# 等 AUI 自己报「样式/字体/布局都结算完」——这是 ApricityUI 的确定性就绪信号，不是猜时间。
+# 它晚于最后一次 layout commit 且带 quietMs=150；在这之前读矩形会读到「首帧未上样式」的中间态。
+# 注意 status 有 ready 与 ready-no-paint 两种，前缀都算就绪。
+wait_aui_ready() {
+    local limit="${1:-10}" i
+    for ((i = 1; i <= limit * 5; i++)); do
+        if [ -f "$LOG" ] && grep -aqE '\[AUI Open\].*path=yumoai/ai/chat-screen\.html .*stage=SUMMARY status=ready' "$LOG"; then
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
+# 客户端日志里已发生的 uirects dump 次数（每次 dump 打一行 window 头）。
+count_dumps() {
+    local n
+    n=$(grep -ac 'uirects window=' "$LOG" 2>/dev/null)
+    printf '%s' "${n:-0}"
+}
+
+# 再补一次「读数稳定」确认：连发两次 /yumoai uirects，连续两轮读数完全相同，
+# 且 .ya-panel 的 w/h > 0、#ya-input 的 w > 0，才认为布局就绪。
+# 最多轮询 VB_LAYOUT_TIMEOUT 秒（默认 10）。超时不算绿：layout_ready=0 并把最后一组读数写进 scene.txt。
+wait_layout_ready() {
+    local deadline prev="" cur pw ph iw ih dumps n=0 ok=0 i
+    dumps=$(count_dumps)
+    deadline=$(( $(date +%s) + VB_LAYOUT_TIMEOUT ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        vb_cmd '/yumoai uirects' >/dev/null || true
+        n=$((n + 1))
+        for ((i = 0; i < 25; i++)); do
+            if [ "$(count_dumps)" -gt "$dumps" ]; then
+                dumps=$((dumps + 1)); break
+            fi
+            sleep 0.2
+        done
+        pw=$(last_rect_line '.ya-panel' | rect_wh)
+        iw=$(last_rect_line '#ya-input' | rect_wh)
+        ph=${pw#* }; pw=${pw%% *}
+        ih=${iw#* }; iw=${iw%% *}
+        cur="panel=${pw}x${ph} input_w=${iw}"
+        if [ -n "$prev" ] && [ "$cur" = "$prev" ] \
+            && [ "${pw:-0}" -gt 0 ] && [ "${ph:-0}" -gt 0 ] && [ "${iw:-0}" -gt 0 ]; then
+            ok=1
+            break
+        fi
+        prev="$cur"
+        sleep 0.2
+    done
+    LAYOUT_POLLS=$n
+    LAYOUT_OK=$ok
+    LAYOUT_LAST_PANEL=$(last_rect_line '.ya-panel')
+    LAYOUT_LAST_INPUT=$(last_rect_line '#ya-input')
+    LAYOUT_LAST_PLAN=$(last_rect_line '#ya-plan')
+    return 0
+}
+
 # 等某个界面出现（最多 $2 × 0.5 秒）。非 0 返回表示没等到。
 wait_screen() {
     local pattern="$1" tries="$2" i st
@@ -95,6 +163,20 @@ wait_screen() {
         st=$(vb_get /api/screen/state)
         case "$st" in
             *"$pattern"*) printf '  第 %d 次轮询命中：%s\n' "$i" "$st"; return 0 ;;
+        esac
+        sleep 0.5
+    done
+    return 1
+}
+
+# 等加载界面彻底退场（screen/state 的 name 为 null）。
+# ReceivingLevelScreen 还在时按 V 会被它吃掉（Item 149 的根因），固定 sleep 2 秒在慢机器上不够。
+wait_no_screen() {
+    local limit="${1:-30}" i st
+    for ((i = 1; i <= limit * 2; i++)); do
+        st=$(vb_get /api/screen/state)
+        case "$st" in
+            *'"name":null'*) printf '  第 %d 次轮询：屏幕已清空\n' "$i"; return 0 ;;
         esac
         sleep 0.5
     done
@@ -120,9 +202,12 @@ case "$resp" in
 esac
 kv world "$WORLD"
 kv seed "$SEED"
-# 世界进去后还有几帧地形构建与出生点定位，等它稳下来再按 V：
-# 此刻 screen 必须是 null，V 才会走 KeyMapping 那条路（有界面时按键被界面吃掉）。
-sleep 2
+# 世界进去后还有加载界面（ReceivingLevelScreen）与出生点定位，等它彻底退场再按 V：
+# 有界面时按键被界面吃掉，V 压根到不了 KeyMapping。
+if ! wait_no_screen 30; then
+    say "【注意】30 秒内加载界面没退场，仍按 V；若失败会走 fail_panel 记录"
+fi
+sleep 0.5
 echo "> /api/screen/state（按 V 前）=> $(vb_get /api/screen/state)"
 
 echo "== 2. 按 V 开对话面板（KeyMapping open_chat → YumoAiUi.openChat）=="
@@ -156,6 +241,9 @@ fi
 kv panel_v 1
 
 echo "== 3. 探针：把三个页面的视口与元素矩形写进客户端日志 =="
+# 探针读到的是「当下这一帧」的布局。AUI 打开面板要经历 首帧(无样式) → 样式结算 → 字体结算 →
+# 重排 三次 layout commit，早读会把 427x97 这种中间态写进日志，判据于是假红（Item 151）。
+# 所以先等 AUI 自己报 READY（确定性信号），再连读到读数稳定，最后才拍图；不靠加长 sleep 碰运气。
 resp=$(vb_cmd '/yumoai uirects')
 echo "> /yumoai uirects => $resp"
 probe_seen=0
@@ -172,10 +260,28 @@ if [ "$probe_seen" -ne 1 ]; then
     say "【注意】没在 $LOG 里等到 uirects 的矩形行；照常拍图，门禁会读日志判红"
 fi
 
+echo "== 3b. 等布局就绪（AUI READY + 读数稳定）=="
+aui_ready=0
+if wait_aui_ready 10; then aui_ready=1; fi
+kv aui_ready "$aui_ready"
+if [ "$aui_ready" -ne 1 ]; then
+    say "【注意】10 秒内没等到 AUI 的 stage=SUMMARY status=ready；仍按读数稳定判，超时就记 layout_ready=0"
+fi
+VB_LAYOUT_TIMEOUT="${VB_LAYOUT_TIMEOUT:-10}"
+wait_layout_ready
+kv layout_ready "$LAYOUT_OK"
+kv layout_polls "$LAYOUT_POLLS"
+kv layout_last_panel "$LAYOUT_LAST_PANEL"
+kv layout_last_input "$LAYOUT_LAST_INPUT"
+kv layout_last_plan "$LAYOUT_LAST_PLAN"
+if [ "$LAYOUT_OK" -ne 1 ]; then
+    say "【注意】${VB_LAYOUT_TIMEOUT} 秒内布局读数没稳定/没到位，layout_ready=0；最后一组读数已写进 scene.txt，门禁照常判红（不凑绿）"
+fi
+
 echo "== 4. 拍干净帧 =="
 # 面板一开，原版 HUD 与 yumoai 的 HUD 平面文档都不画了（screen != null），帧里只有世界 + 面板。
-# 留 1 秒让 AUI 完成一次布局/字体上传，别拍到第一帧的空白画布。
-sleep 1
+# 就绪判定在上面（3b），这里只留半秒让这一帧真正提交给 GPU，别拍到布局算完但还没上屏的那帧。
+sleep 0.5
 shot "chat-panel"
 
 hdr=$(grep -a 'uirects window=' "$LOG" 2>/dev/null | tail -1)
