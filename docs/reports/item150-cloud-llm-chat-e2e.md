@@ -4,19 +4,23 @@
 
 云端拍图场景里**真的起了 llama-server**（llama.cpp b12972 + Qwen2.5-0.5B-Instruct q4_k_m，CPU 推理），
 在对话面板里发了 3 句话、拿到 3 条非空回复、把面板连回复一起拍下来，判据实得
-**`verdict=0`（41 条 PASS / 0 条 FAIL）**；比纯拍图多花 **约 14 秒**，比纯拍图总耗时区间没多出去。
+**`verdict=0`（41 条 PASS / 0 条 FAIL）**；比纯拍图多花 **约 15 秒**，整轮总耗时反而没超出纯拍图的区间。
 
-- 终版 run：<https://github.com/YuMo-233/yumoai/actions/runs/48012974179>（`conclusion=success`）
-- 产物 artifact：`visual-yumoai-50`（60,511,176 字节）
-- 拍到回复的那张图：artifact 里 `yumoai/chat-panel-e2e/shots/chat-panel-e2e.png`（112,384 字节，854x480）
+- 终版 run：<https://github.com/YuMo-233/yumoai/actions/runs/48017965102>（`conclusion=success`，`scaffold_ref=visual-v3`）
+- 产物 artifact：`visual-yumoai-52`（60,499,827 字节）
+- 拍到回复的那张图：artifact 里 `yumoai/chat-panel-e2e/shots/chat-panel-e2e.png`（99,525 字节，854x480）
+- 前一轮（工具层还钉 `visual-v1`，中文拍成方块）：run 48012974179 / artifact `visual-yumoai-50`
 
 复跑：
 
 ```sh
 gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
   -f scene=yumoai/chat-panel-e2e \
-  -f gate_script=ci/visual/scenario/yumoai/chat-panel-e2e-gate.sh
+  -f gate_script=ci/visual/scenario/yumoai/chat-panel-e2e-gate.sh \
+  -f scaffold_ref=visual-v3
 ```
+
+备注：**手动触发的可选场景，不进 PR 必过集**（见「要不要进必过门禁」一节）。
 
 ## 交付物
 
@@ -25,7 +29,7 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 | `ci/visual/scenario/yumoai/chat-panel-e2e.sh` | 新场景：摆引擎与模型 → 进世界 → `/yumoai on` 起引擎 → V 开面板 → 发 3 句 → 等 3 条非空回复 → 探针 + 拍图 |
 | `ci/visual/scenario/yumoai/chat-panel-e2e-gate.sh` | 配套门禁：引擎侧 6 条 + 回复侧 5 条 + 结构侧 30 条硬判据，末尾 `verdict=` |
 | `src/main/java/com/yumo233/yumoai/core/YumoAiClient.java` | `wrap().onDone` 里加一条 `[yumoai-ai] 本轮回复 N 字（截断=…）` 日志，作为「非空回复」的唯一锚点 |
-| `ci/visual/scenario/yumoai/chat-panel.sh` | **未改**，默认场景语义仍是「没引擎面板也能开」 |
+| `ci/visual/scenario/yumoai/chat-panel.sh` | **本任务没动**（默认场景语义仍是「没引擎面板也能开」；main 上 Item 151 的布局轮询改动随合并进来，与本任务无关） |
 
 工具层（mc-ai-scaffold 的 `.github/visual/*`、`visual-shot.yml`）一行没动；`GATES.md` 按工单要求一行没动。
 
@@ -98,9 +102,27 @@ verdict=0
 引擎侧同时留了 token 统计：`prompt eval time = 393.90 ms / 20 tokens`、`eval time = 51.95 ms / 2 tokens`
 （就是那个 `2`）等 4 次请求，证明是真推理出来的字，不是回放。
 
-**云端客户端没装中文字体**：第 1 问是中文，界面把中文渲染成方块（截图上是一排 □），
-所以第 2、3 问改成英文提问——回复正文才能在截图里读出来。这不是产品 bug，是云端镜像缺字体，
-要拍中文画面得自己往镜像里塞字体，本轮没做。
+第 1 问是中文提问，截图里能看到 `你好，用一句话介绍你自己。` 和模型的中文回复
+`我叫XXX，是一名AI开发人员。`；第 2 问回 `2`；第 3 问回
+`I can answer questions, provide information, and perform tasks.`（气泡里换行显示）。
+界面文案也都正常：`说完了吗。Enter 继续说。`、输入框占位 `输入想说的话，按 Enter 发送`、按钮 `发送`。
+
+### 中文先前为什么是方块：钉错了工具层版本，不是产品也没缺字体
+
+第一版报告把「中文全是 □」写成「云端镜像缺字体」，这是错的。根因是场景钉了 `scaffold_ref=visual-v1`，
+而 `fonts-noto-cjk` 是工具层从 `visual-v2` 起才装的（`.github/visual/headless.sh` 里
+`MC_PKGS=(xvfb mesa-utils libgl1-mesa-dri libglx-mesa0 libopenal1 fonts-noto-cjk)`）；
+`visual-shot.yml` v1→v3 的差别只有 artifact `retention-days: 7` 这一处。
+
+换成 `visual-v3` 后同一个场景同一个客户端，日志里直接有自证行：
+
+```
+fontconfig 可见 CJK 字体条目：15（0 = 中文会渲染成方块）
+中文字体匹配：NotoSansCJK-Regular.ttc: "Noto Sans CJK SC" "Regular"
+```
+
+结论：**中文方块是钉 v1 造成的，钉 v3 就没了**；模组这边的字体链路（AUI 走系统字体栈）本来就是对的。
+以后排查方块，先看这两行，`0` 就是字体包没装或没被 fontconfig 扫到。
 
 ## 多花多少秒
 
@@ -111,42 +133,70 @@ verdict=0
 | 47930687215 | 纯拍图（2026-12-07，冷缓存） | 17.0 s | 234 s |
 | 48006028737 / 48006035428 / 48006044757 | 纯拍图（同日 main，热缓存） | 21 / 19 / 20 s | 119 / 147 / 133 s |
 | **48012974179** | **真引擎对话** | **34.7 s** | **119.8 s** |
+| **48017965102** | **真引擎对话（v3，含中文字体）** | **35.4 s** | **105.6 s** |
 
-结论：**场景段多花约 14 秒**（34.7 vs 20）；**整轮总耗时落在纯拍图的区间内**（119.8 s 对 119–147 s）。
+结论：**场景段多花约 15 秒**（35.4 vs 20）；**整轮总耗时没变多**（105.6 s 对 119–147 s，还更快）。
 整轮没变多，是因为构建与 Gradle 缓存的波动本来就有 ±20 s，比引擎这点开销还大。
 
-14 秒花在哪（场景脚本自己的 `phase-timing.tsv`，毫秒为中位，取 run 48012974179）：
+15 秒花在哪（场景脚本自己的 `phase-timing.tsv`，取 run 48017965102；括号里是前一轮 48012974179 的值）：
 
 | 环节 | 耗时 |
 | --- | --- |
-| 引擎 tar 下载（23.7 MB） | 0.25 s |
-| 解压 + 摆位 + 改名 + 壳脚本 | 0.61 s |
-| 模型下载（491 MB） | 1.01 s |
-| 进世界（两场景共有，不计入增量） | 17.9 s |
-| `/yumoai on` → 引擎就绪（含 waitHealthy + selfCheck） | 3.09 s |
-| 第 1 轮问答 | 4.40 s |
-| 第 2 轮问答 | 1.23 s |
-| 第 3 轮问答 | 2.32 s |
-| 发送/轮询/uirects 探针等零碎 | ≈ 0.5 s |
-| **合计增量** | **≈ 13.4 s** |
+| 引擎 tar 下载（23.7 MB） | 1.16 s（0.25 s） |
+| 解压 + 摆位 + 改名 + 壳脚本 | 1.09 s（0.61 s） |
+| 模型下载（491 MB） | 0.52 s（1.01 s） |
+| 进世界（两场景共有，不计入增量） | 17.6 s |
+| `/yumoai on` → 引擎就绪（含 waitHealthy + selfCheck） | 3.10 s（3.09 s） |
+| 第 1 轮问答 | 3.76 s（4.40 s） |
+| 第 2 轮问答 | 1.30 s（1.23 s） |
+| 第 3 轮问答 | 2.36 s（2.32 s） |
+| V 开面板 + 发送/轮询/uirects 探针等零碎 | ≈ 0.9 s |
+| **合计增量** | **≈ 14.2 s** |
 
-引擎加载与推理都是 CPU（`-ngl 99` 但 runner 无 CUDA，实际回落到 CPU）：模型加载 ~1.3 s，
-生成速度 11–19 token/s，prompt 处理 50–67 token/s。首轮最慢（4.4 s，冷 KV + 长提示），后面 1–2 s。
+引擎加载与推理都在 CPU 上（runner 无 CUDA）：模型加载 ~1.5 s，prompt 处理 28–66 token/s，生成 8.7–13 token/s。
 
-## 「非空回复」这条判据稳不稳（连跑 3 轮）
+## 「非空回复」这条判据稳不稳（连跑 4 轮）
 
 | run | 第 1 轮 | 第 2 轮 | 第 3 轮 | verdict |
 | --- | --- | --- | --- | --- |
 | 48008010800 | 21 字 | 1 字 | 19 字 | 0 |
 | 48009816076 | 23 字 | 1 字 | 17 字 | 0 |
 | 48012974179 | 31 字 | 1 字 | 72 字 | 0 |
+| 48017965102（v3） | 16 字 | 1 字 | 63 字 | 0 |
 
-**3 轮 9 条回复全部非空，0 条翻车**。观察：
+**4 轮 12 条回复全部非空，0 条翻车**（末轮是换成 v3 工具层后跑的，中文提问与中文回复都正常渲染）。
 
-- 第 2 轮（`1+1=?` 只准回数字）三轮都是**正好 1 个字**（`2`），字长最短但稳定 >0；
-- 第 1 轮（中文自我介绍）21–31 字，第 3 轮（英文一句话）17–72 字，波动大但不会空；
+- 第 2 轮（`1+1=?` 只准回数字）四轮都是**正好 1 个字**（`2`），字长最短但稳定 >0；
+- 第 1 轮（中文自我介绍）16–31 字，第 3 轮（英文一句话）17–72 字，波动大但不会空；
 - 真正的风险不是「空回复」，而是**0.5B 可能不守格式**（比如第 2 轮回一长串），所以判据只看字长 >0、
   不看内容，这条设计是对的；换成断言「回的是数字」会红。
+
+## 门禁里没有「字数 ≥ N」这类断言
+
+核实过：整套门禁里跟字数有关的阈值只有两处，都是下限不得低于 1 的语义，没有「至少 N 个字」的上限式断言。
+
+| 位置 | 断言 |
+| --- | --- |
+| `chat-panel-e2e-gate.sh:135` | `[ "${REPLY_COUNT:-0}" -ge 3 ]` —— 只要**条数** ≥ 3（3 轮各一条） |
+| `chat-panel-e2e-gate.sh:144` | `[ -n "$chars" ] && [ "$chars" -gt 0 ]` —— 单条**字长 > 0** |
+| `chat-panel-e2e-gate.sh:159` | `[ -n "$chars" ] && [ "$chars" -gt 0 ]` —— 逐轮字长 > 0 |
+| `chat-panel-e2e-gate.sh:122` | `model_bytes -gt 100000000` —— 模型字节数，跟回复无关 |
+
+数值阈值全部是 `> 0` 与 `>= 3`，`1+1=?` 那种一字回复不会被误伤（实测四轮都是 1 字，全绿）。
+
+## 要不要进必过门禁：不进，挂成手动可选场景
+
+**手动触发、不进 PR 必过集**，两个理由都是硬的：
+
+- 时间：真引擎这轮比纯拍图多约 15 秒（引擎摆位 2.78 s + 起引擎 3.10 s + 三轮问答 7.42 s + 开面板/探针 0.9 s）；
+- 存储：artifact 一轮 60.5 MB，是纯拍图 5.3 MB 的**十倍**，而 artifact 池只有 500 MB（已用 400 出头），
+  每 PR 必跑几轮就把池子吃穿。
+
+所以：场景与门禁脚本留在仓库里，默认场景仍是 `chat-panel`；需要的时候手动跑：
+**改对话链路（提示词/上下文/工具调用/流式）**、**改引擎启动（EnginePaths、命令行参数、健康检查、selfCheck）**、
+**换模型版本（gguf 或别名）** 时各跑一轮。
+
+**不删判据、不加 `continue-on-error`**：手动跑也要真红。
 
 ## 踩过的坑
 
