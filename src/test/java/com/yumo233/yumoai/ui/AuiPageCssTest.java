@@ -156,8 +156,12 @@ class AuiPageCssTest {
         assertNotNull(panel, "chat.css 里要有 .ya-hud-panel");
         assertTrue(panel.contains("bottom: var(--ya-hud-bottom)"),
                 "面板要真的用上 --ya-hud-bottom：" + panel);
-        assertTrue(panel.contains("width: min(var(--ya-hud-w), calc(100vw - 8px))"),
-                "宽度要按视口收窄");
+        // 宽度 = min(设计 token, 运行期预算 --ya-ov-w, 视口兜底)；预算值由
+        // AuiViewportCompensation 每 tick 写成裸 px，CSS 这边只消费变量。
+        assertTrue(panel.contains("width: min(var(--ya-hud-w), var(--ya-ov-w), calc(100vw - 8px))"),
+                "宽度要走设计 token + 运行期预算 + 视口兜底三层：" + panel);
+        assertTrue(panel.contains("height: min(var(--ya-hud-h), var(--ya-ov-h))"),
+                "高度也要走预算变量：" + panel);
 
         // Java 侧写的 inline style 优先级高于样式表，所以下限必须在代码里也兜一遍。
         assertTrue(YumoAiUi.HUD_BOTTOM_CLEARANCE_PX >= 26,

@@ -22,10 +22,11 @@ body.ya-config-body {
 }
 
 .ya-config-panel {
-    /* 设计尺寸走 token；视口更小时整块跟着缩，内部靠 .ya-config-scroll 滚动。 */
+    /* 设计尺寸走 token；运行期预算（--ya-ov-*，AuiViewportCompensation 按 MODAL 下发）
+       再往下收；视口更小时整块跟着缩，内部靠 .ya-config-scroll 滚动。 */
     box-sizing: border-box;
-    width: min(var(--ya-config-w), calc(100vw - 16px));
-    height: min(var(--ya-config-h), calc(100vh - 16px));
+    width: min(var(--ya-config-w), var(--ya-ov-w), calc(100vw - 16px));
+    height: min(var(--ya-config-h), var(--ya-ov-h), calc(100vh - 16px));
     display: flex;
     flex-direction: column;
     overflow: hidden;

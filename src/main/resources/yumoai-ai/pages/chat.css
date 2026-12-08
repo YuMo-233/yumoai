@@ -22,6 +22,14 @@ body.ya-config-body {
     --ya-font: 9px;
     --ya-line: 11px;
 
+    /* 运行期覆盖层预算（AuiViewportCompensation 每 tick 按 OverlayBudget 写到
+       <body> 内联 style 上，值是裸 px）。初值 9999px 等于「还没下发时不设上限」，
+       首帧仍然按下面的设计尺寸走；下发后 min() 会把面板收到预算形态以内。
+       注意：这里不许写 calc()/min()/clamp()——AUI 1.3.2 的 max-* 解析遇到函数
+       会静默跳过，预算值必须是裸长度。 */
+    --ya-ov-w: 9999px;
+    --ya-ov-h: 9999px;
+
     /* 对话屏：原版聊天框 320 宽、背包 176×166 —— 360×250 约等于背包两倍宽，
        就是「一个对话框」的量级（3 档下 1080×750 物理像素）。 */
     --ya-panel-w: 360px;
@@ -37,6 +45,7 @@ body.ya-config-body {
        日志区 6 行 = 6 × 11px 行高 + 5 × 2px 间距 = 76px。
        视口高 ≤400 时下面有 @media 覆盖成 2 行 + 总高硬上限 100（见「矮视口」那段）。 */
     --ya-hud-w: 320px;
+    --ya-hud-h: 104px;
     --ya-hud-log-h: 76px;
     --ya-hud-margin: 4px;
     --ya-hud-bottom: 26px;
@@ -106,10 +115,11 @@ body.ya-screen {
 }
 
 .ya-panel {
-    /* 设计尺寸走 token；视口比这小时按「视口 - 两侧留白」缩，任何 GUI 视口都不会撑破。 */
+    /* 设计尺寸走 token；运行期预算（--ya-ov-*）再往下收；视口更小时按「视口 - 两侧留白」缩。
+       三层都是 min()：设计值 = 原版控件量级，预算 = OverlayBudget 算出的形态，视口 = 兜底。 */
     box-sizing: border-box;
-    width: min(var(--ya-panel-w), calc(100vw - 16px));
-    height: min(var(--ya-panel-h), calc(100vh - 16px));
+    width: min(var(--ya-panel-w), var(--ya-ov-w), calc(100vw - 16px));
+    height: min(var(--ya-panel-h), var(--ya-ov-h), calc(100vh - 16px));
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -572,8 +582,11 @@ body.ya-hud {
     left: var(--ya-hud-margin);
     bottom: var(--ya-hud-bottom);
     box-sizing: border-box;
-    width: min(var(--ya-hud-w), calc(100vw - 8px));
-    max-height: calc(100vh - 6px);
+    width: min(var(--ya-hud-w), var(--ya-ov-w), calc(100vw - 8px));
+    /* 高度也走预算：--ya-hud-h 是设计自然高 104（边框 4 + 内边距 6 + 日志 76 + 提示 18），
+       --ya-ov-h 是 OverlayBudget 算出的形态高（full 104 / compact 52 / micro 22）。
+       原来的 max-height: calc(100vh - 6px) 在 AUI 1.3.2 里是空规则（max-* 不认 calc），删掉。 */
+    height: min(var(--ya-hud-h), var(--ya-ov-h));
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -642,4 +655,40 @@ body.ya-hud {
     overflow: hidden;
     text-overflow: ellipsis;
     text-shadow: 1px 1px rgba(0, 0, 0, 0.65);
+}
+/* ==================== 覆盖层形态（运行期） ====================
+   AuiViewportCompensation 按 OverlayBudget 给 body 挂 form-<形态> 类，CSS 只做
+   「内容折叠」这一件事；面板尺寸一律由 --ya-ov-w / --ya-ov-h 管，这里不写任何数字宽高。
+   形态类只加不改：所有现有 id/class 名字保持原样。 */
+
+/* 中号对话框：工具调用只留一行摘要（省略号截断），计划卡只留摘要行。 */
+body.form-modal-compact #ya-plan-steps {
+    display: none;
+}
+
+body.form-modal-compact #ya-log .ya-tool {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: normal;
+    overflow-wrap: normal;
+}
+
+/* 小号对话框：工具明细整行收起，计划卡压到两行以内（只留摘要 + 状态）。
+   「只留最近 2 轮对话」由 Java 侧按当前形态裁剪历史后重画（见 YumoAiUi#rebuildLog）。 */
+body.form-modal-small #ya-log .ya-tool {
+    display: none;
+}
+
+body.form-modal-small #ya-plan {
+    max-height: 44px;
+}
+
+/* 微型 HUD：只剩图标/计数那一行，提示行让位（22 高放不下 18 的提示行）。 */
+body.form-persistent-micro #ya-hud-hint {
+    display: none;
+}
+
+body.form-persistent-micro #ya-hud-log {
+    overflow-y: hidden;
 }

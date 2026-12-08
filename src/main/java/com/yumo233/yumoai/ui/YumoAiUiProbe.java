@@ -216,8 +216,14 @@ final class YumoAiUiProbe {
             ApricityViewport viewport = doc.getViewport();
             int width = size == null ? -1 : (int) Math.round(size.width());
             int height = size == null ? -1 : (int) Math.round(size.height());
+            // 覆盖层形态与下发值（G-WIRE-07 要求日志里能看出「哪个 form、宽高多少」）。
+            // 正常路径读 AuiViewportCompensation 真正下发过的那份；还没 tick 到就按当前视口现算。
+            AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+            if (plan == null && width > 0 && height > 0) {
+                plan = AuiViewportCompensation.plan(path, width, height);
+            }
             YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
-                    "%s doc=%s viewport=%dx%d gui=%dx%d zoom=%.2f sizeOk=%b",
+                    "%s doc=%s viewport=%dx%d gui=%dx%d zoom=%.2f sizeOk=%b form=%s ov=%s bodyClass=%s fits=%b",
                     PREFIX,
                     path,
                     width,
@@ -225,7 +231,11 @@ final class YumoAiUiProbe {
                     guiWidth,
                     guiHeight,
                     viewport == null ? -1.0d : viewport.zoom(),
-                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1));
+                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1,
+                    plan == null ? "-" : plan.form(),
+                    plan == null ? "-" : plan.width() + "x" + plan.height(),
+                    plan == null ? "-" : plan.bodyClass(),
+                    plan != null && plan.fits()));
 
             Element panel = doc.querySelector(panelSelector);
             emitRect(path, panelSelector, panel, guiWidth, guiHeight, null);
