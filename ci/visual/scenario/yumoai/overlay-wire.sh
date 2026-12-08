@@ -130,6 +130,22 @@ wait_probe() {
     return 1
 }
 
+# 等某个 AUI 文档走完 READY_PAINT（CSS/字体落定、布局已提交）再量矩形。
+# 坑：面板一 open 就发 /yumoai uirects，AUI 可能才到 FIRST_PAINT —— 那时样式还没套上，
+# 量到的是「未套样式的布局」（面板占满整屏、输入框宽 0），门禁会假红。$1 = 文档路径，$2 = 轮询次数。
+wait_paint() {
+    local path="$1" tries="$2" i
+    for ((i = 1; i <= tries; i++)); do
+        if [ -f "$LOG" ] && grep -aq "path=${path} .*stage=READY_PAINT" "$LOG"; then
+            printf '  文档已落定（第 %d 次轮询）：%s READY_PAINT
+' "$i" "$path"
+            return 0
+        fi
+        sleep 0.2
+    done
+    return 1
+}
+
 # 打一次探针并把「等它落地」包在一起：$1 标签 $2 期望出现的固定串
 probe() {
     local tag="$1" needle="$2" resp seen
@@ -176,6 +192,10 @@ if [ "$no_screen" -ne 1 ]; then
     say "【注意】40×0.5 秒后界面还不为空：$(vb_get /api/screen/state)"
 fi
 # HUD 文档可能还没建（要等 tick 里 ensureHud），探针的 doc 行等不到就是没建。
+# 同样的道理，文档建好与样式落定是两拍；等到 READY_PAINT 才量，免得量到没套样式的布局。
+if ! wait_paint 'yumoai/ai/chat-hud.html' 50; then
+    say "【注意】chat-hud 文档 10 秒内没到 READY_PAINT（可能 HUD 没开）；照常探针"
+fi
 probe hud 'uirects window='
 sleep 1
 shot "hud"
@@ -200,6 +220,10 @@ if [ "$panel_v" -ne 1 ]; then
     exit 1
 fi
 kv panel_v 1
+# AUI 文档 open 与「样式落定」是两拍：等到 READY_PAINT 再探，否则量到未套样式的布局。
+if ! wait_paint 'yumoai/ai/chat-screen.html' 50; then
+    say "【注意】chat-screen 文档 10 秒内没到 READY_PAINT；照常探针，门禁会判红"
+fi
 probe chat 'uirects doc=yumoai/ai/chat-screen.html viewport='
 # 面板一开，原版 HUD 与 yumoai 的 HUD 平面文档都不画了，帧里只有世界 + 面板。
 sleep 1
@@ -217,6 +241,9 @@ if [ "$cfg_ok" -ne 1 ]; then
     shot "config-failed"
     kv scene fail_config
     exit 1
+fi
+if ! wait_paint 'yumoai/ai/config.html' 50; then
+    say "【注意】config 文档 10 秒内没到 READY_PAINT；照常探针，门禁会判红"
 fi
 probe config 'uirects doc=yumoai/ai/config.html viewport='
 sleep 1
