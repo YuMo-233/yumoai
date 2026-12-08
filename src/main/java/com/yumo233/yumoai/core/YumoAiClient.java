@@ -481,6 +481,8 @@ public final class YumoAiClient {
                     return;
                 }
                 req.markDone();
+                // 观测用：这轮回复真的落进历史时才记一条，日志里能直接看出「有没有非空回复」。
+                YumoAiMod.LOGGER.info("[yumoai-ai] 本轮回复 {} 字（截断={}）", full.length(), truncated);
                 YumoAiSession.history().addUser(turn.historyText());
                 YumoAiSession.history().addAssistant(full);
                 listener.onDone(full, truncated);
