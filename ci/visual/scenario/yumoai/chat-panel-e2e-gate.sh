@@ -92,8 +92,9 @@ if [ -n "$ENGINE_READY_LINE" ]; then
 else
     bad "引擎就绪日志" "日志里没有 [yumoai-ai] 引擎就绪，端口" "至少一条 [yumoai-ai] 引擎就绪，端口 N"
 fi
-if [ -n "$ENGINE_START_LINE" ] && printf '%s' "$ENGINE_START_LINE" | grep -aqF '-m ' \
-        && printf '%s' "$ENGINE_START_LINE" | grep -aqF '--api-key'; then
+# 注意：模式以 - 开头，必须用 -e 交过去，否则 grep 会把 "-m " 当成自己的选项。
+if [ -n "$ENGINE_START_LINE" ] && printf '%s' "$ENGINE_START_LINE" | grep -aqF -e '-m ' \
+        && printf '%s' "$ENGINE_START_LINE" | grep -aqF -e '--api-key'; then
     ok "启动命令行带模型与密钥" "$ENGINE_START_LINE" "含 -m 模型与 --api-key"
 else
     bad "启动命令行带模型与密钥" "${ENGINE_START_LINE:-（没有启动行）}" "含 -m 模型与 --api-key"
@@ -149,7 +150,7 @@ done <<EOF
 $REPLY_LINES
 EOF
 if [ "$ZERO_COUNT" -eq 0 ]; then
-    ok "每条回复非空（字长>0）" "全部 $(REPLY_COUNT) 条都 >0 字" "每条 > 0"
+    ok "每条回复非空（字长>0）" "全部 $REPLY_COUNT 条都 >0 字" "每条 > 0"
 else
     bad "每条回复非空（字长>0）" "$ZERO_COUNT 条为空或读不到" "每条 > 0"
 fi
