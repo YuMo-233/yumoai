@@ -15,6 +15,10 @@ import java.util.List;
  * 预算取「能装下的最大形态」，装不下就报 {@code fits=false}，<b>不压缩</b> ——
  * 压缩会把「已经超预算」这件事藏起来。
  *
+ * <p>小视口（{@link #isSmallViewport}）另有一套更紧的上限（{@link #smallCapWidth} /
+ * {@link #smallCapHeight}），忽略形态自带 cap：小窗口下同一块面板的固定 GUI 像素会占掉半屏，
+ * 必须按视口比例收窄。非小视口仍按形态自带 cap，行为与加这一档之前逐字节一致。
+ *
  * <p>三类覆盖层：
  * <ul>
  *   <li>{@link Kind#PERSISTENT} 常驻 HUD 条（yumoai 对话 HUD、worldbox 顶部状态条）：左下角，
@@ -75,9 +79,16 @@ public final class OverlayBudget {
         }
     }
 
-    /** 预算结果。{@link #shareWidth()} / {@link #shareHeight()} 是占屏比（物理像素与 GUI 像素同值，因为 GUI 视口 = 窗口像素 ÷ 档位）。 */
+    /**
+     * 预算结果。
+     *
+     * <p>{@link #shareWidth()} / {@link #shareHeight()} 是占屏比（物理像素与 GUI 像素同值，因为 GUI 视口 = 窗口像素 ÷ 档位）。
+     * {@link #capWidth()} / {@link #capHeight()} 是<b>实际生效</b>的上限：小视口时来自小视口表，否则来自形态自身。
+     * {@link #smallViewport()} 标明本次是不是走了小视口收窄档。
+     */
     public record Budget(Kind kind, String form, int viewportWidth, int viewportHeight,
-                         int width, int height, double capWidth, double capHeight, boolean fits) {
+                         int width, int height, double capWidth, double capHeight,
+                         boolean smallViewport, boolean fits) {
 
         /** 宽占屏比。 */
         public double shareWidth() {
@@ -139,6 +150,25 @@ public final class OverlayBudget {
     public static final int MIN_GUI_VIEWPORT_WIDTH = 320;
     /** 原版自动档位的地板。 */
     public static final int MIN_GUI_VIEWPORT_HEIGHT = 240;
+
+    /**
+     * 小视口阈值：视口宽 &lt; 此值 或 高 &lt; 此值，就进「小视口收窄」档。
+     *
+     * <p>覆盖 427×240（854×480@2）与 512×288（1536×864@3）；640×330、640×480、1537×864 不进。
+     */
+    public static final int SMALL_VIEWPORT_WIDTH = 512;
+    /** 小视口阈值（高）。 */
+    public static final int SMALL_VIEWPORT_HEIGHT = 300;
+
+    /** 是否进小视口收窄档（宽或高任一低于阈值即为小视口）。 */
+    public static boolean isSmallViewport(int viewportWidth, int viewportHeight) {
+        return viewportWidth < SMALL_VIEWPORT_WIDTH || viewportHeight < SMALL_VIEWPORT_HEIGHT;
+    }
+
+    // 降级下限：收窄档允许降级的最低视口就是原版 GUI 地板 320×240 ——
+    // 0.42×320 = 134.4 已小于最小形态 persistent-micro 的 176，那里 degraded=true 属预期；
+    // 地板以下（如 1536×864@4 = 384×216、@5 = 307×172）只存在于纯算高档位，同样允许降级。
+    // 427×240 与 512×288 必须守住 fits=true（见 OverlayBudgetTest）。
     /** 原版快捷栏：182×22，水平居中贴底（{@code Gui.renderItemHotbar}）。 */
     public static final int VANILLA_HOTBAR_WIDTH = 182;
     /** 原版快捷栏高。 */
@@ -179,6 +209,9 @@ public final class OverlayBudget {
             Form.fixed("modal-full", 360, 250, 0.60d, 0.70d),
             Form.fixed("modal-compact", 300, 180, 0.75d, 0.70d),
             Form.fixed("modal-small", 240, 160, 0.90d, 0.80d),
+            // modal-tiny：小视口档的落点。自带 cap 填小视口表（0.50/0.55），
+            // 非小视口下永远轮不到它 —— 大视口里 modal-small 必然先 fits。
+            Form.fixed("modal-tiny", 200, 128, 0.50d, 0.55d),
             Form.fill("modal-sheet", 16, 16, 0.98d, 0.92d));
 
     private static final List<Form> RAIL_FORMS = List.of(
@@ -201,6 +234,29 @@ public final class OverlayBudget {
         return list.get(list.size() - 1);
     }
 
+    /**
+     * 小视口收窄档的宽占屏比上限：小视口时忽略形态自带 cap，全部改用这张更紧的表。
+     *
+     * <p>选数理由：427×240 下把三块面板的占宽分别压到 41%（HUD）/ 47%（弹窗）/ 33%（侧栏），
+     * 都低于一半；再紧就会掉出可用下限（形态表最末一档都装不下）。
+     */
+    public static double smallCapWidth(Kind kind) {
+        return switch (kind) {
+            case PERSISTENT -> 0.42d;
+            case MODAL -> 0.50d;
+            case RAIL -> 0.38d;
+        };
+    }
+
+    /** 小视口收窄档的高占屏比上限（HUD 只留一条，弹窗与侧栏按可用高度给）。 */
+    public static double smallCapHeight(Kind kind) {
+        return switch (kind) {
+            case PERSISTENT -> 0.10d;
+            case MODAL -> 0.55d;
+            case RAIL -> 0.30d;
+        };
+    }
+
     /** 窗口像素 → GUI 视口宽（GUI 档位下 1 CSS px = 1 GUI px）。 */
     public static int guiViewportWidth(int windowWidth, int guiScale) {
         return Math.max(1, windowWidth / Math.max(1, guiScale));
@@ -214,24 +270,39 @@ public final class OverlayBudget {
     /**
      * 算覆盖层尺寸：取能装下的最大形态。
      *
+     * <p>上限来源：小视口用 {@link #smallCapWidth} / {@link #smallCapHeight}，
+     * 否则用形态自带的 {@link Form#capWidth()} / {@link Form#capHeight()}。
+     *
      * @param kind       覆盖层类别
      * @param viewportWidth GUI 视口宽
      * @param viewportHeight GUI 视口高
      * @param capScale   上限缩放，1.0 是正常使用，< 1.0 用来做变异自检
      */
     public static Budget budget(Kind kind, int viewportWidth, int viewportHeight, double capScale) {
+        boolean small = isSmallViewport(viewportWidth, viewportHeight);
         List<Form> list = forms(kind);
         for (Form form : list) {
-            if (form.fits(viewportWidth, viewportHeight, capScale)) {
+            double capWidth = small ? smallCapWidth(kind) : form.capWidth();
+            double capHeight = small ? smallCapHeight(kind) : form.capHeight();
+            if (fits(form, viewportWidth, viewportHeight, capWidth, capHeight, capScale)) {
                 return new Budget(kind, form.name(), viewportWidth, viewportHeight,
                         form.resolveWidth(viewportWidth), form.resolveHeight(viewportHeight),
-                        form.capWidth(), form.capHeight(), true);
+                        capWidth, capHeight, small, true);
             }
         }
         Form last = list.get(list.size() - 1);
+        double capWidth = small ? smallCapWidth(kind) : last.capWidth();
+        double capHeight = small ? smallCapHeight(kind) : last.capHeight();
         return new Budget(kind, last.name(), viewportWidth, viewportHeight,
                 last.resolveWidth(viewportWidth), last.resolveHeight(viewportHeight),
-                last.capWidth(), last.capHeight(), false);
+                capWidth, capHeight, small, false);
+    }
+
+    /** 形态在给定上限下是否装得下（上限由调用方给，含 capScale）。 */
+    private static boolean fits(Form form, int viewportWidth, int viewportHeight,
+                                double capWidth, double capHeight, double capScale) {
+        return form.resolveWidth(viewportWidth) <= capWidth * capScale * viewportWidth
+                && form.resolveHeight(viewportHeight) <= capHeight * capScale * viewportHeight;
     }
 
     /** 同 {@link #budget}，上限按 1.0。 */

@@ -228,8 +228,8 @@ GUI 档位一升，同一块面板的占屏比就随档位倒数放大。修法�
 | 件 | 路径 | 说明 |
 |---|---|---|
 | 预算纯函数 | `src/main/java/com/yumo233/yumoai/ui/OverlayBudget.java` | 零依赖、只 import `java.util`；`budget(kind,vw,vh[,capScale])`、`budgetFromWindow(w,h,scale,kind)`、`partition(...)`、`railSlots(...)`、`forms(kind)`、`minForm(kind)`。**worldbox 可整文件复制过去直接用**（不 import 本仓库任何类） |
-| 校验工具 | `src/main/java/com/yumo233/yumoai/ui/OverlayBudgetMatrix.java` | 跑 9 行矩阵，打印形态/尺寸/物理尺寸/占屏比/判定 + 分区硬软冲突；`verdict=PASS` 退出 0，否则退出 1；`--cap-scale=0.5` 变异自检；`--declared` 体检现有 token |
-| 单测 | `src/test/java/com/yumo233/yumoai/ui/OverlayBudgetTest.java` | 11 条：1/2/3/4/5 档、320×240 地板、200×120 判死、网格穷举不超上限且单调、分区无硬冲突、变异必红、原版锚点常量守住 |
+| 校验工具 | `src/main/java/com/yumo233/yumoai/ui/OverlayBudgetMatrix.java` | 跑 13 行矩阵（含小视口真实窗口与 320×240 地板），打印形态/尺寸/物理尺寸/占屏比/判定 + 分区硬软冲突；**分「小视口」与「普通视口」两段**，段内每行带 `small=` 列；`verdict=PASS` 退出 0，否则退出 1；`--cap-scale=0.5` 变异自检（必须带等号，裸参数 exit 2）；`--declared` 体检现有 token |
+| 单测 | `src/test/java/com/yumo233/yumoai/ui/OverlayBudgetTest.java` | 15 条：1/2/3/4/5 档、320×240 地板、200×120 判死、网格穷举不超上限且单调、分区无硬冲突、变异必红、原版锚点常量守住，外加**小视口判据、小视口上限表、10 行结果表、下限不降级**四条 |
 
 ```bash
 # 校验（正例）
@@ -275,3 +275,104 @@ java -cp build/classes/java/main com.yumo233.yumoai.ui.OverlayBudgetMatrix --dec
 **这套规则里我最没把握的一条**：`modal-full` 的 60%×70% 上限 —— 它保住了 @2 现状（46.9%×57.9%），但 @2 恰恰也是「半个屏幕」的量级；是否该把 @2 也一起压到 `modal-compact`（39%×41.7%），取决于主人对 @2 观感的真实评价，这不是数学能定的。
 
 **还需要什么数据才能定案**：① 每组档位下「面板盖住多少画面算过界」的真机主观打分（同一场景截图，@1/@2 各一张，问「这样能接受吗」）；② 4/5 档在真 4K 屏上的截图（本机只能算不能测）；③ worldbox 的 `eventlog`/`panel` 两页接入预算后的观感对比；④ 原版「打开界面时聊天 43.75% 半隐」在 AUI 里是否也要照搬（现在的 HUD 与聊天框同角，需要产品二选一）。
+
+---
+
+## 10. 小视口收窄（PR #18 追加，specs/yumoai-overlay-small-viewport.md）
+
+### 10.1 规则
+
+「小视口」= GUI 视口**宽 < 512 或 高 < 300**（`OverlayBudget.isSmallViewport`）。小视口不再看形态自带的上限，改用专门的一组更紧上限：
+
+| Kind | 小视口上限（宽 × 高） | 说明 |
+|---|---|---|
+| PERSISTENT | 0.42 × 0.10 | 常驻 HUD 条必须让开世界 |
+| MODAL | 0.50 × 0.55 | 弹窗最多占半屏宽 |
+| RAIL | 0.38 × 0.30 | 侧栏最多略超三分之一宽 |
+
+非小视口一律沿用 §4 形态表自带上限 —— 逐字节未变，回归线见 10.4。
+形态表只在 MODAL 档插了一级 `modal-tiny`（200×128，cap 0.50/0.55，排在 `modal-small` 与 `modal-sheet` 之间），
+非小视口永远轮不到它；PERSISTENT / RAIL 不加档，落点就是 `persistent-micro`（176×22）与 `rail-narrow`（140×44）。
+
+### 10.2 前后对照（427×240 / 512×288，改动前 = `HEAD` 版本实跑）
+
+| 视口 | Kind | 改动前 | 改动后 | 宽占比 | 高占比 |
+|---|---|---|---|---|---|
+| 427×240 | PERSISTENT | persistent-micro 176×22 | persistent-micro 176×22 | 41.2% → 41.2% | 9.2% → 9.2% |
+| 427×240 | MODAL | modal-small 240×160 | **modal-tiny 200×128** | 56.2% → **46.8%** | 66.7% → **53.3%** |
+| 427×240 | RAIL | rail-full 176×106 | **rail-narrow 140×44** | 41.2% → **32.8%** | 44.2% → **18.3%** |
+| 512×288 | PERSISTENT | persistent-compact 240×52 | **persistent-micro 176×22** | 46.9% → **34.4%** | 18.1% → **7.6%** |
+| 512×288 | MODAL | modal-compact 300×180 | **modal-tiny 200×128** | 58.6% → **39.1%** | 62.5% → **44.4%** |
+| 512×288 | RAIL | rail-full 176×106 | **rail-compact 176×73** | 34.4% → 34.4% | 36.8% → **25.3%** |
+
+改动前数字来自 `git show HEAD:src/main/java/com/yumo233/yumoai/ui/OverlayBudget.java` 编译后的真实运行（同一批视口、同一个 `budget()`）。
+
+**三组数的由来**（工单指定、逐条核算）：
+1. **427×240**：三块占宽压到 41.2% / 46.8% / 32.8%，全都低于一半 —— 这是 854×480@2（相当一部分玩家的实际窗口）的 GUI 视口，
+   主人抱怨「半个屏幕」的正是这一档；高上限收紧到 0.10/0.55/0.30，把 HUD 条压成一条细边、弹窗与侧栏都退到 53% / 18% 高。
+2. **512×288**：同样三块降到 34.4% / 39.1% / 34.4%，宽都低于 40% —— 这一档是 1536×864@3 的视口，实测原状 69%×77%，
+   接上限后先降到 58.6%×62.5%，小视口再收一档到 39.1%×44.4%。
+3. **再紧就掉出可用下限**：0.42 × 320 = 134.4 < `persistent-micro` 的 176 —— 也就是说 320×240（原版 GUI 地板）在这一组上限下必然降级。
+   收窄档的边界就定在这里：427×240 与 512×288 必须 `fits=true`（10.3 已守），320×240 及以下允许降级，
+   矩阵对地板行打 `FLOOR`、不计失败、跳过分区检查（见 10.5）。继续往下压（比如 PERSISTENT 0.30）会让 427×240 也无法装下最小形态，
+   等于把「原版自己也做不了」的区间扩大到玩家真在用的窗口，所以不再紧。
+
+### 10.3 10 行结果表（单测 `smallViewportBudgetTable` 逐条断言，矩阵输出同值）
+
+| 视口 | Kind | 形态 | 尺寸 | 占屏比 |
+|---|---|---|---|---|
+| 427×240 | PERSISTENT | persistent-micro | 176×22 | 41.2% × 9.2% |
+| 427×240 | MODAL | modal-tiny | 200×128 | 46.8% × 53.3% |
+| 427×240 | RAIL | rail-narrow | 140×44 | 32.8% × 18.3% |
+| 512×288 | PERSISTENT | persistent-micro | 176×22 | 34.4% × 7.6% |
+| 512×288 | MODAL | modal-tiny | 200×128 | 39.1% × 44.4% |
+| 512×288 | RAIL | rail-compact | 176×73 | 34.4% × 25.3% |
+| 640×330 | MODAL | modal-compact | 300×180 | 46.9% × 54.5% |
+| 640×330 | RAIL | rail-full | 176×106 | 27.5% × 32.1% |
+| 1537×864 | MODAL | modal-full | 360×250 | 23.4% × 28.9% |
+| 1537×864 | RAIL | rail-full | 176×106 | 11.5% × 12.3% |
+
+427×240 与 512×288 的三 Kind 全部 `fits=true`、`degraded=false`（`smallViewportNeverDegrades` 守）；
+允许降级的最低视口是原版 GUI 地板 320×240，再低（384×216、307×172）只要求「落在最小形态、不崩」。
+
+### 10.4 大视口回归线（改动前 / 后逐格一致）
+
+| 视口 | Kind | 形态 | 尺寸 | 占屏比 | 改动前后 |
+|---|---|---|---|---|---|
+| 640×330 | PERSISTENT | persistent-compact | 240×52 | 37.5% × 15.8% | 一致 |
+| 640×330 | MODAL | modal-compact | 300×180 | 46.9% × 54.5% | 一致 |
+| 640×330 | RAIL | rail-full | 176×106 | 27.5% × 32.1% | 一致 |
+| 1537×864 | PERSISTENT | persistent-full | 320×104 | 20.8% × 12.0% | 一致 |
+| 1537×864 | MODAL | modal-full | 360×250 | 23.4% × 28.9% | 一致 |
+| 1537×864 | RAIL | rail-full | 176×106 | 11.5% × 12.3% | 一致 |
+
+### 10.5 门禁 G-SV-01..09（真实输出）
+
+> 条文写在本地 GATES.md 末尾（GATES.md 已被 `.gitignore:63` 忽略），因此不进本提交，也不出现在 `git diff --stat`。
+
+| 编号 | 条文 | 真实输出 |
+|---|---|---|
+| G-SV-01 | `./gradlew build` 成功 | `BUILD SUCCESSFUL in 22s`（8 tasks，4 executed） |
+| G-SV-02 | `./gradlew test --rerun-tasks` 全绿且条数不少于改动前 | `files=26 classes=26 tests=215 failures=0 errors=0 skipped=4`；改动前基线 `tests=211`（工单写的 233 与仓库实际不符，以实跑为准），净增 4 |
+| G-SV-03 | 矩阵正常口径全绿、分小视口/普通两段、每行带 `small=` | exit=0，166 行，`verdict=PASS (failures=0, cap-scale=1.0)`；小视口段 18 行 + 普通段 21 行 |
+| G-SV-04 | `--cap-scale=0.5` 变异必红 | exit=1，`verdict=FAIL (failures=31, cap-scale=0.5)`，表内 18 行 FAIL |
+| G-SV-05 | 10 行结果表逐条断言 | `OverlayBudgetTest tests=15 failures=0 errors=0 skipped=0`，`smallViewportBudgetTable` PASSED |
+| G-SV-06 | 1537×864 / 640×330 与改动前一致 | 6 行逐格相同（见 10.4，改动前版本实跑对照） |
+| G-SV-07 | 矩阵无裸魔数判定 | `grep -rn "512\|300" OverlayBudgetMatrix.java` 唯一命中 `70: new Declared("plan-detail", ..., 420, 300)` —— 页面标称尺寸 token，非阈值；判定全走 `OverlayBudget` 常量 |
+| G-SV-08 | 小视口下限不降级 | `smallViewportNeverDegrades` PASSED：6 个组合 `fits=true`、`degraded=false` |
+| G-SV-09 | 改动范围 | `git diff --stat`：4 files changed, …；`git diff --stat -- 'pages/**' src/main/java/com/yumo233/yumoai/ui/AuiViewportCompensation.java` 为空 |
+
+```text
+$ git diff --stat
+ docs/reports/aui-overlay-budget.md                 | 105 +++++++++++++++-
+ .../java/com/yumo233/yumoai/ui/OverlayBudget.java  |  81 +++++++++++-
+ .../com/yumo233/yumoai/ui/OverlayBudgetMatrix.java | 114 ++++++++++++++---
+ .../com/yumo233/yumoai/ui/OverlayBudgetTest.java   | 139 ++++++++++++++++++---
+ 4 files changed, 399 insertions(+), 40 deletions(-)
+
+$ git diff --stat -- 'pages/**' 'src/main/java/com/yumo233/yumoai/ui/AuiViewportCompensation.java'
+（输出为空）
+```
+
+**仍需真机确认**：427×240 是 854×480@2 的实际窗口，收窄后 9 px 字在 200×128 弹窗里的可读性、以及 `rail-narrow` 140×44 能否装下事件日志的两行摘要在云端截图中未验；
+按任务约束本轮不起客户端，留待下一轮可视化场景（`ci/visual/scenario/yumoai/` 加一条小视口场景）。
