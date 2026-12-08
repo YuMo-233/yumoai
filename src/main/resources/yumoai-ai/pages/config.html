@@ -75,11 +75,14 @@
                     <input id="ya-offset-y" class="form-input ya-number" type="text" placeholder="10">
                 </div>
             </div>
+        </div>
 
-            <div class="ya-config-footer">
-                <div id="ya-config-status" class="ya-config-status"></div>
-                <button id="ya-save" class="button">保存</button>
-            </div>
+        <!-- 底部（状态 + 保存）：跟 header 一样是面板的直接子元素，放在滚动区外。
+             早先它嵌在 .ya-config-scroll 里，小视口下面板只有 128 高时，sticky 底部会被
+             scroll 的内容高度顶出去，「保存」的下缘被裁掉（见报告 §6 第 7 条）。 -->
+        <div class="ya-config-footer">
+            <div id="ya-config-status" class="ya-config-status"></div>
+            <button id="ya-save" class="button">保存</button>
         </div>
     </div>
 </body>

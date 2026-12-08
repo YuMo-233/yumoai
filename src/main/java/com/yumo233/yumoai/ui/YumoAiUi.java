@@ -864,8 +864,9 @@ public final class YumoAiUi {
         }
         long startedNs = System.nanoTime();
         hudRenderCalls++;
-        List<String> lines = hudLines();
-        String key = String.join("\u0001", lines);
+        int limit = hudLineLimit(doc);
+        List<String> lines = hudLines(limit);
+        String key = limit + "\u0001" + String.join("\u0001", lines);
         if (!key.equals(hudKey)) {
             hudKey = key;
             hudLogRebuilds++;
@@ -912,8 +913,28 @@ public final class YumoAiUi {
         return where + "｜按 V 说话";
     }
 
+    /**
+     * 当前预算高度下 HUD 最多留几行：按 {@link AuiViewportCompensation.Plan#height()} 分档，
+     * 不认形态名——预算表加档 / 改名字时这里自动跟上。<br>
+     * 一行日志 + 边框与内边距约 12，故 24 高只够 1 行（persistent-micro 22）、
+     * 60 高够 2 行（compact 52），再往上按设计 6 行（full 104）。
+     */
+    private static int hudLineLimit(Document doc) {
+        AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+        if (plan == null) {
+            return HUD_LINES;
+        }
+        if (plan.height() < 40) {
+            return 1;
+        }
+        if (plan.height() < 80) {
+            return 2;
+        }
+        return HUD_LINES;
+    }
+
     /** HUD 要显示的最近几条：历史 + 正在发的 + 正在出的 + 错误。 */
-    private static List<String> hudLines() {
+    private static List<String> hudLines(int limit) {
         List<String> all = new ArrayList<>();
         for (YumoAiHistory.Entry e : YumoAiSession.history().snapshot()) {
             all.add((e.user ? "你：" : "AI：") + oneLine(displayText(e)));
@@ -928,10 +949,10 @@ public final class YumoAiUi {
         if (errorText != null) {
             all.add("⚠ " + oneLine(errorText));
         }
-        if (all.size() <= HUD_LINES) {
+        if (all.size() <= limit) {
             return all;
         }
-        return new ArrayList<>(all.subList(all.size() - HUD_LINES, all.size()));
+        return new ArrayList<>(all.subList(all.size() - limit, all.size()));
     }
 
     // ================================================================== 聊天面板 DOM
@@ -1111,10 +1132,12 @@ public final class YumoAiUi {
         List<YumoAiHistory.Entry> snapshot = YumoAiSession.history().snapshot();
         // 指纹里必须带上工具记录（条数 + 每行状态）：工具结束时历史没动，
         // 不把记录算进去的话 DOM 不会重建，那一行就永远停在「进行中」。
-        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG);
+        // 覆盖层形态也算进指纹：窗口拉大/缩小换了形态（例如 modal-small 只留最近 2 轮）时要重画。
+        String form = AuiViewportCompensation.appliedForm(doc);
+        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG) + "\u0002" + (form == null ? "" : form);
         if (!key.equals(logKey)) {
             logKey = key;
-            rebuildLog(log, snapshot, liveText);
+            rebuildLog(doc, log, snapshot, liveText);
         }
 
         // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
@@ -1122,7 +1145,7 @@ public final class YumoAiUi {
         Element live = doc.getElementById("ya-live");
         if (!liveText.isEmpty()) {
             if (live == null) {
-                rebuildLog(log, snapshot, liveText);
+                rebuildLog(doc, log, snapshot, liveText);
             } else {
                 live.setInnerHTML(YumoAiInlineHtml.toHtml(liveText));
             }
@@ -1147,9 +1170,27 @@ public final class YumoAiUi {
      * 的小空方块；流式那条之所以看着正常，是因为它每帧都在已挂载节点上重新 setTextContent。
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
-    private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
-        log.setInnerHTML(ChatLogHtml.build(snapshot, pendingUser, pendingImage, errorText,
-                liveText, TOOL_LOG.entries(), EMPTY_HINT));
+    private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
+        List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
+        // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
+        List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
+        log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools, EMPTY_HINT));
+    }
+
+    /**
+     * 小号对话框只留最近几轮对话：按预算高度分档，不认形态名（预算表加档不用改这里）。
+     * 一轮按「用户 + AI」两条算：高度 &lt; 170 留 2 轮（4 条），&lt; 140 留 1 轮（2 条）。
+     */
+    private static List<YumoAiHistory.Entry> trimForForm(Document doc, List<YumoAiHistory.Entry> snapshot) {
+        AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+        if (plan == null) {
+            return snapshot;
+        }
+        int keep = plan.height() < 140 ? 2 : plan.height() < 170 ? 4 : Integer.MAX_VALUE;
+        if (snapshot.size() <= keep) {
+            return snapshot;
+        }
+        return new ArrayList<>(snapshot.subList(snapshot.size() - keep, snapshot.size()));
     }
 
     private static void appendBubble(Document doc, Element log, String classes, String text, String id) {

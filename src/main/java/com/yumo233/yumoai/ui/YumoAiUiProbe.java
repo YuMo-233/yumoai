@@ -43,11 +43,14 @@ final class YumoAiUiProbe {
     private static final List<String> CHAT_SELECTORS = List.of(
             ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
             // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
-            "#ya-log .ya-tool");
+            "#ya-log .ya-tool",
+            // 空历史引导语：G-TINY-06 要量它有没有被日志区的 overflow-x 裁掉（w ≤ 面板 w - 12）。
+            "#ya-log .ya-empty");
 
-    /** 设置页：面板、滚动区、底部状态、保存、关闭。 */
+    /** 设置页：面板、滚动区、底部条、底部状态、保存、关闭。 */
     private static final List<String> CONFIG_SELECTORS = List.of(
-            ".ya-config-panel", ".ya-config-scroll", "#ya-config-status", "#ya-save", "#ya-config-close");
+            ".ya-config-panel", ".ya-config-scroll", ".ya-config-footer",
+            "#ya-config-status", "#ya-save", "#ya-config-close");
 
     /** HUD：面板、日志区、提示行。 */
     private static final List<String> HUD_SELECTORS = List.of(
@@ -134,6 +137,7 @@ final class YumoAiUiProbe {
         dumpPage(YumoAiUi.HUD_PATH, HUD_SELECTORS, ".ya-hud-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
+        dumpPageButtons(YumoAiUi.CONFIG_PATH, ".ya-config-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, PLAN_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(PlanDetailScreen.PATH, DETAIL_SELECTORS, ".ya-detail-panel", guiWidth, guiHeight);
         for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
@@ -150,29 +154,45 @@ final class YumoAiUiProbe {
      * 布局真的重叠，还是别的图层透上来的。矩形本身能算清楚——日志底 ≤ 卡片顶 ≤ 卡片底 ≤
      * 状态行顶 ≤ 状态行底 ≤ 输入行顶，并且四块都在面板里、都在视口里。这一行只做加减法，
      * 不碰 DOM，门禁 grep {@code noOverlap=true}。</p>
+     *
+     * <p>形态类会把某些块 {@code display:none}（{@code form-modal-tiny} 收状态行与计划卡），
+     * 这时它们的矩形是零高零宽的假矩形，直接参与比较会把 {@code noOverlap} 算成 false。
+     * 所以先按「零面积 = 不在场」过滤，只把真在场的块串起来比较。</p>
      */
     private static void emitChatStack(Document doc, String path) {
-        Element.DOMRect log = rectOf(doc, "#ya-log");
-        Element.DOMRect plan = rectOf(doc, "#ya-plan");
-        Element.DOMRect status = rectOf(doc, "#ya-status");
-        Element.DOMRect input = rectOf(doc, ".ya-input-row");
-        Element.DOMRect outer = rectOf(doc, ".ya-panel");
-        if (log == null || status == null) {
+        Element.DOMRect log = shown(rectOf(doc, "#ya-log"));
+        Element.DOMRect plan = shown(rectOf(doc, "#ya-plan"));
+        Element.DOMRect status = shown(rectOf(doc, "#ya-status"));
+        Element.DOMRect input = shown(rectOf(doc, ".ya-input-row"));
+        Element.DOMRect outer = shown(rectOf(doc, ".ya-panel"));
+        if (log == null) {
             YumoAiMod.LOGGER.info(PREFIX + " uistack doc=" + path + " state=incomplete");
             return;
         }
-        boolean planShown = plan != null && plan.height > 0.5d;
-        // 卡片没显示时它就是 display:none（高 0），日志直接顶到状态行。
-        double nextTop = planShown ? plan.y : status.y;
-        boolean logFits = log.bottom <= nextTop + 0.5d;
-        boolean planFits = !planShown || plan.bottom <= status.y + 0.5d;
-        boolean statusFits = input == null || status.bottom <= input.y + 0.5d;
+        boolean planShown = plan != null;
+        // 在场块按纵向顺序排：日志 → 计划卡 → 状态行 → 输入行；缺的跳过。
+        java.util.List<Element.DOMRect> stack = new java.util.ArrayList<>();
+        stack.add(log);
+        if (plan != null) {
+            stack.add(plan);
+        }
+        if (status != null) {
+            stack.add(status);
+        }
+        if (input != null) {
+            stack.add(input);
+        }
+        boolean noOverlap = true;
+        for (int i = 1; i < stack.size(); i++) {
+            if (stack.get(i - 1).bottom > stack.get(i).y + 0.5d) {
+                noOverlap = false;
+                break;
+            }
+        }
         boolean insidePanel = true;
         if (outer != null) {
-            boolean topOk = log.y >= outer.y - 0.5d;
-            boolean bottomOk = status.bottom <= outer.bottom + 0.5d
-                    && (input == null || input.bottom <= outer.bottom + 0.5d);
-            insidePanel = topOk && bottomOk;
+            Element.DOMRect last = stack.get(stack.size() - 1);
+            insidePanel = log.y >= outer.y - 0.5d && last.bottom <= outer.bottom + 0.5d;
         }
         YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
                 "%s uistack doc=%s planShown=%b log=%s plan=%s status=%s input=%s noOverlap=%b insidePanel=%b",
@@ -183,8 +203,16 @@ final class YumoAiUiProbe {
                 band(plan),
                 band(status),
                 band(input),
-                logFits && planFits && statusFits,
+                noOverlap,
                 insidePanel));
+    }
+
+    /** 零面积矩形（元素 {@code display:none} 时的产物）按「不在场」处理，返回 null。 */
+    private static Element.DOMRect shown(Element.DOMRect rect) {
+        if (rect == null || rect.width <= 0.5d || rect.height <= 0.5d) {
+            return null;
+        }
+        return rect;
     }
 
     private static Element.DOMRect rectOf(Document doc, String selector) {
@@ -216,8 +244,14 @@ final class YumoAiUiProbe {
             ApricityViewport viewport = doc.getViewport();
             int width = size == null ? -1 : (int) Math.round(size.width());
             int height = size == null ? -1 : (int) Math.round(size.height());
+            // 覆盖层形态与下发值（G-WIRE-07 要求日志里能看出「哪个 form、宽高多少」）。
+            // 正常路径读 AuiViewportCompensation 真正下发过的那份；还没 tick 到就按当前视口现算。
+            AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+            if (plan == null && width > 0 && height > 0) {
+                plan = AuiViewportCompensation.plan(path, width, height);
+            }
             YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
-                    "%s doc=%s viewport=%dx%d gui=%dx%d zoom=%.2f sizeOk=%b",
+                    "%s doc=%s viewport=%dx%d gui=%dx%d zoom=%.2f sizeOk=%b form=%s ov=%s bodyClass=%s fits=%b",
                     PREFIX,
                     path,
                     width,
@@ -225,7 +259,11 @@ final class YumoAiUiProbe {
                     guiWidth,
                     guiHeight,
                     viewport == null ? -1.0d : viewport.zoom(),
-                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1));
+                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1,
+                    plan == null ? "-" : plan.form(),
+                    plan == null ? "-" : plan.width() + "x" + plan.height(),
+                    plan == null ? "-" : plan.bodyClass(),
+                    plan != null && plan.fits()));
 
             Element panel = doc.querySelector(panelSelector);
             emitRect(path, panelSelector, panel, guiWidth, guiHeight, null);
@@ -234,6 +272,63 @@ final class YumoAiUiProbe {
                     continue;
                 }
                 emitRect(path, selector, doc.querySelector(selector), guiWidth, guiHeight, panel);
+            }
+        }
+    }
+
+    /**
+     * 设置页里每个按钮单独量一份（G-TINY-06 判据：小形态下按钮高 ≤ 20、右下缘不出面板）。
+     *
+     * <p>为什么不能只靠选择器列表：`.button` 会命中十一二个元素，dumpPage 的循环只取第一个；
+     * 而「哪个按钮被折成两行」正是这次要量的问题，所以逐个打，一行一个按钮。</p>
+     *
+     * <p>行格式：{@code btn doc=... id=<id 或 -> text=<按钮文案> x/y/w/h/right/bottom insidePanel=}。</p>
+     */
+    private static void dumpPageButtons(String path, String panelSelector, int guiWidth, int guiHeight) {
+        List<Document> docs = Document.get(path);
+        if (docs.isEmpty()) {
+            return;
+        }
+        for (Document doc : docs) {
+            if (doc == null || doc.isDisposed()) {
+                continue;
+            }
+            Element panel = doc.querySelector(panelSelector);
+            Element.DOMRect outer = panel == null ? null : panel.getBoundingClientRect();
+            List<Element> buttons = doc.querySelectorAll(panelSelector + " .button");
+            for (Element button : buttons) {
+                Element.DOMRect rect = button.getBoundingClientRect();
+                String id = button.id;
+                String text = button.getTextContent();
+                if (id == null || id.isEmpty()) {
+                    id = "-";
+                }
+                if (text != null) {
+                    text = text.trim().replaceAll("\\s+", " ");
+                }
+                if (rect == null) {
+                    YumoAiMod.LOGGER.info(PREFIX + " btn doc=" + path + " id=" + id + " state=no-rect");
+                    continue;
+                }
+                String insidePanel = "n/a";
+                if (outer != null) {
+                    insidePanel = rect.x >= outer.x - 0.5d && rect.y >= outer.y - 0.5d
+                            && rect.right <= outer.right + 0.5d && rect.bottom <= outer.bottom + 0.5d
+                            ? "true" : "false";
+                }
+                YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                        "%s btn doc=%s id=%s x=%d y=%d w=%d h=%d right=%d bottom=%d insidePanel=%s text=%s",
+                        PREFIX,
+                        path,
+                        id,
+                        Math.round(rect.x),
+                        Math.round(rect.y),
+                        Math.round(rect.width),
+                        Math.round(rect.height),
+                        Math.round(rect.right),
+                        Math.round(rect.bottom),
+                        insidePanel,
+                        text == null ? "" : text));
             }
         }
     }

@@ -26,6 +26,22 @@ on:
         description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
         default: 'visual-v4'
+      # 下面三项只对覆盖层场景有意义：prep.sh 从 dispatch 事件里读它们，客户端启动前
+      # 写 run/config/fml.toml（earlyWindowWidth/Height）与 run/options.txt（guiScale）。
+      # 通用层没有窗口尺寸输入，客户端起来后也没有接口能改窗口，所以只能这样传。
+      # 留空 = 按场景名在 overlay-wire-spec.sh 里的映射走（非覆盖层场景也不受影响）。
+      window_width:
+        description: '客户端窗口宽（像素；留空=按场景映射）'
+        type: string
+        default: ''
+      window_height:
+        description: '客户端窗口高（像素；留空=按场景映射）'
+        type: string
+        default: ''
+      gui_scale:
+        description: '界面档位 guiScale（留空=按场景映射）'
+        type: string
+        default: ''
 
 jobs:
   shot:
