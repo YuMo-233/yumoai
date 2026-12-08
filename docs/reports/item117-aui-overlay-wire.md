@@ -136,6 +136,7 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 | G-WIRE-08 | 判据脚本正例 34 PASS / 负向（改坏面板矩形）3 FAIL `verdict=1` exit 1 |
 | G-WIRE-09 | `git diff --stat origin/main...HEAD` = 19 个文件、1359 增 54 删；目录只在 ui / pages / test / docs / ci-visual / visual.yml |
 | G-WIRE-10 | 新基线复跑（本次）：构建 8s、238 测试 0 失败、矩阵正负例、`AuiOverlayWireTest` 11 条、云端四组 `verdict=0` —— 逐项读数见 `GATES.md` |
+| G-TINY-01..08 | 小形态文字适配的门禁（见 §7）：构建 15s、`files=30 tests=245 failures=0 errors=0 skipped=4`、`AuiTinyTextTest` 7 条全绿、矩阵正负例不变、云端四组各 `verdict=0` —— 逐项读数见 `GATES.md` 的 G-TINY 段 |
 
 ## 6. 已知限制
 
@@ -149,7 +150,69 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> \
 5. **形态类只折叠内容，不调字号与间距**：字号恒 9 CSS px（旧报告 §3③ 的结论），小形态下的可读性靠真机判断。
 6. **窗口尺寸只能整数像素 × 档位组合**：视口由 `窗口像素 ÷ 档位` 取整得到，
    像 1280×548@2 这种会在取整时差 1px，判据有 ±1 容差。
-7. **`modal-tiny`（200×128）下文字适配没做**：设置页按钮在窄面板里竖排换行（「重启」被拆成
-   「重」「启」两行）、「保存」按钮贴住面板底边、对话页空态提示文案右缘被裁。判据只量面板与
-   滚动区的矩形，**不量文字**，所以四组都是绿 —— 这是判据的盲区，不是没这个问题。留作后续单开
-   一条修文字适配（缩字号 / 短标签 / 换行策略），本轮只记录不修。
+7. **`modal-tiny`（200×128）的文字几何只靠云端探针**：§7 修完三处病象后，判据能断「按钮单行高、
+   页脚不出面板、按钮不出右缘、空态不超宽」，但断不了字形/字重/抗锯齿；且 AUI 1.3.2 不支持
+   `::placeholder`，小形态下占位文案没法换成短的，只能靠输入框 36px 宽截断显示。
+
+## 7. 小形态文字适配（`modal-tiny` 200×128）
+
+### 7.1 三处病象（改前）
+
+| 位置 | 病象 | 机制 |
+|---|---|---|
+| 设置页「启动 / 重启引擎」 | 按钮被压成竖排单字（「启」「动」各占一行，按钮高 38） | 端口那行是 `.ya-row`（flex 单行不折），`.ya-label` 早先是 `flex: 0 0 auto; min-width: 56px` 不肯让位，200 宽面板里 label + 输入框 + 两个按钮挤不下，按钮被压到最小内容宽度，中文按字折行 |
+| 设置页「保存」 | 贴住面板底边、下缘被裁 | `.ya-config-footer` 是 `.ya-config-scroll` 的子元素 + `position: sticky; bottom: 0`；面板只有 128 高时它被滚动内容的高度顶到面板外，sticky 只保证「滚到哪贴到哪」，不保证在本体内 |
+| 对话页空态提示 | 文案右缘被裁 | `#ya-log .ya-empty` 是 `align-self: center` + 无宽度约束，9px 字号下文案比日志区宽，超出的部分被日志区裁掉 |
+
+### 7.2 改法
+
+| 文件 | 改动 |
+|---|---|
+| `src/main/resources/yumoai-ai/pages/config.html` | `.ya-config-footer`（`#ya-config-status` + `#ya-save`）从 `.ya-config-scroll` 里搬出，成为 `.ya-config-panel` 的直接子元素：header / scroll(`flex:1`) / footer 三段式，与 header 对称。只搬位置，不动任何 id/class |
+| `src/main/resources/yumoai-ai/pages/config.css` | `.ya-label` 改 `flex: 0 1 auto; min-width: var(--ya-label-min, 0)` + nowrap / overflow hidden / text-overflow ellipsis（宽了先截标签，不挤控件）；`.ya-config-footer` 删 `position: sticky; bottom: 0` 改 `flex: 0 0 auto`；新增小形态段：`.ya-row` 允许 `flex-wrap: wrap`、行内按钮 `flex: 0 0 auto`、`#ya-port` 收到 36px |
+| `src/main/resources/yumoai-ai/pages/chat.css` | `.ya-panel .button` / `.ya-config-panel .button` 加 `white-space: nowrap`（宁可整块折行，不许把「启动」拆成两个字）；`#ya-log .ya-empty` 改 `align-self: stretch; box-sizing: border-box; width: 100%` + `white-space: normal; word-break: break-all; overflow-wrap: break-word`（占满日志区宽度、在内部折行，居中仍靠 text-align） |
+| `src/main/java/com/yumo233/yumoai/ui/YumoAiUiProbe.java` | 新增 `dumpPageButtons`，把设置页每个 `.button` 的 id / x / y / w / h / right / bottom / insidePanel / 文案打进日志；`CONFIG_SELECTORS` 加 `.ya-config-footer`，`CHAT_SELECTORS` 加 `#ya-log .ya-empty` |
+| `src/test/java/com/yumo233/yumoai/ui/AuiTinyTextTest.java`（新增） | 7 条静态门禁：`G-TINY-03a/03b`（页脚不是 scroll 后代、无 sticky）、`G-TINY-04a`..`04d`（按钮 nowrap、小形态 `.ya-row` 折行、空态折行、标签可收缩）、`G-TINY-05`（11 个原 id 全在） |
+| `ci/visual/scenario/yumoai/overlay-wire-gate.sh` | 新增 `G-TINY-06` 段：小形态下每个按钮 `h ≤ 20`（单行）、页脚 `bottom ≤ panel bottom-2`、按钮 `right ≤ panel right-2`、空态 `w ≤ panel w-12` |
+
+### 7.3 四组真机读数（云端 `visual.yml`，`scaffold_ref=visual-v4`，head `2abcd78`）
+
+四次 `workflow_dispatch` 全 `conclusion=success`，四份判据全 `verdict=0`：
+
+| 组 | run id | artifact | 窗口×档位 | GUI 视口 | 形态（对话 / 设置 / HUD） | 设置页页脚 | 按钮 | 空态 | 非黑比（hud / chat / config） |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 48144599170 | `visual-yumoai-67` | 1536×864@1 | 1536×864 | `modal-full` 360×250 / `modal-full` 320×220 / `persistent-full` 320×104 | 610,515 316×25，bottom=540 ≤ 542-2 | 10 个，全 h=19 | 344×13（panel 360） | 0.9992 / 0.9992 / 0.9990 |
+| 2 | 48144608182 | `visual-yumoai-68` | 1536×864@3 | 512×288 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 158,181 196×25，bottom=206 ≤ 208-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9925 / 0.9926 / 0.9913 |
+| 3 | 48144616494 | `visual-yumoai-69` | 854×480@2 | 427×240 | `modal-tiny` 200×128 / `modal-tiny` 200×128 / `persistent-micro` 176×22 | 116,157 196×25，bottom=182 ≤ 184-2 | 10 个，全 h=19 | 184×26（panel 200） | 0.9901 / 0.9901 / 0.9881 |
+| 4 | 48144623685 | `visual-yumoai-70` | 1024×768@2 | 512×384 | `modal-compact` 300×180 / `modal-compact` 300×180 / `persistent-compact` 240×52 | 108,255 296×25，bottom=280 ≤ 282-2 | 10 个，全 h=19 | 284×13（panel 300） | 0.9939 / 0.9942 / 0.9927 |
+
+判据条数：第 1、4 组各 46 PASS / 0 FAIL / 3 SOFT（非小形态，不跑按钮单行那 10 条）；第 2、3 组各
+56 PASS / 0 FAIL / 3 SOFT。SOFT 全是截图非黑比，只记录不判红。
+
+关键对照（改前 → 改后，第 3 组 854×480@2 为例）：
+
+| 指标 | 改前 | 改后 |
+|---|---|---|
+| 「保存」下缘 / 面板下缘 | 页脚在滚动区里被顶出，仅剩上半截 | footer bottom=182 = 面板 bottom-2 |
+| 「启动」按钮高 | 38（两行字） | 19（单行） |
+| 「保存」右缘 / 面板右缘 | 出框 | right=312 = 面板 right-2 |
+| 空态提示宽度 / 日志区 | 260 > 188，右缘被裁 | 184 ≤ 188，两行折行完整显示 |
+
+截图仍只存盘未回看：artifact 内 `ci-visual-out/yumoai/overlay-<组>/shots/{chat,hud,config}.png`，每组三张齐全。
+
+### 7.4 判据自身正负例
+
+同一脚本本机干跑（`VB_RUN_LOG` 指向上一轮 854×480@2 真机日志）：
+正例 56 PASS / 0 FAIL、`verdict=0`、exit 0；负例（把按钮高改成 38、页脚越界 4px、保存右缘出框、空态 260 宽）
+在这四条上判红、`verdict=1`、exit 1。说明这条几何断言真的会红，不是摆设。
+
+### 7.5 仍存限制
+
+1. **`::placeholder` 做不了**：AUI 1.3.2 的伪元素只支持 `::before/::after/::scrollbar` 一类，不支持
+   `::placeholder`，小形态下没法换短占位文案；只能靠输入框收到 36px 宽截断显示。
+2. **小形态按钮是整行宽**：`.ya-row` 折行后按钮独占一行、撑满 170px 行宽（`flex: 0 0 auto` 在 AUI 的
+   flex 实现下仍被拉满）。视觉上是一排大按钮，不影响单行与不出框，但比自然宽度宽。
+3. **滚动区内容仍可能 `insidePanel=false`**：`modal-tiny` 面板只有 128 高，设置页内容比它长，未滚到的
+   行（`ya-engine-start/restart`、`ya-hud-enabled`、四个 anchor）矩形落在面板外属正常；判据只断横向不出框。
+4. **本机终验未做**：按约束不起本机客户端，字形观感仍只有云端软件渲染。
+
