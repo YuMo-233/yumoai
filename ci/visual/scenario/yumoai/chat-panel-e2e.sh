@@ -324,9 +324,11 @@ reply_round() {
 }
 
 round_ok=0
+# 第 1 轮仍用中文：顺带证明中文链路通。云端客户端没装中文字体，截图里中文是方块，
+# 所以第 2、3 轮改用英文提问，好在截图里看到模型真的吐出可读的正文。
 reply_round 1 "你好，用一句话介绍你自己。" && round_ok=$((round_ok + 1))
-reply_round 2 "1+1 等于几？只回数字。" && round_ok=$((round_ok + 1))
-reply_round 3 "用一句话说说你现在能做什么。" && round_ok=$((round_ok + 1))
+reply_round 2 "1+1=? Answer with the digit only." && round_ok=$((round_ok + 1))
+reply_round 3 "In one short English sentence, what can you do?" && round_ok=$((round_ok + 1))
 kv reply_rounds_ok "$round_ok"
 kv screen_after "$(vb_get /api/screen/state)"
 
