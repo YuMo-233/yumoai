@@ -3,6 +3,7 @@ package com.yumo233.yumoai;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
+import com.yumo233.yumoai.core.PhotoStore;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiScreenshot;
@@ -289,10 +290,15 @@ public final class YumoAi {
      * （说话内容 + 换行 + {@code extraContext}）。{@code extraContext} 可以塞坐标、天数、
      * 选中实体这类世界信息，也可以传 {@code null} / 空串。</p>
      *
+     * <p>聊天栏里显示的是<b>照片缩略图</b>加玩家自己写的那句话：{@code text} 是玩家的话，
+     * 空着就只显示照片；{@code extraContext} 只发给模型，永远不进聊天栏和历史（G-AICORE-46）。
+     * 照片写到面板目录下（{@code apricity/yumoai/ai/photos/}），重开面板、重建日志都还在；
+     * 写盘失败时退化成纯文字气泡，不影响这次对话。</p>
+     *
      * <p>没配视觉投影文件（mmproj）时会立刻 {@link ChatCallbacks#onError(String)}，
      * 不会把请求发出去。</p>
      *
-     * @param text         玩家说的话，可以为空
+     * @param text         玩家自己写的话，可以为空（只显示照片）
      * @param png          {@link #captureScreenshotPng()} 的返回值
      * @param extraContext 玩法模组补充的世界信息，可以为空
      * @param callbacks    回调；传 {@code null} 也可以
@@ -313,8 +319,11 @@ public final class YumoAi {
             return CancelledHandle.INSTANCE;
         }
         String userText = text == null ? "" : text.trim();
-        YumoAiUi.noteUserSent(userText.isEmpty() ? "[发了一张截图]" : userText);
-        return YumoAiClient.sendPhoto(userText, png, extraContext, wrapCallbacks(cb));
+        // 先把 PNG 落到面板目录下，聊天栏靠路径画 <img>；写盘失败返回空串，退化成文字气泡。
+        String imagePath = PhotoStore.save(YumoAiRuntime.gameDir(), png,
+                PhotoStore.referencedPaths(YumoAiSession.history().snapshot()));
+        YumoAiUi.noteUserSent(userText, imagePath);
+        return YumoAiClient.sendPhoto(userText, png, extraContext, imagePath, wrapCallbacks(cb));
     }
 
     // ================================================================== 计划协议

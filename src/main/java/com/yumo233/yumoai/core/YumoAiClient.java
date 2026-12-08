@@ -239,7 +239,7 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("消息是空的，先写点什么吧。"));
             return req;
         }
-        return submit(new UserTurn(userText, userText, null, null), listener);
+        return submit(new UserTurn(userText, userText, null, null, null), listener);
     }
 
     /**
@@ -267,7 +267,7 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("要先说一句想怎么改，比如「别打仗，先攒粮」。"));
             return req;
         }
-        return submit(new UserTurn(userText, userText, null, revisionExtra(planJson)), listener);
+        return submit(new UserTurn(userText, userText, null, revisionExtra(planJson), null), listener);
     }
 
     /**
@@ -303,7 +303,8 @@ public final class YumoAiClient {
         return base + "\n\n" + extra;
     }
 
-    private record UserTurn(String historyText, String systemText, MessageParam photoMessage, String extraSystem) {
+    private record UserTurn(String historyText, String systemText, MessageParam photoMessage, String extraSystem,
+                            String imagePath) {
     }
 
     /**
@@ -315,11 +316,23 @@ public final class YumoAiClient {
      * @param listener     回调
      */
     public static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener) {
-        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj());
+        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(), "");
+    }
+
+    /** 带图片落盘路径的入口：聊天栏和历史都按这个路径画照片。 */
+    public static Request sendPhoto(String text, byte[] png, String extraContext, String imagePath, Listener listener) {
+        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(),
+                imagePath == null ? "" : imagePath);
     }
 
     /** 内部/单测入口：mmproj 由调用方给定，避免单测加载配置类。 */
     static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener, String configuredMmproj) {
+        return sendPhoto(text, png, extraContext, listener, configuredMmproj, "");
+    }
+
+    /** 内部/单测入口：mmproj 与图片落盘路径都由调用方给定。 */
+    static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener,
+                             String configuredMmproj, String imagePath) {
         Request req = new Request();
         String guard = photoGuardMessage(configuredMmproj);
         if (guard != null) {
@@ -343,8 +356,26 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("截图处理失败，再试一次。"));
             return req;
         }
-        String historyText = userText.isEmpty() ? "[发了一张截图]" : userText;
-        return submit(new UserTurn(historyText, userText, photo, null), listener);
+        // 历史里留什么：有图就走 Entry.modelText() 补占位（界面上只显示图）；
+        // 没图（落盘失败）时退回那句「发了一张截图」，至少留个文字气泡。
+        String historyText = photoHistoryText(userText, imagePath);
+        return submit(new UserTurn(historyText, userText, photo, null,
+                imagePath != null && !imagePath.isBlank() ? imagePath : ""), listener);
+    }
+
+    /**
+     * 截图这一轮在历史 / 聊天栏里留的文字。
+     *
+     * <p>只由玩家自己说的话决定：{@code extraContext} 是发给模型的世界信息，
+     * 绝不参与这里，否则聊天栏又会冒出「第几天 · 坐标」那些后台注入（G-AICORE-46）。
+     * 有图时纯图条目返回空串（界面只画照片），没图才退回占位。</p>
+     */
+    static String photoHistoryText(String userText, String imagePath) {
+        String text = userText == null ? "" : userText.trim();
+        if (!text.isEmpty()) {
+            return text;
+        }
+        return imagePath != null && !imagePath.isBlank() ? "" : YumoAiHistory.PHOTO_PLACEHOLDER;
     }
 
     /** 没配 mmproj 时给玩家的提示；配了返回 {@code null}。 */
@@ -483,7 +514,7 @@ public final class YumoAiClient {
                 req.markDone();
                 // 观测用：这轮回复真的落进历史时才记一条，日志里能直接看出「有没有非空回复」。
                 YumoAiMod.LOGGER.info("[yumoai-ai] 本轮回复 {} 字（截断={}）", full.length(), truncated);
-                YumoAiSession.history().addUser(turn.historyText());
+                YumoAiSession.history().addUser(turn.historyText(), turn.imagePath());
                 YumoAiSession.history().addAssistant(full);
                 listener.onDone(full, truncated);
             }
@@ -603,7 +634,7 @@ public final class YumoAiClient {
 
             // 用历史的一份副本当本次请求体：这一轮没成功就不算数。
             YumoAiHistory history = YumoAiSession.history().copy();
-            history.addUser(turn.historyText());
+            history.addUser(turn.historyText(), turn.imagePath());
             // 数 token 要走当前节点（借来的算力在别人机器上），失败自动退回字符估算。
             history.trim(msgs -> countTokens(node, msgs), HISTORY_BUDGET);
 

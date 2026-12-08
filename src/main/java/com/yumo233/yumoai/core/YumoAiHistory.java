@@ -21,24 +21,61 @@ public final class YumoAiHistory {
         long count(List<MessageParam> messages) throws Exception;
     }
 
+    /** 只有图、没有字的那条 user 消息，发给模型时补的占位文本。 */
+    public static final String PHOTO_PLACEHOLDER = "[发了一张截图]";
+
     /** 一条消息。{@code user=true} 是玩家说的，{@code false} 是模型回的。 */
     public static final class Entry {
         public final boolean user;
         public final String text;
+        /**
+         * 截图落在面板目录下的相对路径（{@code photos/shot-1-123.png}），没有图就是 {@code null}。
+         *
+         * <p>聊天栏按这个路径画 {@code <img>}；历史里只存路径，不存 base64。
+         * 重新打开面板、滚动重建日志时照片还在（G-AICORE-45）。</p>
+         */
+        public final String imagePath;
 
         public Entry(boolean user, String text) {
+            this(user, text, null);
+        }
+
+        public Entry(boolean user, String text, String imagePath) {
             this.user = user;
             this.text = text == null ? "" : text;
+            this.imagePath = imagePath == null || imagePath.isBlank() ? null : imagePath;
+        }
+
+        /**
+         * 发给模型时用的文字：纯图那条（给玩家的气泡只有图）补一句占位，
+         * 免得历史里出现空的 user 消息。
+         */
+        public String modelText() {
+            if (text.isEmpty() && imagePath != null && user) {
+                return PHOTO_PLACEHOLDER;
+            }
+            return text;
         }
     }
 
     private final List<Entry> entries = new ArrayList<>();
 
     public void addUser(String text) {
-        if (text == null || text.isBlank()) {
+        addUser(text, null);
+    }
+
+    /**
+     * 加一条玩家消息。
+     *
+     * <p>有图时文字可以为空（界面上只显示照片）；两者都空才忽略。</p>
+     */
+    public void addUser(String text, String imagePath) {
+        boolean hasText = text != null && !text.isBlank();
+        boolean hasImage = imagePath != null && !imagePath.isBlank();
+        if (!hasText && !hasImage) {
             return;
         }
-        entries.add(new Entry(true, text));
+        entries.add(new Entry(true, text, imagePath));
     }
 
     public void addAssistant(String text) {
@@ -110,7 +147,7 @@ public final class YumoAiHistory {
     public List<MessageParam> toParams() {
         List<MessageParam> out = new ArrayList<>(entries.size());
         for (Entry e : entries) {
-            out.add(e.user ? MessageParam.ofUser(e.text) : MessageParam.ofAssistant(e.text));
+            out.add(e.user ? MessageParam.ofUser(e.modelText()) : MessageParam.ofAssistant(e.text));
         }
         return out;
     }
@@ -155,7 +192,7 @@ public final class YumoAiHistory {
         }
         long chars = 0;
         for (Entry e : entries) {
-            chars += e.text.length();
+            chars += e.modelText().length();
         }
         return (long) Math.ceil(chars / 1.6d);
     }

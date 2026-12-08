@@ -85,6 +85,8 @@ public final class YumoAiUi {
 
     /** 玩家刚发出、还没回的话。成功后才进历史，所以要先单独显示。 */
     private static String pendingUser;
+    /** 玩家刚发出那张截图的相对路径；没有图就是 null。 */
+    private static String pendingImage;
     /** 本轮已经收到的累计文本（流式，逐字变长）。 */
     private static String liveText = "";
     /** 最近一次错误，中文人话。 */
@@ -106,7 +108,8 @@ public final class YumoAiUi {
 
     static {
         // 记录插在哪：历史里已经有多少条 + 待发的那句用户消息占不占位。
-        TOOL_LOG.setAnchorSource(() -> YumoAiSession.history().size() + (pendingUser == null ? 0 : 1));
+        TOOL_LOG.setAnchorSource(() ->
+                YumoAiSession.history().size() + (pendingUser == null && pendingImage == null ? 0 : 1));
     }
 
     /** 模组自己的工具观察者：记一行，然后把消息区重画一遍。 */
@@ -314,7 +317,21 @@ public final class YumoAiUi {
 
     /** 玩家刚发出一句话。 */
     public static void noteUserSent(String text) {
-        pendingUser = text;
+        noteUserSent(text, "");
+    }
+
+    /**
+     * 玩家刚发出一条消息（可能带截图）。
+     *
+     * <p>带图时 {@code caption} 可以为空：聊天区只画照片，不画空文字泡；
+     * 没图（截图落盘失败）且没写字时退回原来的「发了一张截图」占位。</p>
+     */
+    public static void noteUserSent(String text, String imagePath) {
+        boolean hasImage = imagePath != null && !imagePath.isBlank();
+        String caption = text == null ? "" : text;
+        pendingImage = hasImage ? imagePath : null;
+        pendingUser = hasImage ? (caption.isEmpty() ? null : caption)
+                : (caption.isEmpty() ? "[发了一张截图]" : caption);
         liveText = "";
         errorText = null;
         busy = true;
@@ -334,6 +351,7 @@ public final class YumoAiUi {
     /** 本轮正常结束：历史里已经有这一对了，清掉临时状态。 */
     public static void noteFinished() {
         pendingUser = null;
+        pendingImage = null;
         liveText = "";
         errorText = null;
         busy = false;
@@ -345,6 +363,7 @@ public final class YumoAiUi {
     /** 本轮失败：不进历史，弹一条红边提示。 */
     public static void noteFailed(String friendly) {
         pendingUser = null;
+        pendingImage = null;
         liveText = "";
         errorText = friendly == null ? "出了点问题。" : friendly;
         busy = false;
@@ -386,6 +405,7 @@ public final class YumoAiUi {
 
     private static void resetChatState() {
         pendingUser = null;
+        pendingImage = null;
         liveText = "";
         errorText = null;
         busy = false;
@@ -896,10 +916,11 @@ public final class YumoAiUi {
     private static List<String> hudLines() {
         List<String> all = new ArrayList<>();
         for (YumoAiHistory.Entry e : YumoAiSession.history().snapshot()) {
-            all.add((e.user ? "你：" : "AI：") + oneLine(e.text));
+            all.add((e.user ? "你：" : "AI：") + oneLine(displayText(e)));
         }
-        if (pendingUser != null) {
-            all.add("你：" + oneLine(pendingUser));
+        if (pendingUser != null || pendingImage != null) {
+            String body = pendingUser != null ? oneLine(pendingUser) : "[一张照片]";
+            all.add("你：" + body);
         }
         if (!liveText.isEmpty()) {
             all.add("AI：" + oneLine(liveText) + "▌");
@@ -1090,7 +1111,7 @@ public final class YumoAiUi {
         List<YumoAiHistory.Entry> snapshot = YumoAiSession.history().snapshot();
         // 指纹里必须带上工具记录（条数 + 每行状态）：工具结束时历史没动，
         // 不把记录算进去的话 DOM 不会重建，那一行就永远停在「进行中」。
-        String key = ChatLogHtml.key(snapshot, pendingUser, errorText, TOOL_LOG);
+        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG);
         if (!key.equals(logKey)) {
             logKey = key;
             rebuildLog(log, snapshot, liveText);
@@ -1127,7 +1148,7 @@ public final class YumoAiUi {
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
     private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
-        log.setInnerHTML(ChatLogHtml.build(snapshot, pendingUser, errorText,
+        log.setInnerHTML(ChatLogHtml.build(snapshot, pendingUser, pendingImage, errorText,
                 liveText, TOOL_LOG.entries(), EMPTY_HINT));
     }
 
@@ -1152,6 +1173,14 @@ public final class YumoAiUi {
             return;
         }
         log.scrollTo(0, log.scrollHeight);
+    }
+
+    /** HUD 里那一行的文字：纯图条目用「[照片]」占位，别让「你：」后面空着。 */
+    private static String displayText(YumoAiHistory.Entry e) {
+        if (e.text.isEmpty() && e.imagePath != null) {
+            return "[照片]";
+        }
+        return e.text;
     }
 
     private static String oneLine(String s) {
