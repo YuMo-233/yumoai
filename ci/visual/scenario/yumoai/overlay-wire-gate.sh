@@ -232,6 +232,91 @@ checkPage "HUD 常驻条" "$HUD_DOC" ".ya-hud-panel" "$WANT_PERSISTENT" 320 104
 checkPage "对话面板"   "$CHAT_DOC" ".ya-panel"     "$WANT_MODAL"    360 250
 checkPage "设置页"     "$CONFIG_DOC" ".ya-config-panel" "$WANT_MODAL" 320 220
 
+# ---------------------------------------------------------------- 小形态文字几何（G-TINY-06）
+# 矩形容器对了不等于文字放得下：modal-tiny 200×128 这一档，面板/按钮的外框可以全部合规，
+# 但按钮里的「启动」被压成两行、「保存」下缘被面板边框裁掉、空态提示被日志区 overflow 裁掉。
+# 这一节专量「文字那层」：按钮单行高、页脚完整在面板内、按钮右缘不出面板、空态宽度 ≤ 面板宽-12。
+say "---- 小形态文字几何（G-TINY-06）----"
+CONFIG_FORM="$(field "$(doc_line "$CONFIG_DOC")" form)"
+case "$CONFIG_FORM" in
+    modal-tiny|modal-small) TINY=1 ;;
+    *) TINY=0 ;;
+esac
+if [ "$TINY" = 0 ]; then
+    info "小形态文字几何" "本组形态是 ${CONFIG_FORM:-（空）}（非 tiny/small），跳过按钮单行断言；页脚与空态仍量"
+fi
+
+# 面板与页脚
+CFG_PANEL_LINE="$(rect_line "$CONFIG_DOC" ".ya-config-panel")"
+CFG_FOOT_LINE="$(rect_line "$CONFIG_DOC" ".ya-config-footer")"
+pw="$(field "$CFG_PANEL_LINE" x)"; py="$(field "$CFG_PANEL_LINE" y)"
+pww="$(field "$CFG_PANEL_LINE" w)"; ph="$(field "$CFG_PANEL_LINE" h)"
+pright="$(field "$CFG_PANEL_LINE" right)"; pbottom="$(field "$CFG_PANEL_LINE" bottom)"
+fy="$(field "$CFG_FOOT_LINE" y)"; fh="$(field "$CFG_FOOT_LINE" h)"
+fbottom="$(field "$CFG_FOOT_LINE" bottom)"
+if [ -z "$pw" ] || [ -z "$pww" ]; then
+    bad "G-TINY-06 设置页面板矩形" "读不到" "要有 rect 行"
+elif [ -z "$fy" ] || [ -z "$fh" ]; then
+    bad "G-TINY-06 设置页页脚矩形" "读不到" "要有 .ya-config-footer rect 行"
+else
+    # 页脚 y+h ≤ 面板 y+h - 2：页脚完整落在面板边框内（面板 border 2px），不许贴边或出框。
+    if [ -n "$pbottom" ] && [ "$fbottom" -le $((pbottom - 2)) ]; then
+        ok "G-TINY-06 页脚完整在面板内" "footer bottom=$fbottom" "≤ panel bottom-2=$((pbottom - 2))"
+    else
+        bad "G-TINY-06 页脚完整在面板内" "footer bottom=${fbottom:-?}" "≤ panel bottom-2=$((pbottom - 2))"
+    fi
+fi
+
+# 每个按钮：tiny/small 下 h ≤ 20（单行 = 9px 字 + 1/3 padding + 2px 边框 ≈ 19），右缘 ≤ 面板右缘-2
+BTN_LINES="$(printf '%s\n' "$LOG_TEXT" | grep -a "uirects btn doc=${CONFIG_DOC} " || true)"
+if [ -z "$BTN_LINES" ]; then
+    bad "G-TINY-06 设置页按钮探针" "日志里没有 btn 行" "至少 10 个按钮逐个打点"
+else
+    BTN_TOTAL=0
+    BTN_FAIL=0
+    while IFS= read -r line; do
+        [ -z "$line" ] && continue
+        bid="$(field "$line" id)"
+        bh="$(field "$line" h)"
+        bright="$(field "$line" right)"
+        BTN_TOTAL=$((BTN_TOTAL + 1))
+        if [ "$TINY" = 1 ]; then
+            if [ -n "$bh" ] && [ "$bh" -le 20 ]; then
+                ok "G-TINY-06 按钮单行 $bid" "h=$bh" "≤20"
+            else
+                bad "G-TINY-06 按钮单行 $bid" "h=${bh:-?}" "≤20（超过即文字折行了）"
+                BTN_FAIL=$((BTN_FAIL + 1))
+            fi
+        fi
+        if [ -n "$pright" ] && [ -n "$bright" ]; then
+            if [ "$bright" -le $((pright - 2)) ]; then
+                ok "G-TINY-06 按钮不出面板右缘 $bid" "right=$bright" "≤$((pright - 2))"
+            else
+                bad "G-TINY-06 按钮不出面板右缘 $bid" "right=${bright:-?}" "≤$((pright - 2))"
+            fi
+        fi
+    done <<< "$BTN_LINES"
+    info "G-TINY-06 按钮数量" "$BTN_TOTAL"
+fi
+
+# 空态提示：w ≤ 面板 w - 12（面板 200 宽时 = 188；空态若按内容自然宽 260 会被日志区裁掉右半）
+EMPTY_LINE="$(rect_line "$CHAT_DOC" "#ya-log .ya-empty")"
+CHAT_PANEL_LINE="$(rect_line "$CHAT_DOC" ".ya-panel")"
+cwrap="$(field "$CHAT_PANEL_LINE" w)"
+if printf '%s' "$EMPTY_LINE" | grep -q "state=absent"; then
+    info "G-TINY-06 空态提示" "日志里 state=absent（本组对话有历史消息，空态不画）"
+elif [ -z "$EMPTY_LINE" ]; then
+    bad "G-TINY-06 空态提示探针" "读不到" "要有 #ya-log .ya-empty rect 行"
+else
+    ew="$(field "$EMPTY_LINE" w)"
+    if [ -n "$ew" ] && [ -n "$cwrap" ] && [ "$ew" -le $((cwrap - 12)) ]; then
+        ok "G-TINY-06 空态不超面板宽-12" "w=$ew（panel w=$cwrap）" "≤$((cwrap - 12))"
+    else
+        bad "G-TINY-06 空态不超面板宽-12" "w=${ew:-?}（panel w=${cwrap:-?}）" "≤$((cwrap - 12))"
+    fi
+fi
+say ""
+
 # ---------------------------------------------------------------- 折叠规则（G-WIRE-03 的运行时旁证）
 # 形态类挂在 body 上，这里从探针的 bodyClass 字段核一遍：类名对不对得上，比看截图可靠。
 say "---- 形态类（body 上挂的 form-*）----"

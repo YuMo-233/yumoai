@@ -101,11 +101,18 @@ body.ya-config-body {
 }
 
 .ya-label {
-    flex: 0 0 auto;
-    min-width: 56px;
+    /* 可收缩（0 1 auto + min-width:0）：小形态面板只有 200 宽时，
+       flex:0 0 auto 的标签会把后面的输入框和按钮整排顶出面板。
+       允许收缩后超长的标签自己省略号截断，控件还留在一行里。
+       默认 min-width 0（可缩到 0）；小形态下再抬到 --ya-label-min 兜底。 */
+    flex: 0 1 auto;
+    min-width: var(--ya-label-min, 0);
     color: var(--ore-ink-muted);
     font-size: var(--ya-font);
     line-height: var(--ya-line);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .ya-value {
@@ -168,8 +175,10 @@ body.ya-config-body {
 }
 
 .ya-config-footer {
-    position: sticky;
-    bottom: 0;
+    /* 不再 sticky：config.html 里它已经移出 .ya-config-scroll，成为面板的直接子元素，
+       滚动区 flex:1 吃掉剩余高度，这条自然贴底。早先 sticky 在小视口下会被 scroll 的
+       内容高度顶出可视区，「保存」下缘被裁（报告 §6 第 7 条）。 */
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -193,6 +202,26 @@ body.ya-config-body {
     width: auto;
     min-width: 30px;
     flex: 0 0 auto;
+}
+
+/* ============ 小形态：内容折叠 ============
+   只在 modal-small / modal-tiny 下放宽：整行允许折行，按钮保持自然尺寸不被压扁，
+   端口框从 44 收到 36，把省下的 8px 给「启动」。折到第二行时标签在上、控件在下，
+   文字不会被拆成单个字（按钮 white-space:nowrap 在 chat.css 统一给了）。 */
+body.form-modal-small .ya-row,
+body.form-modal-tiny .ya-row {
+    flex-wrap: wrap;
+}
+
+body.form-modal-small .ya-row .button,
+body.form-modal-tiny .ya-row .button {
+    flex: 0 0 auto;
+}
+
+body.form-modal-small #ya-port,
+body.form-modal-tiny #ya-port {
+    flex: 0 0 36px;
+    width: 36px;
 }
 
 /* 被选中的按钮：AUI 的 .button 没有 active 态，这里补一个。 */

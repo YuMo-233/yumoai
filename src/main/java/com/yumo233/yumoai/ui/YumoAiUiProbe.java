@@ -43,11 +43,14 @@ final class YumoAiUiProbe {
     private static final List<String> CHAT_SELECTORS = List.of(
             ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
             // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
-            "#ya-log .ya-tool");
+            "#ya-log .ya-tool",
+            // 空历史引导语：G-TINY-06 要量它有没有被日志区的 overflow-x 裁掉（w ≤ 面板 w - 12）。
+            "#ya-log .ya-empty");
 
-    /** 设置页：面板、滚动区、底部状态、保存、关闭。 */
+    /** 设置页：面板、滚动区、底部条、底部状态、保存、关闭。 */
     private static final List<String> CONFIG_SELECTORS = List.of(
-            ".ya-config-panel", ".ya-config-scroll", "#ya-config-status", "#ya-save", "#ya-config-close");
+            ".ya-config-panel", ".ya-config-scroll", ".ya-config-footer",
+            "#ya-config-status", "#ya-save", "#ya-config-close");
 
     /** HUD：面板、日志区、提示行。 */
     private static final List<String> HUD_SELECTORS = List.of(
@@ -134,6 +137,7 @@ final class YumoAiUiProbe {
         dumpPage(YumoAiUi.HUD_PATH, HUD_SELECTORS, ".ya-hud-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, CHAT_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.CONFIG_PATH, CONFIG_SELECTORS, ".ya-config-panel", guiWidth, guiHeight);
+        dumpPageButtons(YumoAiUi.CONFIG_PATH, ".ya-config-panel", guiWidth, guiHeight);
         dumpPage(YumoAiUi.SCREEN_PATH, PLAN_SELECTORS, ".ya-panel", guiWidth, guiHeight);
         dumpPage(PlanDetailScreen.PATH, DETAIL_SELECTORS, ".ya-detail-panel", guiWidth, guiHeight);
         for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
@@ -268,6 +272,63 @@ final class YumoAiUiProbe {
                     continue;
                 }
                 emitRect(path, selector, doc.querySelector(selector), guiWidth, guiHeight, panel);
+            }
+        }
+    }
+
+    /**
+     * 设置页里每个按钮单独量一份（G-TINY-06 判据：小形态下按钮高 ≤ 20、右下缘不出面板）。
+     *
+     * <p>为什么不能只靠选择器列表：`.button` 会命中十一二个元素，dumpPage 的循环只取第一个；
+     * 而「哪个按钮被折成两行」正是这次要量的问题，所以逐个打，一行一个按钮。</p>
+     *
+     * <p>行格式：{@code btn doc=... id=<id 或 -> text=<按钮文案> x/y/w/h/right/bottom insidePanel=}。</p>
+     */
+    private static void dumpPageButtons(String path, String panelSelector, int guiWidth, int guiHeight) {
+        List<Document> docs = Document.get(path);
+        if (docs.isEmpty()) {
+            return;
+        }
+        for (Document doc : docs) {
+            if (doc == null || doc.isDisposed()) {
+                continue;
+            }
+            Element panel = doc.querySelector(panelSelector);
+            Element.DOMRect outer = panel == null ? null : panel.getBoundingClientRect();
+            List<Element> buttons = doc.querySelectorAll(panelSelector + " .button");
+            for (Element button : buttons) {
+                Element.DOMRect rect = button.getBoundingClientRect();
+                String id = button.id;
+                String text = button.getTextContent();
+                if (id == null || id.isEmpty()) {
+                    id = "-";
+                }
+                if (text != null) {
+                    text = text.trim().replaceAll("\\s+", " ");
+                }
+                if (rect == null) {
+                    YumoAiMod.LOGGER.info(PREFIX + " btn doc=" + path + " id=" + id + " state=no-rect");
+                    continue;
+                }
+                String insidePanel = "n/a";
+                if (outer != null) {
+                    insidePanel = rect.x >= outer.x - 0.5d && rect.y >= outer.y - 0.5d
+                            && rect.right <= outer.right + 0.5d && rect.bottom <= outer.bottom + 0.5d
+                            ? "true" : "false";
+                }
+                YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                        "%s btn doc=%s id=%s x=%d y=%d w=%d h=%d right=%d bottom=%d insidePanel=%s text=%s",
+                        PREFIX,
+                        path,
+                        id,
+                        Math.round(rect.x),
+                        Math.round(rect.y),
+                        Math.round(rect.width),
+                        Math.round(rect.height),
+                        Math.round(rect.right),
+                        Math.round(rect.bottom),
+                        insidePanel,
+                        text == null ? "" : text));
             }
         }
     }

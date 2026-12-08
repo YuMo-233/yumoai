@@ -79,6 +79,9 @@ body {
     border-width: 2px;
     font-size: var(--ya-font);
     line-height: var(--ya-line);
+    /* 按钮宽度不够时宁可被外层折行，也不许把「启动」拆成「启」「动」两行：
+       小形态面板只有 200 宽，端口那一行按字符折行后高度翻倍，整块被挤出面板。 */
+    white-space: nowrap;
 }
 
 .ya-panel .button:active,
@@ -288,13 +291,22 @@ body.ya-screen {
     color: #f6c9c5;
 }
 
-/* 空历史时的引导语 */
+/* 空历史时的引导语。
+   早先是 align-self:center + 自然宽度：文本比日志区宽时（modal-tiny 200 宽面板，
+   引导语一行约 260 宽），#ya-log 的 overflow-x:hidden 直接把右半边裁掉。
+   改成 stretch + width:100% + box-sizing:border-box，让它吃满日志区宽度并在内部折行；
+   居中交给 text-align:center，不再靠 align-self。 */
 #ya-log .ya-empty {
-    align-self: center;
+    align-self: stretch;
+    box-sizing: border-box;
+    width: 100%;
     color: var(--ore-ink-muted);
     font-size: var(--ya-font);
     line-height: 13px;
     text-align: center;
+    white-space: normal;
+    word-break: break-all;
+    overflow-wrap: break-word;
 }
 
 #ya-status {
@@ -631,7 +643,12 @@ body.ya-hud {
    这里只留 2 行历史（2 × 11 行高 + 2 间距 = 24）+ 提示行，总高硬上限 100 CSS px，
    多出来的行直接不画（不给滚动条），整体约 52 高。宽度 380、字号 9 都不变。
    AUI 在视口尺寸变化时会重新解析样式（Document.applyViewport → StyleAsyncHandler），
-   所以改窗口大小 / 改界面缩放后这条会重新判一次。 */
+   所以改窗口大小 / 改界面缩放后这条会重新判一次。
+
+   与覆盖层形态类的分工（别重复实现）：形态类（body.form-persistent-*）管「预算算出的形态」，
+   面板宽高由 --ya-ov-w/h 下发，micro 形态直接不画提示行；这条 @media 管「视口确实很矮、
+   但还没 tick 到预算下发」的那一两帧，以及非覆盖层路径，给的是兜底上限。
+   两者同时命中时取更小的：media 的 max-height:100px 与 micro 的 22 高不冲突。所以保留不动。 */
 @media (max-height: 400px) {
     body.ya-hud {
         --ya-hud-log-h: 24px;
