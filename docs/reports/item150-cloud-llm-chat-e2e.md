@@ -10,6 +10,7 @@
 - 产物 artifact：`visual-yumoai-52`（60,499,827 字节）
 - 拍到回复的那张图：artifact 里 `yumoai/chat-panel-e2e/shots/chat-panel-e2e.png`（99,525 字节，854x480）
 - 前一轮（工具层还钉 `visual-v1`，中文拍成方块）：run 48012974179 / artifact `visual-yumoai-50`
+- PR：<https://github.com/YuMo-233/yumoai/pull/20>（`build` 绿；`e2e` 跳过属设计——`build.yml` 里 `e2e` 只在 `workflow_dispatch` 或 push 到 main 时才跑）
 
 复跑：
 
