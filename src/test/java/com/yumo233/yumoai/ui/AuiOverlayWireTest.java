@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -81,36 +83,41 @@ class AuiOverlayWireTest {
     }
 
     @Test
-    @DisplayName("G-WIRE-04c 1536×864@3（512×288）：modal-compact 300×180 / persistent-compact 240×52")
+    @DisplayName("G-WIRE-04c 1536×864@3（512×288）：modal-tiny 200×128 / persistent-micro 176×22（小视口收窄档）")
     void maps1536x864At3() {
-        assertPlan(YumoAiUi.SCREEN_PATH, 1536, 864, 3, "modal-compact", 300, 180);
-        assertPlan(YumoAiUi.CONFIG_PATH, 1536, 864, 3, "modal-compact", 300, 180);
-        assertPlan(YumoAiUi.HUD_PATH, 1536, 864, 3, "persistent-compact", 240, 52);
+        // main 的 7ea2537 加了小视口上限：高 <300 进收窄档（MODAL 0.50/0.55、PERSISTENT 0.42/0.10），
+        // modal-compact 300 宽占 512 的 59% > 50%，modal-small 160 高占 288 的 55.6% > 55%，都轮不到。
+        assertPlan(YumoAiUi.SCREEN_PATH, 1536, 864, 3, "modal-tiny", 200, 128);
+        assertPlan(YumoAiUi.CONFIG_PATH, 1536, 864, 3, "modal-tiny", 200, 128);
+        assertPlan(YumoAiUi.HUD_PATH, 1536, 864, 3, "persistent-micro", 176, 22);
     }
 
     @Test
-    @DisplayName("G-WIRE-04d 854×480@2（427×240）：modal-small 240×160 / persistent-micro 176×22")
+    @DisplayName("G-WIRE-04d 854×480@2（427×240）：modal-tiny 200×128 / persistent-micro 176×22（小视口收窄档）")
     void maps854x480At2() {
-        assertPlan(YumoAiUi.SCREEN_PATH, 854, 480, 2, "modal-small", 240, 160);
-        assertPlan(YumoAiUi.CONFIG_PATH, 854, 480, 2, "modal-small", 240, 160);
+        assertPlan(YumoAiUi.SCREEN_PATH, 854, 480, 2, "modal-tiny", 200, 128);
+        assertPlan(YumoAiUi.CONFIG_PATH, 854, 480, 2, "modal-tiny", 200, 128);
         assertPlan(YumoAiUi.HUD_PATH, 854, 480, 2, "persistent-micro", 176, 22);
     }
 
     @Test
-    @DisplayName("G-WIRE-04e 320×240@1（原版地板）：最小形态且 fits 判定与实际一致")
+    @DisplayName("G-WIRE-04e 320×240@1（原版 GUI 地板）：退化形态 modal-sheet / persistent-micro，fits=false")
     void maps320x240At1() {
-        assertPlan(YumoAiUi.SCREEN_PATH, 320, 240, 1, "modal-small", 240, 160);
-        assertPlan(YumoAiUi.CONFIG_PATH, 320, 240, 1, "modal-small", 240, 160);
-        assertPlan(YumoAiUi.HUD_PATH, 320, 240, 1, "persistent-micro", 176, 22);
-
-        // 地板视口下两种类的最小形态都必须放得下（fits=true），退化形态不能是「装不下还硬上」。
+        // 地板视口进小视口档且任何形态都装不下（modal-tiny 200/320 = 62.5% > 50%），
+        // OverlayBudget 报最后一名形态 + fits=false；接线照样下发，页面只是被裁到可用区。
         AuiViewportCompensation.Plan modal = AuiViewportCompensation.plan(YumoAiUi.SCREEN_PATH, 320, 240);
         AuiViewportCompensation.Plan hud = AuiViewportCompensation.plan(YumoAiUi.HUD_PATH, 320, 240);
-        assertTrue(modal != null && modal.fits());
-        assertTrue(hud != null && hud.fits());
-        // 320×240 是 MC 的 GUI 地板，modal-small 的 240 宽 ≤ 0.90×320、160 高 ≤ 0.80×240。
-        assertTrue(modal.width() <= 240, "地板视口宽预算不该超过 240：" + modal.width());
-        assertTrue(modal.height() <= 160, "地板视口高预算不该超过 160：" + modal.height());
+        assertEquals("modal-sheet", modal.form(), "地板下的退化形态是最后一档 modal-sheet");
+        assertEquals(304, modal.width(), "modal-sheet 是 fill(16,16)，宽 = 320 - 16");
+        assertEquals(224, modal.height(), "modal-sheet 高 = 240 - 16");
+        assertFalse(modal.fits(), "地板视口下弹窗必然 degraded，这是 main 的语义");
+        assertEquals("persistent-micro", hud.form());
+        assertFalse(hud.fits(), "地板视口下 HUD 也必然 degraded");
+        assertEquals(176, hud.width());
+        assertEquals(22, hud.height());
+        // 退化也得是「不越界」的大小：宽不超视口，高不超视口。
+        assertTrue(modal.width() <= 320 && modal.height() <= 240, "退化弹窗不能比视口还大");
+        assertTrue(hud.width() <= 320 && hud.height() <= 240, "退化 HUD 不能比视口还大");
     }
 
     @Test
@@ -125,6 +132,24 @@ class AuiOverlayWireTest {
     @DisplayName("G-WIRE-04g 不在预算表里的页面（计划详情）不参与映射")
     void unknownPageHasNoPlan() {
         assertNull(AuiViewportCompensation.plan("yumoai/ai/plan-detail.html", 512, 288));
+    }
+
+    @Test
+    @DisplayName("G-WIRE-04h 接线代码只认 OverlayBudget 返回值，不写死形态名")
+    void wiringCodeHasNoHardCodedFormNames() throws IOException {
+        // 预算表加档 / 改名（例如 main 的 7ea2537 插入 modal-tiny）时，接线不该跟着改：
+        // 形态名只许从 Budget.form() 来，尺寸只许从 Budget.width()/height() 来。
+        List<String> wiring = List.of(
+                "src/main/java/com/yumo233/yumoai/ui/AuiViewportCompensation.java",
+                "src/main/java/com/yumo233/yumoai/ui/YumoAiUi.java",
+                "src/main/java/com/yumo233/yumoai/ui/YumoAiUiProbe.java");
+        Pattern literalForm = Pattern.compile("\"(?:modal|persistent|rail)-[a-z]+\"");
+        for (String path : wiring) {
+            String src = new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8);
+            Matcher matcher = literalForm.matcher(src);
+            boolean found = matcher.find();
+            assertFalse(found, path + " 里写死了形态名：" + (found ? matcher.group() : ""));
+        }
     }
 
     // ==================== G-WIRE-05：CSS 静态检查 ====================

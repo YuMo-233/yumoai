@@ -684,6 +684,14 @@ body.form-modal-small #ya-plan {
     max-height: 44px;
 }
 
+/* 迷你对话框（modal-tiny 200×128，小视口档的落点）：只留标题 + 消息区 + 输入行。
+   计划卡与状态行收起，工具明细不画；历史由 Java 侧按预算高度裁到最近 1 轮。 */
+body.form-modal-tiny #ya-log .ya-tool,
+body.form-modal-tiny #ya-plan,
+body.form-modal-tiny #ya-status {
+    display: none;
+}
+
 /* 微型 HUD：只剩图标/计数那一行，提示行让位（22 高放不下 18 的提示行）。 */
 body.form-persistent-micro #ya-hud-hint {
     display: none;

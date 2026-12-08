@@ -87,19 +87,20 @@ GUI_H="${GUI##*x}"
 # 两边同时改才叫改预算，只改一边必红。
 case "${WIN}/${SCALE}" in
     1536x864/1)
-        WANT_W="1536"; WANT_H="864"; WANT_S="1"; WANT_GUI="1536x864"
+        WANT_W="1536"; WANT_H="864"; WANT_S="1"; WANT_GUI="1536x864"; SMALL=0
         WANT_MODAL="modal-full"; WANT_PERSISTENT="persistent-full" ;;
     1536x864/3)
-        WANT_W="1536"; WANT_H="864"; WANT_S="3"; WANT_GUI="512x288"
-        WANT_MODAL="modal-compact"; WANT_PERSISTENT="persistent-compact" ;;
+        # 512×288 高 <300 → 小视口收窄档：modal-tiny（小视口上限 0.50/0.55 让 compact 轮不到）
+        WANT_W="1536"; WANT_H="864"; WANT_S="3"; WANT_GUI="512x288"; SMALL=1
+        WANT_MODAL="modal-tiny"; WANT_PERSISTENT="persistent-micro" ;;
     854x480/2)
-        WANT_W="854"; WANT_H="480"; WANT_S="2"; WANT_GUI="427x240"
-        WANT_MODAL="modal-small"; WANT_PERSISTENT="persistent-micro" ;;
+        WANT_W="854"; WANT_H="480"; WANT_S="2"; WANT_GUI="427x240"; SMALL=1
+        WANT_MODAL="modal-tiny"; WANT_PERSISTENT="persistent-micro" ;;
     1024x768/2)
-        WANT_W="1024"; WANT_H="768"; WANT_S="2"; WANT_GUI="512x384"
+        WANT_W="1024"; WANT_H="768"; WANT_S="2"; WANT_GUI="512x384"; SMALL=0
         WANT_MODAL="modal-compact"; WANT_PERSISTENT="persistent-compact" ;;
     *)
-        WANT_W=""; WANT_H=""; WANT_S=""; WANT_GUI=""; WANT_MODAL=""; WANT_PERSISTENT="" ;;
+        WANT_W=""; WANT_H=""; WANT_S=""; WANT_GUI=""; WANT_MODAL=""; WANT_PERSISTENT=""; SMALL=0 ;;
 esac
 
 say ""
@@ -189,12 +190,20 @@ checkPage() {
         modal-full)        capW=0.60; capH=0.70 ;;
         modal-compact)     capW=0.75; capH=0.70 ;;
         modal-small)       capW=0.90; capH=0.80 ;;
+        modal-tiny)        capW=0.50; capH=0.55 ;;
         modal-sheet)       capW=0.98; capH=0.92 ;;
         persistent-full)   capW=0.45; capH=0.25 ;;
         persistent-compact) capW=0.55; capH=0.20 ;;
         persistent-micro)  capW=0.75; capH=0.15 ;;
         *)                 capW=1.00; capH=1.00 ;;
     esac
+    # 小视口收窄档（宽<512 或 高<300）：上限改走 OverlayBudget.smallCapWidth/Height，忽略形态自带 cap。
+    if [ "${SMALL:-0}" = 1 ]; then
+        case "$wantForm" in
+            modal-*)      capW=0.50; capH=0.55 ;;
+            persistent-*) capW=0.42; capH=0.10 ;;
+        esac
+    fi
     shareOk "$label 占屏宽（cap ${capW}）" "$w" "$gw" "$capW"
     shareOk "$label 占屏高（cap ${capH}）" "$h" "$gh" "$capH"
     eq "$label insideViewport" "${inside:-（空）}" "true"

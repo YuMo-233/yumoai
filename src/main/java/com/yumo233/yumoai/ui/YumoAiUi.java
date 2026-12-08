@@ -913,13 +913,21 @@ public final class YumoAiUi {
         return where + "｜按 V 说话";
     }
 
-    /** 当前覆盖层形态下 HUD 最多留几行：微型 1 行、紧凑 2 行，其余按原设计 6 行。 */
+    /**
+     * 当前预算高度下 HUD 最多留几行：按 {@link AuiViewportCompensation.Plan#height()} 分档，
+     * 不认形态名——预算表加档 / 改名字时这里自动跟上。<br>
+     * 一行日志 + 边框与内边距约 12，故 24 高只够 1 行（persistent-micro 22）、
+     * 60 高够 2 行（compact 52），再往上按设计 6 行（full 104）。
+     */
     private static int hudLineLimit(Document doc) {
-        String form = AuiViewportCompensation.appliedForm(doc);
-        if ("persistent-micro".equals(form)) {
+        AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+        if (plan == null) {
+            return HUD_LINES;
+        }
+        if (plan.height() < 40) {
             return 1;
         }
-        if ("persistent-compact".equals(form)) {
+        if (plan.height() < 80) {
             return 2;
         }
         return HUD_LINES;
@@ -1169,12 +1177,16 @@ public final class YumoAiUi {
         log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools, EMPTY_HINT));
     }
 
-    /** 小号对话框（modal-small）只留最近 2 轮对话：一轮按「用户 + AI」两条算，最多 4 条。 */
+    /**
+     * 小号对话框只留最近几轮对话：按预算高度分档，不认形态名（预算表加档不用改这里）。
+     * 一轮按「用户 + AI」两条算：高度 &lt; 170 留 2 轮（4 条），&lt; 140 留 1 轮（2 条）。
+     */
     private static List<YumoAiHistory.Entry> trimForForm(Document doc, List<YumoAiHistory.Entry> snapshot) {
-        if (!"modal-small".equals(AuiViewportCompensation.appliedForm(doc))) {
+        AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
+        if (plan == null) {
             return snapshot;
         }
-        int keep = 4;
+        int keep = plan.height() < 140 ? 2 : plan.height() < 170 ? 4 : Integer.MAX_VALUE;
         if (snapshot.size() <= keep) {
             return snapshot;
         }

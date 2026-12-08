@@ -13,7 +13,7 @@
 | `src/main/java/com/yumo233/yumoai/ui/AuiViewportCompensation.java` | 加 `KINDS`（hud→PERSISTENT，screen/config→MODAL）、`record Plan`、纯函数 `plan(path, vw, vh)`、`viewportOf(mc, doc, guiScale)`、`applyBudget`、`appliedPlan/appliedForm`；`applyTo` 在文档建好时立刻补一次 | 一个地方同时管三页；纯函数留给单测，不碰 Minecraft / DOM |
 | `src/main/resources/yumoai-ai/pages/chat.css` | token 里加 `--ya-ov-w/--ya-ov-h: 9999px`；对话面板 `width: min(var(--ya-panel-w), var(--ya-ov-w), calc(100vw - 16px))`、高同理；HUD 原来的 `max-height: calc(100vh - 6px)`（AUI 里是空规则）换成 `height: min(var(--ya-hud-h), var(--ya-ov-h))`；新增形态类规则 | 预算值必须是裸 px；首帧 9999px 等于「不设上限」，外观与接线前一致 |
 | `src/main/resources/yumoai-ai/pages/config.css` | 设置面板宽高同样插入 `var(--ya-ov-*)` | 设置页与对话页同为 MODAL |
-| `src/main/java/com/yumo233/yumoai/ui/YumoAiUi.java` | HUD 行数按形态（micro 1 / compact 2 / 其余 6）；`rebuildLog` 里 `trimForForm` 在 `modal-small` 只留最近 4 条；日志重画的 key 拼上当前形态 | 22 高的 HUD 塞不下 6 行；小对话框不裁会把整页顶出去 |
+| `src/main/java/com/yumo233/yumoai/ui/YumoAiUi.java` | HUD 行数按**预算高度**分档（&lt;40 留 1 行、&lt;80 留 2 行、其余 6 行）；`rebuildLog` 里 `trimForForm` 同样按高度裁历史（&lt;140 留 2 条、&lt;170 留 4 条）；日志重画的 key 拼上当前形态 | 22 高的 HUD 塞不下 6 行；小对话框不裁会把整页顶出去。按高度而不是按形态名，预算表加档不用改接线 |
 | `src/main/java/com/yumo233/yumoai/ui/YumoAiUiProbe.java` | `uirects` 的 doc 行追加 `form= / ov= / bodyClass= / fits=` | 云端判据只读日志，日志里必须能看见形态 |
 | `src/main/resources/yumoai-ai/pages/version.txt`、`src/main/resources/yumoai-ai/version.txt` | 同步 +1（14） | 页面资源有实质改动 |
 | `.github/workflows/visual.yml` | 加 `window_width / window_height / gui_scale` 三个 dispatch 输入（留空=按场景映射） | 通用层没有窗口尺寸输入，客户端起来后也没有改窗口的接口 |
@@ -22,8 +22,30 @@
 形态类规则（只加类、不改任何现有 id/class 名）：
 
 - `form-modal-compact`：藏计划步骤 `#ya-plan-steps`，工具调用压成单行省略。
-- `form-modal-small`：藏工具明细，计划卡 `max-height: 44px`，历史只留最近 2 轮（4 条）。
+- `form-modal-small`：藏工具明细，计划卡 `max-height: 44px`，历史按高度裁到最近 2 轮（4 条）。
+- `form-modal-tiny`：藏工具明细、计划卡与状态行，历史裁到最近 1 轮（2 条）。
 - `form-persistent-micro`：藏提示行 `#ya-hud-hint`，日志不滚动。
+
+## 1.5 基线变更：`7ea2537 小视口收窄上限`（PR #22 rebase 时并入）
+
+PR #18 合进 main 之后，main 又加了一个 `7ea2537`：`OverlayBudget` 对小视口（宽 &lt;512 **或** 高 &lt;300）
+改用独立上限表（MODAL 0.50/0.55、PERSISTENT 0.42/0.10、RAIL 0.38/0.30），并在形态表里插入
+`modal-tiny 200×128`。本 PR rebase 到 main 后，**预算语义一律以 main 为准**（本分支不再带任何
+`OverlayBudget.java` 改动），接线侧只做两件事：
+
+- 形态名与尺寸全部读 `Budget` 返回值；内容折叠改成按**预算高度**分档，不再认形态名
+  （`G-WIRE-04h` 用正则守住接线源码里不出现 `"modal-*" / "persistent-*" / "rail-*"` 字面量）。
+- 受影响的映射（与 `G-WIRE-04c/04d/04e` 单测一致）：
+
+| 窗口×档位 | GUI 视口 | 旧（7ea2537 之前） | 新（main 语义） |
+|---|---|---|---|
+| 1536×864@3 | 512×288 | `modal-compact` 300×180 / `persistent-compact` 240×52 | `modal-tiny` 200×128 / `persistent-micro` 176×22 |
+| 854×480@2 | 427×240 | `modal-small` 240×160 / `persistent-micro` 176×22 | `modal-tiny` 200×128 / `persistent-micro` 176×22 |
+| 320×240@1 | 320×240 | `modal-small` 240×160，fits=true | `modal-sheet` 304×224、`persistent-micro` 176×22，fits=false（main 的「地板允许降级」语义） |
+
+云端 §2 的四组真机读数**拍摄于 7ea2537 之前**，第 2、3 组的形态名因此是旧值；本 PR 尚未在新
+基线重拍截图（本轮约束：只做本地编译 + 单测，不起客户端）。判据脚本 `overlay-wire-gate.sh`
+的期望表已按 main 语义更新（含 `SMALL=1` 的小视口上限分支），下次云端复跑即按新值判定。
 
 ## 2. 四组真机读数（云端 `visual.yml`，reusable workflow 钉 `visual-v3`）
 

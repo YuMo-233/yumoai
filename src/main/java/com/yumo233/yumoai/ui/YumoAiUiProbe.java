@@ -150,29 +150,45 @@ final class YumoAiUiProbe {
      * 布局真的重叠，还是别的图层透上来的。矩形本身能算清楚——日志底 ≤ 卡片顶 ≤ 卡片底 ≤
      * 状态行顶 ≤ 状态行底 ≤ 输入行顶，并且四块都在面板里、都在视口里。这一行只做加减法，
      * 不碰 DOM，门禁 grep {@code noOverlap=true}。</p>
+     *
+     * <p>形态类会把某些块 {@code display:none}（{@code form-modal-tiny} 收状态行与计划卡），
+     * 这时它们的矩形是零高零宽的假矩形，直接参与比较会把 {@code noOverlap} 算成 false。
+     * 所以先按「零面积 = 不在场」过滤，只把真在场的块串起来比较。</p>
      */
     private static void emitChatStack(Document doc, String path) {
-        Element.DOMRect log = rectOf(doc, "#ya-log");
-        Element.DOMRect plan = rectOf(doc, "#ya-plan");
-        Element.DOMRect status = rectOf(doc, "#ya-status");
-        Element.DOMRect input = rectOf(doc, ".ya-input-row");
-        Element.DOMRect outer = rectOf(doc, ".ya-panel");
-        if (log == null || status == null) {
+        Element.DOMRect log = shown(rectOf(doc, "#ya-log"));
+        Element.DOMRect plan = shown(rectOf(doc, "#ya-plan"));
+        Element.DOMRect status = shown(rectOf(doc, "#ya-status"));
+        Element.DOMRect input = shown(rectOf(doc, ".ya-input-row"));
+        Element.DOMRect outer = shown(rectOf(doc, ".ya-panel"));
+        if (log == null) {
             YumoAiMod.LOGGER.info(PREFIX + " uistack doc=" + path + " state=incomplete");
             return;
         }
-        boolean planShown = plan != null && plan.height > 0.5d;
-        // 卡片没显示时它就是 display:none（高 0），日志直接顶到状态行。
-        double nextTop = planShown ? plan.y : status.y;
-        boolean logFits = log.bottom <= nextTop + 0.5d;
-        boolean planFits = !planShown || plan.bottom <= status.y + 0.5d;
-        boolean statusFits = input == null || status.bottom <= input.y + 0.5d;
+        boolean planShown = plan != null;
+        // 在场块按纵向顺序排：日志 → 计划卡 → 状态行 → 输入行；缺的跳过。
+        java.util.List<Element.DOMRect> stack = new java.util.ArrayList<>();
+        stack.add(log);
+        if (plan != null) {
+            stack.add(plan);
+        }
+        if (status != null) {
+            stack.add(status);
+        }
+        if (input != null) {
+            stack.add(input);
+        }
+        boolean noOverlap = true;
+        for (int i = 1; i < stack.size(); i++) {
+            if (stack.get(i - 1).bottom > stack.get(i).y + 0.5d) {
+                noOverlap = false;
+                break;
+            }
+        }
         boolean insidePanel = true;
         if (outer != null) {
-            boolean topOk = log.y >= outer.y - 0.5d;
-            boolean bottomOk = status.bottom <= outer.bottom + 0.5d
-                    && (input == null || input.bottom <= outer.bottom + 0.5d);
-            insidePanel = topOk && bottomOk;
+            Element.DOMRect last = stack.get(stack.size() - 1);
+            insidePanel = log.y >= outer.y - 0.5d && last.bottom <= outer.bottom + 0.5d;
         }
         YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
                 "%s uistack doc=%s planShown=%b log=%s plan=%s status=%s input=%s noOverlap=%b insidePanel=%b",
@@ -183,8 +199,16 @@ final class YumoAiUiProbe {
                 band(plan),
                 band(status),
                 band(input),
-                logFits && planFits && statusFits,
+                noOverlap,
                 insidePanel));
+    }
+
+    /** 零面积矩形（元素 {@code display:none} 时的产物）按「不在场」处理，返回 null。 */
+    private static Element.DOMRect shown(Element.DOMRect rect) {
+        if (rect == null || rect.width <= 0.5d || rect.height <= 0.5d) {
+            return null;
+        }
+        return rect;
     }
 
     private static Element.DOMRect rectOf(Document doc, String selector) {
