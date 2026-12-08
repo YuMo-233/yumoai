@@ -3,9 +3,11 @@ package com.yumo233.yumoai.client;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.function.BooleanSupplier;
 
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.ui.YumoAiInjection;
+import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.ModList;
@@ -53,6 +55,23 @@ public final class ScaffoldInputBridge {
     private static Method registerMethod;
     private static Method unregisterMethod;
 
+    /** 脚手架那侧的「现在谁占着槽位」取值方法（{@code handler()}）；没有它自愈做不了，缺了就不做。 */
+    private static Method handlerGetter;
+
+    /**
+     * 自愈节流：面板一直开着时，每这么多 tick 查一次槽位。
+     *
+     * <p>面板<b>刚进前台</b>的那个 tick 不节流，直接查——玩家/自动化一开面板就想点，
+     * 等满一个节流周期会出现「面板开了但按钮还是点不动」的空档。</p>
+     */
+    static final int SELFHEAL_INTERVAL_TICKS = 20;
+
+    private static boolean tickInForeground;
+    private static int ticksSinceCheck;
+
+    /** 「聊天面板在前台」的判定；单测里注入假实现，免得为了自愈去拉起 Minecraft。 */
+    static BooleanSupplier chatForegroundProbe;
+
     /** 运行期从脚手架反射拿到的胶囊判定；拿不到就用兜底常量自己算。 */
     private static Method overlayIsInside;
     private static Method overlayVisible;
@@ -75,24 +94,12 @@ public final class ScaffoldInputBridge {
         armed = true;
         try {
             if (!ModList.get().isLoaded(MOD_ID)) {
-                YumoAiMod.LOGGER.debug("[yumoai] 没装脚手架（{}），跳过合成输入桥接。", MOD_ID);
+                logDebug("[yumoai] 没装脚手架（{}），跳过合成输入桥接。", MOD_ID);
                 return;
             }
-
-            ClassLoader loader = ScaffoldInputBridge.class.getClassLoader();
-            Class<?> hooksClass = Class.forName(HOOKS_CLASS, true, loader);
-            Class<?> handlerClass = Class.forName(HOOKS_CLASS + "$Handler", true, loader);
-
-            registerMethod = hooksClass.getMethod("register", handlerClass);
-            try {
-                unregisterMethod = hooksClass.getMethod("unregister", handlerClass);
-            } catch (NoSuchMethodException ignored) {
-                unregisterMethod = null;
+            if (!install(ScaffoldInputBridge.class.getClassLoader())) {
+                return;
             }
-
-            handler = Proxy.newProxyInstance(loader, new Class<?>[] { handlerClass }, new HookHandler());
-            registerMethod.invoke(null, handler);
-            resolveOverlayGeometry(loader);
 
             // 关游戏时把自己的 Handler 摘掉，别留个悬空引用（脚手架自己也可能在退出流程里跑）。
             try {
@@ -102,10 +109,53 @@ public final class ScaffoldInputBridge {
                 // 关不掉就算了，不影响功能。
             }
 
-            YumoAiMod.LOGGER.info("[yumoai] 已接上脚手架的合成输入钩子，面板输入框与按钮走 AUI 直通。");
+            logInfo("[yumoai] 已接上脚手架的合成输入钩子，面板输入框与按钮走 AUI 直通。");
         } catch (Throwable t) {
             // 版本对不上、接口改了、类没找到……一律当「没有脚手架」处理。
-            YumoAiMod.LOGGER.debug("[yumoai] 挂接脚手架合成输入钩子失败，走原生路径：{}", t.toString());
+            logDebug("[yumoai] 挂接脚手架合成输入钩子失败，走原生路径：{}", t.toString());
+        }
+    }
+
+    /**
+     * 真正的挂接动作：只认类名，全部走反射，拿不到就当「没有脚手架」。
+     *
+     * <p>包内可见是为了让单测直接驱动这段反射路径：{@link #arm()} 会先问 {@code ModList}
+     * 装没装脚手架，单测环境里没有 FML，绕过去才测得到下面这段。</p>
+     *
+     * @return 处理器已经注册进槽位返回 {@code true}；任何一步失败返回 {@code false}，不抛异常
+     */
+    static boolean install(ClassLoader loader) {
+        try {
+            Class<?> hooksClass = Class.forName(HOOKS_CLASS, true, loader);
+            Class<?> handlerClass = Class.forName(HOOKS_CLASS + "$Handler", true, loader);
+
+            Method register = hooksClass.getMethod("register", handlerClass);
+            Method unregister;
+            try {
+                unregister = hooksClass.getMethod("unregister", handlerClass);
+            } catch (NoSuchMethodException ignored) {
+                unregister = null;
+            }
+            Method getter;
+            try {
+                getter = hooksClass.getMethod("handler");
+            } catch (NoSuchMethodException ignored) {
+                // 老版本脚手架没有这个 getter：照常挂接，只是没了自愈能力。
+                getter = null;
+            }
+
+            Object proxy = Proxy.newProxyInstance(loader, new Class<?>[] { handlerClass }, new HookHandler());
+            register.invoke(null, proxy);
+
+            registerMethod = register;
+            unregisterMethod = unregister;
+            handlerGetter = getter;
+            handler = proxy;
+            resolveOverlayGeometry(loader);
+            return true;
+        } catch (Throwable t) {
+            logDebug("[yumoai] 挂接脚手架合成输入钩子失败，走原生路径：{}", t.toString());
+            return false;
         }
     }
 
@@ -119,6 +169,118 @@ public final class ScaffoldInputBridge {
             unregisterMethod.invoke(null, current);
         } catch (Throwable ignored) {
             // 退出阶段，失败了也没什么可做的。
+        }
+    }
+
+    /**
+     * 每客户端 tick 调一次：聊天面板在前台、而脚手架的槽位被别的模组顶掉时，
+     * 把自己的处理器重新注册回去。不抛异常。
+     *
+     * <h2>为什么需要这个</h2>
+     * <p>{@code InjectionHooks} 只有<b>一个</b>槽位：{@code register} 无条件覆盖，
+     * {@code unregister} 只在「当前就是它」时才清空。worldbox 的对局设置页开页注册自己的处理器、
+     * 关页撤自己的处理器——撤的那一刻槽位直接被清成 null，而我们那份早在开页时就被覆盖掉了，
+     * 没人替我们收回去。于是「开关一次设置页」之后，槽位永远是空的，面板上的拍照 / 标点 / 发送
+     * 按钮就被脚手架的默认路线接管，合成点击再也不经我们手。</p>
+     *
+     * <h2>两条边界</h2>
+     * <ul>
+     *   <li><b>面板不在前台时绝不抢槽位。</b>别的界面正在用这个钩子时抢过来，等于把我们的
+     *       输入接管逻辑塞进人家的界面，后果比点不动更糟。</li>
+     *   <li><b>面板刚进前台的当拍就查</b>（见 {@link #SELFHEAL_INTERVAL_TICKS}），
+     *       平时则按节流周期查，避免每 tick 都反射调用。</li>
+     * </ul>
+     */
+    public static void tick() {
+        Method getter = handlerGetter;
+        Object mine = handler;
+        if (getter == null || mine == null) {
+            // 没装脚手架 / 挂接没成 / 脚手架没有 handler() 取值方法：没得自愈，直接走。
+            return;
+        }
+        try {
+            if (!chatPanelInForeground()) {
+                // 不在前台：别人（设置页等）可能在用这个槽位，让路，并记住「没在前台」这件事。
+                tickInForeground = false;
+                return;
+            }
+            boolean justOpened = !tickInForeground;
+            tickInForeground = true;
+            if (!justOpened && ++ticksSinceCheck < SELFHEAL_INTERVAL_TICKS) {
+                return;
+            }
+            ticksSinceCheck = 0;
+
+            Object current = getter.invoke(null);
+            if (current == mine) {
+                return;
+            }
+            logDebug("[yumoai] 脚手架输入槽位被顶掉了（当前={}），面板在前台，重新注册我们的处理器。",
+                    current == null ? "空" : current.getClass().getName());
+            registerMethod.invoke(null, mine);
+        } catch (Throwable t) {
+            // 自愈只是兜底，出任何问题都不能影响正常 tick。
+            logDebug("[yumoai] 输入槽位自愈检查失败，忽略：{}", t.toString());
+        }
+    }
+
+    /** 聊天面板是不是在前台。拿不准就当不在，宁可不抢槽位。 */
+    private static boolean chatPanelInForeground() {
+        BooleanSupplier probe = chatForegroundProbe;
+        if (probe != null) {
+            return probe.getAsBoolean();
+        }
+        try {
+            return YumoAiUi.isChatOpen();
+        } catch (Throwable t) {
+            // 界面层还没起来（加载阶段）：当它不在前台。
+            return false;
+        }
+    }
+
+    /** 单测用：把所有静态状态清回初始值，免得上一个用例的挂接状态串到下一个。 */
+    static void resetForTest() {
+        armed = false;
+        handler = null;
+        registerMethod = null;
+        unregisterMethod = null;
+        handlerGetter = null;
+        tickInForeground = false;
+        ticksSinceCheck = 0;
+        chatForegroundProbe = null;
+        overlayIsInside = null;
+        overlayVisible = null;
+        overlayWidth = FALLBACK_OVERLAY_WIDTH;
+        overlayHeight = FALLBACK_OVERLAY_HEIGHT;
+        overlayTop = FALLBACK_OVERLAY_TOP;
+    }
+
+    // ------------------------------------------------------------------
+    // 日志：单测里 YumoAiMod 加载不了（Minecraft 不在测试 classpath），
+    // 所以这里把 YumoAiMod.LOGGER 的访问包进吞异常的辅助方法——
+    // 自愈代码必须做到「任何异常都出不去」。
+    // ------------------------------------------------------------------
+    private static void logInfo(String format, Object... args) {
+        try {
+            YumoAiMod.LOGGER.info(format, args);
+        } catch (Throwable ignored) {
+            // 日志失败不是错误。
+        }
+    }
+
+    private static void logDebug(String format, Object... args) {
+        try {
+            YumoAiMod.LOGGER.debug(format, args);
+        } catch (Throwable ignored) {
+            // 日志失败不是错误。
+        }
+    }
+
+    private static void logWarn(String format, Object... args) {
+        try {
+            YumoAiMod.LOGGER.warn(format, args);
+        } catch (Throwable ignored) {
+            // 日志失败不是错误。
         }
     }
 
@@ -140,7 +302,7 @@ public final class ScaffoldInputBridge {
             overlayWidth = FALLBACK_OVERLAY_WIDTH;
             overlayHeight = FALLBACK_OVERLAY_HEIGHT;
             overlayTop = FALLBACK_OVERLAY_TOP;
-            YumoAiMod.LOGGER.debug("[yumoai] 读不到接管胶囊几何，改用兜底常量：{}", t.toString());
+            logDebug("[yumoai] 读不到接管胶囊几何，改用兜底常量：{}", t.toString());
         }
         try {
             overlayVisible = Class.forName(CONTROL_CLASS, true, loader).getMethod("overlayVisible");
@@ -202,7 +364,7 @@ public final class ScaffoldInputBridge {
                         int button = args != null && args.length > 2 && args[2] instanceof Integer i ? i : 0;
                         if (isTakeoverCapsule(guiX, guiY)) {
                             // 吞掉：既不派发给页面，也不让脚手架回落到真实鼠标路线。
-                            YumoAiMod.LOGGER.debug("[yumoai] 合成点击落在接管胶囊上，已拦截（{}, {}）。", guiX, guiY);
+                            logDebug("[yumoai] 合成点击落在接管胶囊上，已拦截（{}, {}）。", guiX, guiY);
                             return Boolean.TRUE;
                         }
                         return YumoAiInjection.injectClick(guiX, guiY, button);
@@ -219,13 +381,13 @@ public final class ScaffoldInputBridge {
                     default -> {
                         // 接口以后加了新的 default 方法：按「不接管」返回，
                         // 让脚手架自己走原路，同时留一行痕。
-                        YumoAiMod.LOGGER.debug("[yumoai] 脚手架钩子出现未实现的方法：{}", name);
+                        logDebug("[yumoai] 脚手架钩子出现未实现的方法：{}", name);
                         return defaultValue(method.getReturnType());
                     }
                 }
             } catch (Throwable t) {
                 // 注入过程中出任何问题都不能把异常抛回脚手架（它那边是 http 线程等结果）。
-                YumoAiMod.LOGGER.warn("[yumoai] 合成输入处理失败：{}", t.toString());
+                logWarn("[yumoai] 合成输入处理失败：{}", t.toString());
                 return defaultValue(method.getReturnType());
             }
         }

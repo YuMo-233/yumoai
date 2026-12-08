@@ -138,6 +138,7 @@ public final class YumoAiClientSetup {
     private static void onClientTick(ClientTickEvent.Post event) {
         YumoAiKeys.handleTick();
         YumoAiUi.onClientTick(event);
+        ScaffoldInputBridge.tick();
     }
 
     private static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
