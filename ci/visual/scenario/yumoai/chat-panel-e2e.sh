@@ -45,7 +45,10 @@ ENGINE_HOME="${VB_RUN_DIR}/yumoai-ai"
 ENGINE_BIN="${ENGINE_HOME}/bin"
 ENGINE_MODELS="${ENGINE_HOME}/models"
 ENGINE_LOG="${ENGINE_HOME}/logs/llama-server.log"
-DL_DIR="${VB_OUT_DIR}/engine-dl"
+# 下载目录必须放在客户端运行目录（VB_RUN_DIR，云端 = <workspace>/run）下，不能放 VB_OUT_DIR：
+# VB_OUT_DIR 会被 reusable workflow 整块上传成 artifact（57 MB 就是这么来的：23 MB 的
+# llama.cpp 压缩包 + 解压出来的整个发行目录），而 run 目录不进 artifact。别挪回去。
+DL_DIR="${VB_RUN_DIR}/engine-dl"
 
 mkdir -p "$SHOT_DIR" "$VB_OUT_DIR" "$ENGINE_BIN" "$ENGINE_MODELS" "$DL_DIR"
 : >"$RESAMPLE"
@@ -138,6 +141,7 @@ vb_get /api/health
 echo
 
 echo "== 1. 摆引擎：下载 llama.cpp ${LLAMA_VER} + Qwen2.5-0.5B 模型，按模组认的目录摆好 =="
+say "下载目录：${DL_DIR}（不进产物）"
 mark engine_dl_start
 dl "$LLAMA_TGZ_URL" "$DL_DIR/llama.tgz" || {
     say "【失败】llama.cpp 压缩包下不下来"
@@ -185,6 +189,10 @@ kv engine_pkg_bytes "$(wc -c <"$DL_DIR/llama.tgz")"
 if command -v readelf >/dev/null 2>&1; then
     kv engine_rpath "$(readelf -d "$ENGINE_BIN/llama-server.real" 2>/dev/null | grep -iE 'RPATH|RUNPATH' | head -3 | tr '\n' ';')"
 fi
+# 发行目录已整体拷进 $ENGINE_BIN，压缩包 + 解压副本留着只白占 runner 磁盘（模型随后还要下 491 MB）。
+# 清理失败不许把整轮判红，所以兜一层 || true。
+rm -rf "$DL_DIR" 2>/dev/null || true
+say "已清理下载目录 ${DL_DIR}（引擎文件已拷进 ${ENGINE_BIN}）"
 mark engine_extract_end
 
 mark model_dl_start
