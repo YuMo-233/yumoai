@@ -51,5 +51,14 @@ gh run download <run-id> -R YuMo-233/yumoai -D /tmp/out
 
 验「首次按本机硬件探测的结论」从主配置拆到独立 `yumoai-hardware.toml` 后行为正确。
 全程**不 `/yumoai on`、不起引擎、不下载模型**，只读写 config 下的两个 toml。
-六条（H2–H7）用多次客户端重启来验，细节见判据脚本头部注释。H7 走配置页
-（`/yumoai config` + 布局 dump 拿按钮 GUI 坐标 + `/api/input/tap`）；点不动记 SOFT，不当 PASS。
+六条（H2–H7）用多次客户端重启来验，细节见判据脚本头部注释。两个坑已经踩过、写进脚本：
+
+- **别用矩形中心点按钮。** `injectClick` 先 `hitTest` 再判可交互，中心常落在不可交互的父容器上
+  （`#ya-autostart` 的中心命中外层 `.ya-row` 的 `DIV`）。脚本改成拿布局 dump 的 `gui=` 坐标后，
+  按 `点击探测 … 可交互=true` 日志竖向自适应扫描（dy=0/3/6/10/14），命中即停。
+  开 dump 靠 `run/yumoai-debug-layout.on`（空文件即可）。
+- **只 chmod 文件挡不住 NeoForge 写盘。** `writeConfig` 走 `REPLACE_ATOMIC`（写临时文件再 rename），
+  只要目录可写就能替换；要造不可写场景得文件 `444` + 目录 `555`。同理，手写 TOML 就算六键齐全也会
+  被判 `is not correct`（注释不一致也算），只能用客户端自己生成的那份改值。
+
+拿不到按钮或点不动时记 SOFT 并在判据里写明原因，不当 PASS。
