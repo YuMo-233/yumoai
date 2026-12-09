@@ -1343,7 +1343,12 @@ public final class YumoAiUi {
      */
     /** 按当前历史 / 工具记录重画一次消息区（取证命令塞完数据后调用）。 */
     public static void refreshChat() {
-        renderChatNow();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        // 指令在服务端线程执行，碰 AUI 文档必须回渲染线程，否则整块半初始化。
+        runOnClientThread(mc, YumoAiUi::renderChatNow);
     }
 
     public static void dumpUiRects() {
