@@ -41,6 +41,7 @@ import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.tool.AiTool;
 
 import net.minecraft.client.Minecraft;
@@ -466,7 +467,7 @@ public final class YumoAiClient {
 
     /** 本机引擎有没有可能起来：模型文件在、可执行文件在、配置允许自动拉起。 */
     private static boolean localStartable() {
-        if (!YumoAiConfig.engineAutoStart()) {
+        if (!YumoAiHardwareConfig.engineAutoStart()) {
             return false;
         }
         try {
