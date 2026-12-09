@@ -249,7 +249,7 @@ fi
 say ""
 
 # ---------------------------------------------------------------- 8. 输入条焦点态
-say "---- 断言 7：输入条焦点圈（uifocus，G-AICORE-67）----"
+say "---- 断言 7：输入条焦点圈（uifocus，G-AICORE-67 / 圈宽 1px，G-AICORE-68）----"
 # 绿框是 Ore 主题 `.ore-theme .form-input:focus`（ore.css:462-467）画在输入框自己身上的 2px 直角
 # outline。改法是输入框 outline:none + 焦点圈改画在有 16px 圆角的胶囊 .ya-input-row:focus-within 上。
 # 这几条判的是**运行时算出来的样式**（Box.Outline / Box.SideBorder / Box.getCalculatedRadii），
@@ -269,6 +269,9 @@ else
     eq "输入框自己不画 outline（主题直角绿框已关）" "$(ffield inputOutlineW)" "0.0"
     # 新焦点圈：宽度 > 0 才说明 :focus-within 真的命中了；颜色是强调色 #5aa9ff（ARGB #FF5AA9FF）。
     gtf "胶囊上的焦点圈有宽度（:focus-within 命中）" "$(ffield rowOutlineW)" 0
+    # 圈宽的历史读数一起打出来：2px 那版探针读 2.0（run 48397302394），收细到 1px 后读 1.0。
+    # 阈值没动（>0），这条只是把「到底多宽」留在产物里，避免下次翻不到改前值。
+    say "    焦点圈宽度：2px 版 rowOutlineW=2.0 → 1px 版应 1.0，本行实得=$(ffield rowOutlineW)"
     eq "焦点圈颜色是我们的强调色" "$(ffield rowOutlineColor)" "#FF5AA9FF"
     eq "焦点圈不偏移（贴着胶囊外缘）" "$(ffield rowOutlineOffset)" "0.0"
     # 圈画在胶囊上、胶囊有 16px 圆角：矩形圆角读出来必须明显大于 0，直角（0）说明圈还是方的。

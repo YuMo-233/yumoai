@@ -56,10 +56,10 @@ Item 186 把输入行改成暗底胶囊 + 蓝色发送键之后，这个绿环�
     outline: none;            /* id 权重 (1,0,0) 压过主题 .ore-theme .form-input:focus 的 (0,3,0) */
 }
 
-/* 焦点表达改画在有 16px 圆角的胶囊上，而不是无边框无圆角的输入框自己身上 */
+/* 焦点表达改画在有 16px 圆角的胶囊上，而不是无边框无圆角的输入框自己身上；圈宽 1px */
 .ya-screen .ya-input-row:focus-within {
     border-color: var(--ya-accent);
-    outline: 2px solid var(--ya-accent);
+    outline: 1px solid var(--ya-accent);
     outline-offset: 0;
 }
 ```
