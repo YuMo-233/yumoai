@@ -11,6 +11,7 @@ import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Box;
 import com.sighs.apricityui.loader.ClientLoader;
 import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.screen.ApricityScreen;
@@ -22,6 +23,7 @@ import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiSession;
+import com.yumo233.yumoai.core.PhotoStore;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
@@ -183,6 +185,15 @@ public final class YumoAiUi {
     /** 上一次渲染 log 用的「内容指纹」，变了才重建 DOM。 */
     private static String logKey = "";
 
+    /**
+     * 照片尺寸重试倒计时（tick）：面板刚开的那几帧日志区还没排版，
+     * {@code getClientWidth/getClientHeight} 量回 0，照片可用空间就算不出来。
+     * 这时只记一个倒计时，接下来几 tick 再算一次；量到之后指纹自己会变、DOM 自己会重画。
+     */
+    private static int photoSizeRetry;
+    /** 等版面的上限（tick）：AUI 在首次渲染那一帧就排完版，10 tick 足够宽裕，超时就先用样式表兜着。 */
+    private static final int PHOTO_SIZE_RETRY_TICKS = 10;
+
     /** 聊天输入框的草稿：打开计划详情面板时存下来，回来时填回去（「继续规划」用的就是它）。 */
     private static String draftInput = "";
 
@@ -216,6 +227,13 @@ public final class YumoAiUi {
         // 实际档位更高时得给文档补一个 zoom（见 AuiGuiScale）。创建 / 重载 / 玩家改界面缩放
         // 三种时机都靠这一句收口，zoom 没变时不会被重新布局。
         AuiViewportCompensation.tick(mc);
+
+        // 照片尺寸等版面：面板刚开的那几帧量不到日志区高矮，照片就没写显式尺寸。
+        // 这里只负责多催几轮，量到之后指纹变了 DOM 自己会重画（见 photoSizing）。
+        if (photoSizeRetry > 0) {
+            photoSizeRetry--;
+            renderChatNow();
+        }
 
         // 只读探针的自动模式（同理：环境变量 / -D / run/ 下的开关文件），默认关，不产生日志。
         YumoAiUiProbe.tickAuto();
@@ -1134,10 +1152,17 @@ public final class YumoAiUi {
         // 不把记录算进去的话 DOM 不会重建，那一行就永远停在「进行中」。
         // 覆盖层形态也算进指纹：窗口拉大/缩小换了形态（例如 modal-small 只留最近 2 轮）时要重画。
         String form = AuiViewportCompensation.appliedForm(doc);
-        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG) + "\u0002" + (form == null ? "" : form);
+        // 照片的可用空间也在指纹里：它变了照片就该重算尺寸（G-AICORE-57）。
+        PhotoSizing photos = photoSizing(log);
+        if (!photos.measured()) {
+            // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
+            photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
+        }
+        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG, photos)
+                + "\u0002" + (form == null ? "" : form);
         if (!key.equals(logKey)) {
             logKey = key;
-            rebuildLog(doc, log, snapshot, liveText);
+            rebuildLog(doc, log, snapshot, liveText, photos);
         }
 
         // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
@@ -1145,7 +1170,7 @@ public final class YumoAiUi {
         Element live = doc.getElementById("ya-live");
         if (!liveText.isEmpty()) {
             if (live == null) {
-                rebuildLog(doc, log, snapshot, liveText);
+                rebuildLog(doc, log, snapshot, liveText, photos);
             } else {
                 live.setInnerHTML(YumoAiInlineHtml.toHtml(liveText));
             }
@@ -1170,11 +1195,36 @@ public final class YumoAiUi {
      * 的小空方块；流式那条之所以看着正常，是因为它每帧都在已挂载节点上重新 setTextContent。
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
-    private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot, String liveText) {
+    private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot,
+                                   String liveText, PhotoSizing photos) {
         List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
         // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
         List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
-        log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools, EMPTY_HINT));
+        log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools,
+                EMPTY_HINT, photos));
+    }
+
+    /**
+     * 照片可用空间（GUI px）：气泡最宽能有多宽（日志区<b>内容</b>宽的 68%）× 日志区可视高（60%）。
+     *
+     * <p>为什么要真量：面板宽高跟着窗口和覆盖层预算形态变（{@code --ya-ov-w/--ya-ov-h}、
+     * {@code calc(100vw - 16px)}），写死 360×250 只是默认值，小窗下就错得离谱。
+     * {@code getClientWidth/getClientHeight} 是 CSSOM 的 padding box，和 CSS 里
+     * {@code max-width:68%} 的百分比基数（内容盒）只差一圈 10px 内边距，扣掉即对齐。</p>
+     *
+     * <p>只量<b>容器</b>不量图片本身：图片盒是我们的产物，量它就成了「按渲染反查高度」，
+     * 晚一帧还和内容指纹打架（主人明确不要这条路）。</p>
+     *
+     * @return 量不到（面板刚开、还没排版，或宽高为 0）时返回 {@link PhotoSizing#NONE}
+     */
+    private static PhotoSizing photoSizing(Element log) {
+        Box padding = Box.of(log);
+        int maxWidth = (int) Math.floor(
+                ChatLogHtml.BUBBLE_WIDTH_RATIO * (log.getClientWidth() - padding.getPaddingHorizontal()));
+        int maxHeight = (int) Math.floor(
+                ChatLogHtml.LOG_HEIGHT_RATIO * (log.getClientHeight() - padding.getPaddingVertical()));
+        return PhotoSizing.of(maxWidth, maxHeight,
+                path -> PhotoStore.sizeOf(YumoAiRuntime.gameDir(), path));
     }
 
     /**

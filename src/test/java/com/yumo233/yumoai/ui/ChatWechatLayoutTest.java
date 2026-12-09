@@ -60,15 +60,15 @@ class ChatWechatLayoutTest {
     }
 
     @Test
-    @DisplayName("G53：一行只有一个气泡，气泡不自己写死宽度（宽度交给 CSS 的自适应 + 上限）")
+    @DisplayName("G53：文字气泡不带自己的宽度（照片的显式尺寸是另一条门禁，见 G57）")
     void bubbleDoesNotCarryItsOwnWidth() {
         YumoAiHistory h = new YumoAiHistory();
         h.addUser("在吗");
         h.addAssistant("在。");
         String html = ChatLogHtml.build(h.snapshot(), null, null, "", List.of(), "");
 
-        // 气泡自己带 width 就等于通栏色块，这次的丑就是从那儿来的。
-        assertFalse(html.contains("style="), "气泡不许带内联宽度/样式：" + html);
+        // 气泡自己带 width 就等于通栏色块，这次的丑就是从那儿来的（照片的内联尺寸不在这一条管）。
+        assertFalse(html.contains("style="), "文字气泡不许带内联宽度/样式：" + html);
         assertEquals(2, count(html, "<div class=\"ya-row "), "两条消息 = 两个行容器：" + html);
         assertEquals(2, count(html, "<div class=\"ya-bubble\">"), "两条消息 = 两个气泡：" + html);
     }
@@ -108,10 +108,15 @@ class ChatWechatLayoutTest {
 
         String photo = blockAfter(css, "#ya-log .ya-photo {", CHAT_CSS);
         assertNotNull(photo, "chat.css 里要有 #ya-log .ya-photo 规则块");
-        assertTrue(photo.contains("max-width: 100%"), "图片在气泡里填满可用宽度：" + photo);
-        assertTrue(photo.contains("height: auto"), "高度按真实比例，不许压扁：" + photo);
-        assertFalse(photo.contains("max-height"), "不许再给图片写死高度上限（160px 那套会把长图截扁）：" + photo);
-        assertFalse(photo.contains("object-fit"), "不许用 object-fit 裁切（比例由 width/height 自己定）：" + photo);
+        String photoDecl = stripComments(photo);
+        assertTrue(photoDecl.contains("max-width: 100%"), "图片在气泡里填满可用宽度：" + photo);
+        // 尺寸不归 CSS 管了：AUI 1.3.2 不替 height:auto 解固有比例，靠它就是 1.1.7 那条扁条。
+        // 宽高由 HTML 内联 style 显式给，见 G-AICORE-57（ChatPhotoSizeTest）。
+        assertFalse(photoDecl.contains("height: auto"), "图片高度由 HTML 给，样式表里不许再写 height:auto：" + photo);
+        assertFalse(photoDecl.contains("max-height"), "不许再给图片写死高度上限（160px 那套会把长图截扁）：" + photo);
+        // object-fit: contain 留着当兜底：内联尺寸比气泡还宽时（旧历史 + 窗口缩小）按比例收窄不变形；
+        // 但 cover 是裁切，不许用。
+        assertFalse(photoDecl.contains("object-fit: cover"), "不许用 object-fit 裁切：" + photo);
 
         // 图片气泡内边距归零，图才真的贴满气泡；图与字之间靠 caption 的 padding-top: 6px。
         String photoBubble = blockAfter(css, "#ya-log .ya-bubble.ya-photo-bubble {", CHAT_CSS);
@@ -369,5 +374,15 @@ class ChatWechatLayoutTest {
             throw new AssertionError("样式表里找不到 --" + name + " token");
         }
         return matcher.group(1).trim();
+    }
+
+    /**
+     * 去掉 {@code /* ... *}{@code /} 注释再断言。
+     *
+     * <p>规则块里的注释会写明「为什么不用 height:auto」，要是不断言原文，
+     * 一句解释就把门禁顶红了（或者反过来，把违禁写法藏进注释也能糊过去）。</p>
+     */
+    static String stripComments(String css) {
+        return css.replaceAll("(?s)/\\*.*?\\*/", "");
     }
 }

@@ -80,6 +80,24 @@ public final class PhotoStore {
         return RELATIVE_DIR + "/" + fileName;
     }
 
+    /**
+     * 一次照片对话里那个相对路径（{@code photos/xxx.png}）对应文件的固有尺寸，读 PNG 头。
+     *
+     * <p>界面按原图比例给 {@code width}/{@code height} 用（G-AICORE-57），所以这里必须拿得到
+     * 真宽高：读不出来就返回 {@code null}，界面退化成不带尺寸的 {@code <img>}，
+     * 至少别拿一个瞎猜的比例去画。</p>
+     *
+     * @param gameDir    游戏目录，可为 {@code null}
+     * @param relativePath 历史里存的相对路径（也接受绝对写法，只取文件名）
+     * @return 原图尺寸；文件不在了 / 不是 PNG 时 {@code null}
+     */
+    public static PngSize.Size sizeOf(Path gameDir, String relativePath) {
+        if (gameDir == null || relativePath == null || relativePath.isBlank()) {
+            return null;
+        }
+        return PngSize.read(photosDir(gameDir).resolve(fileNameOf(relativePath)));
+    }
+
     /** 磁盘上的截图目录。 */
     public static Path photosDir(Path gameDir) {
         return gameDir.resolve("apricity").resolve("yumoai").resolve("ai").resolve(RELATIVE_DIR);

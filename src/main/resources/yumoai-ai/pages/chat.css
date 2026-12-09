@@ -250,15 +250,22 @@ body.ya-screen {
     overflow: hidden;
 }
 
+/* 照片的宽高由 HTML 内联 style 显式给出（Java 侧按 PNG 原图宽高算，G-AICORE-57）：
+   宽 ≤ 气泡可用宽（本文件 .ya-bubble 的 68%）、高 ≤ 日志区可视高的 60%。不改这条，
+   照 AUI 1.3.2 的脾气走 max-width:100% + height:auto 的话，它不按固有比例解高度，
+   图片盒高会塌到 min-height，1.6:1 的照片就压成一条 173×36 的扁条（1.1.7 真机）。
+   所以这里不再写 height:auto，也不留 min-width/min-height —— 那是给「塌成 0」兜底的，
+   而它正是把扁条高度钉死的东西；读不到原图尺寸时 Java 侧干脆不写尺寸，宁可难看也不画错比例。 */
 #ya-log .ya-photo {
     display: block;
     max-width: 100%;
-    height: auto;
     border-radius: var(--ya-photo-radius);
     background: rgba(0, 0, 0, 0.06);
-    /* 图片加载失败时也留一块带边框的占位，别塌成 0 高的一片空白。 */
-    min-width: 48px;
-    min-height: 36px;
+    /* 图片还没加载出来时留一块占位，别让气泡塌成一条线。 */
+    min-width: 16px;
+    min-height: 16px;
+    /* 万一内联尺寸比气泡还宽（旧历史 + 窗口缩小），按 max-width 收窄时别拉变形。 */
+    object-fit: contain;
 }
 
 #ya-log .ya-photo-caption {
