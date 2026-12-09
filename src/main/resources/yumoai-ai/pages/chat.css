@@ -246,7 +246,7 @@ body.ya-screen {
     background: var(--ya-bubble-other);
     font-size: var(--ya-font);
     line-height: 1.35;
-    white-space: normal;
+    white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
 }
@@ -385,7 +385,7 @@ body.ya-screen {
 
 #ya-log .ya-tool .ya-tool-label {
     color: var(--ya-tool-ink);
-    white-space: normal;
+    white-space: pre-wrap;
     word-break: break-all;
 }
 
@@ -396,7 +396,7 @@ body.ya-screen {
     color: var(--ya-tool-result-ink);
     background: var(--ya-tool-code-bg);
     border-left: 2px solid var(--ya-tool-edge);
-    white-space: normal;
+    white-space: pre-wrap;
     word-break: break-all;
 }
 

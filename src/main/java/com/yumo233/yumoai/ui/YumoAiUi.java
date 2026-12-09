@@ -1155,7 +1155,8 @@ public final class YumoAiUi {
         // 照片的可用空间也在指纹里：它变了照片就该重算尺寸（G-AICORE-57）。
         PhotoSizing photos = photoSizing(log);
         // 气泡宽度同理（G-AICORE-65）：内联 width 是 Java 算的，消息区宽度变了就得重画。
-        BubbleSizing bubbles = bubbleSizing(log);
+        // BEFORE 对照：故意沿用旧行为（只靠 CSS 的 max-width），用同一套探针量出「文字出界」。
+        BubbleSizing bubbles = BubbleSizing.NONE;
         if (!photos.measured() || !bubbles.measured()) {
             // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
             photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
