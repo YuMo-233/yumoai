@@ -49,16 +49,13 @@ class ToolRecordLayoutTest {
         return java.util.regex.Pattern.compile("(?m)^\\s*height\\s*:").matcher(block).find();
     }
 
-    private static boolean hasBackground(String block) {
-        return java.util.regex.Pattern.compile("(?m)^\\s*background[-a-z]*\\s*:").matcher(block).find();
-    }
-
     /** 只看真正的 border 声明，别被 box-sizing: border-box 误判。 */
     private static boolean hasBorder(String block) {
         return java.util.regex.Pattern.compile("(?m)^\\s*border[-a-z]*\\s*:").matcher(block).find();
     }
 
-    private static double pxValue(String css, String token) {        int i = css.indexOf(token);
+    private static double pxValue(String css, String token) {
+        int i = css.indexOf(token);
         assertTrue(i >= 0, "chat.css 里找不到 " + token);
         int semi = css.indexOf(';', i);
         String value = css.substring(i + token.length(), semi).trim();
@@ -66,46 +63,70 @@ class ToolRecordLayoutTest {
     }
 
     @Test
-    @DisplayName("G38：记录行铺满宽度且允许任意断行（AUI 只认祖先已用宽度，must 写 100% + border-box）")
+    @DisplayName("G38：工具块铺满宽度、头行省略、正文与结果都能任意断行")
     void recordLineStretchesAndWrapsAnywhere() throws IOException {
         String css = read(CHAT_CSS);
         String block = blockAfter(css, "#ya-log .ya-tool {");
         assertNotNull(block, "chat.css 里要有 #ya-log .ya-tool");
         assertTrue(block.contains("width: 100%"), "#ya-tool 要 width:100%：" + block);
-        assertTrue(block.contains("box-sizing: border-box"), "box-sizing 不写，100% 会算上内边距：" + block);
+        assertTrue(block.contains("box-sizing: border-box"), "box-sizing 不写，100% 会算上边框：" + block);
         assertTrue(block.contains("align-self: stretch"), block);
-        assertTrue(block.contains("white-space: pre-wrap"), block);
-        assertTrue(block.contains("word-break: break-all"), "长中文标签要能在任意处断开：" + block);
+        assertTrue(block.contains("white-space: normal"), block);
+        assertTrue(block.contains("word-break: break-all"), "长中文正文要能在任意处断开：" + block);
         assertTrue(block.contains("overflow-wrap: break-word"), block);
         assertTrue(block.contains("font-size: var(--ya-font)"), "字号必须走 token（AuiPageCssTest 也钉）：" + block);
         assertTrue(block.contains("line-height: var(--ya-line)"), block);
         assertFalse(hasOwnHeight(block), "不许写死高度，折行就露不出来：" + block);
-        assertFalse(block.contains("overflow: hidden"), "记录行自己不许裁剪，裁了就看不见全文：" + block);
-        assertFalse(hasBackground(block), "记录行不要气泡底色：" + block);
-        assertFalse(hasBorder(block), "记录行不要边框：" + block);
+        assertTrue(block.contains("background: var(--ya-tool-bg)"), "工具块要有底色：" + block);
+        assertTrue(block.contains("border: 1px solid var(--ya-tool-edge)"), "工具块要有 1px 边框：" + block);
+        assertTrue(block.contains("border-radius: 8px"), "工具块要圆角：" + block);
+
+        String head = blockAfter(css, "#ya-log .ya-tool .ya-tool-head {");
+        assertNotNull(head, "工具块要有头行规则");
+        assertTrue(head.contains("white-space: nowrap"), "头行不折行：" + head);
+        assertTrue(head.contains("text-overflow: ellipsis"), "头行超长省略：" + head);
+        assertTrue(head.contains("border-bottom: 1px solid var(--ya-tool-edge)"), "头行与内容区要有分隔线：" + head);
+
+        String body = blockAfter(css, "#ya-log .ya-tool .ya-tool-body {");
+        assertNotNull(body, "工具块要有内容区规则");
+        assertTrue(body.contains("padding: 4px 6px 5px"), body);
+
+        String result = blockAfter(css, "#ya-log .ya-tool .ya-tool-result {");
+        assertNotNull(result, "工具块要有结果区规则");
+        assertTrue(result.contains("background: var(--ya-tool-code-bg)"), "结果区要垫深底：" + result);
+        assertTrue(result.contains("border-left: 2px solid var(--ya-tool-edge)"), "结果区要有左边框：" + result);
+        assertTrue(result.contains("white-space: normal") && result.contains("word-break: break-all"),
+                "结果区也要能换行（normal 才是 AUI 的折行开关，G-AICORE-65）：" + result);
     }
 
     @Test
-    @DisplayName("G38：按 360 面板 + 9px 字算 —— 最长一条记录折 2 行、行高 22px，不为 0")
+    @DisplayName("G38：按 360 面板 + 9px 字算 —— 头行与标签都在 1~2 行内，块高不为 0")
     void longestRecordWrapsToTwoLinesInsideThePanel() throws IOException {
         String css = read(CHAT_CSS);
         double panelW = pxValue(css, "--ya-panel-w: ");
         double font = pxValue(css, "--ya-font: ");
         double line = pxValue(css, "--ya-line: ");
-        double logPadX = 6;     // #ya-log { padding: 4px 6px } 左右各 6
-        double toolPadX = 2;    // #ya-log .ya-tool { padding: 0 2px }
-        double contentW = panelW - 2 * logPadX - 2 * toolPadX;
+        double logPadX = 8;     // #ya-log { padding: 8px }
+        double blockBorderX = 2; // 工具块左右各 1px 边框
+        double headPadX = 12;   // 头行 padding: 3px 6px
+        double bodyPadX = 12;   // 内容区 padding: 4px 6px 5px
+        double contentW = panelW - 2 * logPadX - blockBorderX - bodyPadX;
 
-        // 一条记录最多装这些字：⚙ + 标签（截断到 32）+ " · " + 状态（失败时「失败：」+36 截断）
-        int widestChars = 1 + ToolCallLog.LABEL_MAX_CHARS + 3 + ToolCallLog.STATE_MAX_CHARS;
-        double widestPx = widestChars * font;
-        long lines = (long) Math.ceil(widestPx / contentW);
-        double height = lines * line;
+        // 头行最多：⚙ + 工具名（截断 24）+ " · " + 状态（失败/成功/进行中）
+        int headChars = 1 + 24 + 3 + 3;
+        double headPx = headChars * font;
+        assertTrue(headPx < panelW - 2 * logPadX - blockBorderX - headPadX,
+                "头行超宽，状态会被省略号吃掉：" + headPx);
 
-        assertTrue(height > 0, "行高算出来是 0，等于没显示");
-        assertTrue(lines >= 1 && lines <= 2, "最长一条折 " + lines + " 行（内容宽 " + contentW + "px、字宽合计 "
-                + widestPx + "px），超过 2 行说明截断没生效");
-        assertEquals(22.0, height, 0.001, "2 行 × 11px = 22px");
+        // 标签一行最多 LABEL_MAX_CHARS 字；最长的失败结果按 BRIEF_MAX_CHARS 截断。
+        double labelPx = ToolCallLog.LABEL_MAX_CHARS * font;
+        long labelLines = (long) Math.ceil(labelPx / contentW);
+        double height = line + labelLines * line;
+
+        assertTrue(height > 0, "块高算出来是 0，等于没显示");
+        assertTrue(labelLines >= 1 && labelLines <= 2,
+                "最长标签折 " + labelLines + " 行（内容宽 " + contentW + "px、字宽 " + labelPx + "px）");
+        assertEquals(22.0, height, 0.001, "头行 + 1 行标签 = 2 × 11px = 22px");
 
         // 窄窗口：854×480、GUI 缩放 2 → 427×240 的 GUI 坐标，360 的面板还塞得下
         double guiW = 854 / 2.0;
@@ -113,7 +134,7 @@ class ToolRecordLayoutTest {
     }
 
     @Test
-    @DisplayName("G38：记录行画出来不是气泡（没有 ya-msg）、带全文 title、失败色偏红")
+    @DisplayName("G38：工具块有头行/正文/结果三段，带全文 title，失败色偏红")
     void recordLineHtmlIsNotABubbleAndFailLineIsRed() throws IOException {
         ToolCallLog log = new ToolCallLog();
         log.onToolStart("set_recruit", "把我所有城改成征兵");
@@ -122,16 +143,27 @@ class ToolRecordLayoutTest {
 
         assertFalse(html.contains("ya-msg"), "别复用气泡样式：" + html);
         assertTrue(html.contains("class=\"ya-tool ya-tool-fail"), html);
+        assertTrue(html.contains("class=\"ya-tool-head\""), "要有头行：" + html);
+        assertTrue(html.contains("class=\"ya-tool-name\">set_recruit</span>"), "头行要有工具名：" + html);
+        assertTrue(html.contains("class=\"ya-tool-label\">把我所有城改成征兵</div>"), "正文区要在：" + html);
+        assertTrue(html.contains("class=\"ya-tool-result\">第 3 座城没权限</div>"), "结果区要单独放：" + html);
         assertTrue(html.contains("title=\"把我所有城改成征兵 · 失败：第 3 座城没权限\""), "悬停要给全文：" + html);
 
         String css = read(CHAT_CSS);
-        String failRule = blockAfter(css, "#ya-log .ya-tool.ya-tool-fail,");
-        assertNotNull(failRule, "chat.css 里要有失败行的红色规则");
-        assertTrue(failRule.contains("#f6c9c5"), failRule);
-        int r = 0xf6;
-        int g = 0xc9;
-        int b = 0xc5;
-        assertTrue(r > g && g > b, "失败色要偏红：#f6c9c5 的 R/G/B 不满足 R>G>B");
+        String failRule = blockAfter(css, "#ya-log .ya-tool.ya-tool-fail {");
+        assertNotNull(failRule, "chat.css 里要有失败块的红色边框规则");
+        assertTrue(failRule.contains("#5a3230"), failRule);
+
+        String failText = blockAfter(css, "#ya-log .ya-tool.ya-tool-fail .ya-tool-state,");
+        assertNotNull(failText, "失败块的状态/结果要有单独规则");
+        assertTrue(failText.contains("color: var(--ya-fail)"), failText);
+
+        String token = "#e27a72";
+        assertTrue(css.contains("--ya-fail: " + token), "失败色 token 应为 " + token);
+        int r = 0xe2;
+        int g = 0x7a;
+        int b = 0x72;
+        assertTrue(r > g && g > b, "失败色要偏红：#e27a72 的 R/G/B 不满足 R>G>B");
         assertTrue(r - g >= 30, "红色分量要明显压过绿色分量，否则看着不发红");
     }
 }

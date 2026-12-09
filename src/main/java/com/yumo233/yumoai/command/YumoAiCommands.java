@@ -22,11 +22,14 @@ import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.core.YumoAiClient;
+import com.yumo233.yumoai.core.YumoAiHistory;
+import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.EnginePaths;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.HardwarePreset;
 import com.yumo233.yumoai.core.HardwareProbe;
 import com.yumo233.yumoai.net.NodeEntry;
+import com.yumo233.yumoai.ui.ToolCallLog;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -90,6 +93,8 @@ public final class YumoAiCommands {
                 .then(Commands.literal("uirects").executes(YumoAiCommands::uirects))
                 // 取证用：塞一份固定计划再开聊天面板，让 #ya-plan 能被截图 / 量矩形。
                 .then(Commands.literal("plandemo").executes(YumoAiCommands::planDemo))
+                // 取证用：塞一段固定对话（玩家 / AI 气泡 + 两条工具记录）再开面板。
+                .then(Commands.literal("chatdemo").executes(YumoAiCommands::chatDemo))
                 .then(Commands.literal("node").executes(YumoAiCommands::node));
 
         event.getDispatcher().register(root);
@@ -329,9 +334,45 @@ public final class YumoAiCommands {
         return tell(ctx, "塞了一份示例计划，聊天面板开着，矩形已写日志（搜 uirects）。");
     }
 
+    /**
+     * 塞一段固定对话再打开聊天面板：玩家两条、AI 两条、中间夹两条工具记录（一成功一失败）。
+     *
+     * <p>和 {@code plandemo} 一样只给取证用：云端截图要看到「两侧都有气泡」「工具调用是一块」
+     * 「长中文换行不越界」，真发消息就得拖一套引擎和模型上云，太重。</p>
+     *
+     * <p>句子一律按「超过气泡一行宽」挑：360 面板下玩家气泡上限约 232px≈25 个汉字、AI 约 294px≈32 个，
+     * 四句都远超这个数，才有机会量到折行（G-AICORE-65）。工具块的标签与结果同理。</p>
+     */
+    private static int chatDemo(CommandContext<CommandSourceStack> ctx) {
+        YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai chatdemo 收到");
+        YumoAiHistory history = YumoAiSession.history();
+        history.clear();
+        ToolCallLog tools = YumoAiUi.toolCallLog();
+        tools.clear();
+
+        long now = System.currentTimeMillis();
+        history.addUser("帮我把所有城堡的征兵都打开，再统计一下西边林子的木头还剩几组，顺手把北边那条路也修一下。",
+                null, now - 4 * 60_000L);
+        tools.onToolStart("set_recruit", "把所有城堡的征兵开关都改成开启，并回报每座城堡当前的人口占用");
+        tools.onToolResult("set_recruit", true, "三座城堡的征兵都改成开启了，人口还够用，剩下的空位等你回头再看");
+        history.addAssistant("三座城堡的征兵都开好了。西边林子还剩四组原木，北边那条被苦力怕炸坏的路也顺手补平了，等会儿我再派人去砍一轮。",
+                now - 3 * 60_000L);
+
+        history.addUser("把这条规矩记一下：以后每次改完城防都要顺手把城门关上，不然晚上刷怪的时候村民会往外面跑，上次就是没关门丢了两个村民。",
+                null, now - 2 * 60_000L);
+        tools.onToolStart("set_gate", "关闭所有城门并把吊桥收起来，再逐个确认没有村民卡在门洞里");
+        tools.onToolResult("set_gate", false, "东门附近有村民挡着没关上，其他三座门都关好了，吊桥已经收起来");
+        history.addAssistant("城门的规矩记下了：改完城防立刻关城门。刚才东门没关上，是因为门口有两个村民卡在门洞里，等他们走开我再试一次；晚上挂机前也建议把吊桥收起来。",
+                now - 60_000L);
+
+        YumoAiUi.openChat();
+        YumoAiUi.refreshChat();
+        YumoAiUi.dumpUiRects();
+        return tell(ctx, "塞了一段示例对话，聊天面板开着，矩形已写日志（搜 uirects）。");
+    }
+
     /** 一份够长的示例计划：摘要一行 + 6 步 + 风险一行，能把卡片内容撑满再量尺寸。 */
-    private static AiPlan demoPlan() {
-        AiPlan plan = new AiPlan();
+    private static AiPlan demoPlan() {        AiPlan plan = new AiPlan();
         plan.summary = "把这块地改成自动浇水：挖沟、铺管道、接阀门、再接水源。";
         plan.steps = new ArrayList<>();
         plan.steps.add(new AiPlan.Step("挖主沟", "从水源往东挖一条两格深的沟，长度先量一遍。"));

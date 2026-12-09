@@ -30,8 +30,10 @@ import com.yumo233.yumoai.core.YumoAiInlineHtml;
  * &lt;div class="ya-time"&gt;14:03&lt;/div&gt;
  * </pre>
  *
- * <p>左右靠行容器的 {@code justify-content} 分（{@code ya-self} 靠右、{@code ya-other} 靠左），
- * 气泡自己的宽度按内容自适应、上限在 CSS 里（{@code max-width: 68%}）。没有头像——主人点名不要。</p>
+ * <p>左右靠行容器的 {@code justify-content} 分（{@code ya-self} 靠右、{@code ya-other} 靠左）。
+ * 气泡宽度由 {@link BubbleSizing} 算成裸 px 写进内联 {@code width}（G-AICORE-65）：
+ * AUI 1.3.2 的折行宽只认显式 {@code width}，只写 {@code max-width} 的话文字会在整行宽处折、
+ * 画到气泡圆角外面。没有头像——主人点名不要。</p>
  *
  * <p>{@code ya-self} / {@code ya-other} <b>只出现在行容器上</b>，一条消息各一次：
  * 气泡上也挂一遍的话「数出现次数」那条门禁（G-AICORE-56）就会翻倍。</p>
@@ -52,13 +54,21 @@ public final class ChatLogHtml {
             DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
 
     /**
-     * 照片宽度上限占「气泡可用宽」的比例。
+     * 玩家气泡与照片的宽度上限占「消息区内容宽」的比例。
      *
-     * <p>和 {@code chat.css} 里 {@code #ya-log .ya-bubble} 的 {@code max-width: 68%} 是同一个数：
-     * 气泡最宽就那么多，照片跟着气泡走才不会把气泡顶出去。两边必须一起改
-     * （G-AICORE-60 读 CSS 对账）。</p>
+     * <p>和 {@code chat.css} 里 {@code #ya-log .ya-bubble} 的 {@code max-width: 68%} 是同一个数
+     * （CSS 那条只在 Java 还没量到空间时兜底）：气泡最宽就那么多，照片跟着气泡走才不会把气泡顶出去。
+     * 两边必须一起改（G-AICORE-60 读 CSS 对账）。</p>
      */
     public static final double BUBBLE_WIDTH_RATIO = 0.68;
+
+    /**
+     * AI 气泡的宽度上限占「消息区内容宽」的比例。
+     *
+     * <p>和 {@code chat.css} 里 {@code #ya-log .ya-row.ya-other .ya-bubble} 的 {@code max-width: 86%}
+     * 是同一个数（G-AICORE-66 对账）。AI 的回答通常比玩家长，给宽一点少折几行。</p>
+     */
+    public static final double OTHER_BUBBLE_WIDTH_RATIO = 0.86;
 
     /** 照片高度上限占「日志区可视高度」的比例：一张竖照片再高就把历史挤出视野了。 */
     public static final double LOG_HEIGHT_RATIO = 0.60;
@@ -114,7 +124,28 @@ public final class ChatLogHtml {
                                List<ToolCallLog.Entry> tools,
                                String emptyHint,
                                PhotoSizing photos) {
+        return build(snapshot, pendingUser, pendingImage, errorText, liveText, tools, emptyHint,
+                photos, BubbleSizing.NONE);
+    }
+
+    /**
+     * 整块消息区 HTML，气泡带显式宽度。
+     *
+     * <p>{@code bubbles} 是 Java 侧量到的可用空间 + 文本度量，{@code inlineStyle} 会算出
+     * 「按内容收缩、最多顶到上限」的裸 px 写进气泡。量不到时退回 CSS 的 {@code max-width} 兜底，
+     * 下一轮量到了指纹会变、自然重画。</p>
+     */
+    public static String build(List<YumoAiHistory.Entry> snapshot,
+                               String pendingUser,
+                               String pendingImage,
+                               String errorText,
+                               String liveText,
+                               List<ToolCallLog.Entry> tools,
+                               String emptyHint,
+                               PhotoSizing photos,
+                               BubbleSizing bubbles) {
         PhotoSizing sizing = photos == null ? PhotoSizing.NONE : photos;
+        BubbleSizing widths = bubbles == null ? BubbleSizing.NONE : bubbles;
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
         List<ToolCallLog.Entry> records = tools == null ? List.of() : tools;
         int size = history.size();
@@ -134,9 +165,9 @@ public final class ChatLogHtml {
                 sb.append("<div class=\"ya-time\">").append(formatTime(e.timeMillis)).append("</div>");
             }
             if (e.user) {
-                appendUserBubbleHtml(sb, e.text, e.imagePath, sizing);
+                appendUserBubbleHtml(sb, e.text, e.imagePath, sizing, widths);
             } else {
-                appendBubbleHtml(sb, "ya-other", e.text);
+                appendBubbleHtml(sb, "ya-other", e.text, widths);
             }
         }
         for (ToolCallLog.Entry record : records) {
@@ -145,23 +176,24 @@ public final class ChatLogHtml {
             }
         }
         if (pendingUser != null || pendingImage != null) {
-            appendUserBubbleHtml(sb, pendingUser, pendingImage, sizing);
+            appendUserBubbleHtml(sb, pendingUser, pendingImage, sizing, widths);
         }
         for (ToolCallLog.Entry record : tail) {
             sb.append(record.html());
         }
         if (errorText != null) {
             sb.append("<div class=\"ya-row ya-notice\">")
-                    .append("<div class=\"ya-bubble ya-error\">")
-                    .append(YumoAiInlineHtml.toHtml(errorText))
+                    .append("<div class=\"ya-bubble ya-error\"").append(bubbleStyle(widths, errorText, false)).append('>')
+                    .append(bubbleText(errorText))
                     .append("</div></div>");
         }
         if (liveText != null && !liveText.isEmpty()) {
             // 流式那条不是「已定的 AI 消息」：行容器不挂 ya-other，
             // 免得把 G-AICORE-56 的「ya-other 次数 == assistant 条数」带偏。
             sb.append("<div class=\"ya-row ya-live-row\">")
-                    .append("<div id=\"ya-live\" class=\"ya-bubble ya-live\">")
-                    .append(YumoAiInlineHtml.toHtml(liveText))
+                    .append("<div id=\"ya-live\" class=\"ya-bubble ya-live\"")
+                    .append(bubbleStyle(widths, liveText, false)).append('>')
+                    .append(bubbleText(liveText))
                     .append("</div></div>");
         }
         return sb.toString();
@@ -201,6 +233,22 @@ public final class ChatLogHtml {
                              String errorText,
                              ToolCallLog log,
                              PhotoSizing photos) {
+        return key(snapshot, pendingUser, pendingImage, errorText, log, photos, BubbleSizing.NONE);
+    }
+
+    /**
+     * 消息区的内容指纹（带照片可用空间与气泡宽度）。
+     *
+     * <p>照片尺寸和气泡宽度都是由可用空间算出来的，面板换形态、窗口缩放都会让它变；
+     * 这两项不进指纹的话，空间变了 DOM 不重建，照片停在旧尺寸、气泡停在旧折行宽上。</p>
+     */
+    public static String key(List<YumoAiHistory.Entry> snapshot,
+                             String pendingUser,
+                             String pendingImage,
+                             String errorText,
+                             ToolCallLog log,
+                             PhotoSizing photos,
+                             BubbleSizing bubbles) {
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
         StringBuilder images = new StringBuilder();
         for (YumoAiHistory.Entry e : history) {
@@ -214,7 +262,8 @@ public final class ChatLogHtml {
                 + "\u0001" + images
                 + "\u0001" + errorText
                 + "\u0001" + (log == null ? "" : log.fingerprint())
-                + "\u0001" + (photos == null ? "" : photos.key());
+                + "\u0001" + (photos == null ? "" : photos.key())
+                + "\u0001" + (bubbles == null ? "" : bubbles.key());
     }
 
     /**
@@ -259,9 +308,9 @@ public final class ChatLogHtml {
      * 读不到原图尺寸时就不写——宁可尺寸由样式表兜，也不编一个比例。</p>
      */
     private static void appendUserBubbleHtml(StringBuilder sb, String text, String imagePath,
-                                             PhotoSizing photos) {
+                                             PhotoSizing photos, BubbleSizing bubbles) {
         if (imagePath == null || imagePath.isBlank()) {
-            appendBubbleHtml(sb, "ya-self", text);
+            appendBubbleHtml(sb, "ya-self", text, bubbles);
             return;
         }
         PhotoSizing.Box box = photos == null ? null : photos.box(imagePath);
@@ -276,8 +325,15 @@ public final class ChatLogHtml {
         sb.append('>');
         String caption = text == null ? "" : text;
         if (!caption.isEmpty()) {
-            sb.append("<div class=\"ya-photo-caption\">")
-                    .append(YumoAiInlineHtml.toHtml(caption))
+            // 照片气泡自己没写宽度（宽度由图片撑开），caption 不钉宽度就会按日志整行宽折、跑出图片右边。
+            // 有图尺寸就跟图同宽，量不到就退回气泡上限（G-AICORE-65）。
+            int captionWidth = box != null ? box.width() : bubbleWidth(bubbles, caption, true);
+            sb.append("<div class=\"ya-photo-caption\"");
+            if (captionWidth > 0) {
+                sb.append(" style=\"width:").append(captionWidth).append("px\"");
+            }
+            sb.append('>')
+                    .append(bubbleText(caption))
                     .append("</div>");
         }
         sb.append("</div></div>");
@@ -285,12 +341,40 @@ public final class ChatLogHtml {
 
     /**
      * 一行消息：行容器带 {@code side}（{@code ya-self} / {@code ya-other} / {@code ya-notice}），
-     * 气泡在行里。
+     * 气泡在行里，宽度由 {@link BubbleSizing} 算成内联 {@code width}（G-AICORE-65）。
      */
-    private static void appendBubbleHtml(StringBuilder sb, String side, String text) {
+    private static void appendBubbleHtml(StringBuilder sb, String side, String text, BubbleSizing bubbles) {
         sb.append("<div class=\"ya-row ").append(side).append("\">")
-                .append("<div class=\"ya-bubble\">")
-                .append(YumoAiInlineHtml.toHtml(text == null ? "" : text))
+                .append("<div class=\"ya-bubble\"").append(bubbleStyle(bubbles, text, "ya-self".equals(side))).append('>')
+                .append(bubbleText(text))
                 .append("</div></div>");
+    }
+
+    /** 气泡的内联样式属性片段（带前导空格）；算不出宽度时是空串。 */
+    private static String bubbleStyle(BubbleSizing bubbles, String text, boolean self) {
+        int width = bubbleWidth(bubbles, text, self);
+        return width > 0 ? " style=\"width:" + width + "px\"" : "";
+    }
+
+    /** 气泡该用多宽（裸 px）；算不出就是 0，由样式的 {@code max-width} 兜底。 */
+    private static int bubbleWidth(BubbleSizing bubbles, String text, boolean self) {
+        BubbleSizing sizing = bubbles == null ? BubbleSizing.NONE : bubbles;
+        return sizing.widthPx(text == null ? "" : text, self);
+    }
+
+    /**
+     * 气泡里的文本：先按 {@link YumoAiInlineHtml} 转义（{@code **} → {@code <strong>}），
+     * 再把硬换行换成 {@code <br>}。
+     *
+     * <p>CSS 里气泡的 {@code white-space} 是 {@code normal}（G-AICORE-65 换掉 {@code pre-wrap} 的理由：
+     * {@code pre-wrap} 在 AUI 里会把模板空白也保留成空格），{@code normal} 会把 {@code \n}
+     * 折成空格 —— AUI 支持 {@code <br>}（{@code dom/InnerText} 与 {@code parser/HTML} 都把 br 当 void 元素），
+     * 所以硬换行要在 HTML 层补回来。</p>
+     */
+    static String bubbleText(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        return YumoAiInlineHtml.toHtml(text).replace("\r\n", "\n").replace("\n", "<br>");
     }
 }

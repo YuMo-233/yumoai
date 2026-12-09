@@ -41,6 +41,9 @@ class ToolCallLogTest {
         assertEquals("成功", first.stateText());
         assertTrue(first.html().contains("成功"));
         assertFalse(first.html().contains("进行中"), "同一行不许同时挂着进行中");
+        assertTrue(first.html().contains("class=\"ya-tool-head\""), "工具块要有头行：" + first.html());
+        assertTrue(first.html().contains("class=\"ya-tool-result\">3 座城已改</div>"),
+                "成功的结果也要落在结果区：" + first.html());
 
         log.onToolStart("send_chat", "喊话");
         log.onToolResult("send_chat", false, "第 2 座城没权限");
@@ -112,7 +115,8 @@ class ToolCallLogTest {
         assertEquals(1, count(html, longBrief), "整段原因只该出现在 title 里一次：" + html);
         assertEquals(1, count(html, longLabel), "整段标签也只该出现在 title 里一次");
         assertTrue(html.contains("…"), "正文该带省略号");
-        assertTrue(html.contains("失败："), html);
+        assertTrue(html.contains("失败"), html);
+        assertTrue(html.contains("class=\"ya-tool-result\""), "失败原因要落在结果区：" + html);
     }
 
     @Test
