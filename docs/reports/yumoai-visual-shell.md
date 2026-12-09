@@ -140,8 +140,37 @@ AUI 在 llvmpipe 下的合成与真 GPU 不同，像素级观感留本机终验�
 3. 跑：`gh workflow run visual.yml -R YuMo-233/yumoai -f scene=yumoai/<scene> -f gate_script=ci/visual/scenario/yumoai/<scene>-gate.sh`
 4. 看 artifacts 里的 `<scene>-gate.txt` 的 `verdict` 与 `shots/*.png`（图只存盘不回看），再写 `docs/reports/`。
 
+## 云端场景清单
+
+一条场景 = `ci/visual/scenario/yumoai/<scene>.sh`（跑）+ `<scene>-gate.sh`（判），都用
+`gh workflow run visual.yml -R YuMo-233/yumoai --ref <分支> -f scene=yumoai/<scene> -f gate_script=ci/visual/scenario/yumoai/<scene>-gate.sh` 复跑。
+**绿不绿只看 artifact 里 `<scene>-gate.txt` 末尾的 `verdict=0`**，不看 workflow 的 `conclusion`。
+
+| 场景 | 覆盖 | 判据脚本 |
+| --- | --- | --- |
+| `yumoai/chat-panel` | 开面板 + 七条选择器矩形 + 一张干净帧 | `chat-panel-gate.sh` |
+| `yumoai/chat-panel-e2e` | 云端真起 llama.cpp + 面板里发三句话（G7 常驻条之外的对话链路） | `chat-panel-e2e-gate.sh` |
+| `yumoai/overlay-*` | AUI 覆盖层按窗口尺寸/缩放接线（四档分辨率） | `overlay-wire-gate.sh` |
+| `yumoai/lifecycle` | 一个客户端进程里从头用到尾、重启一次：G8 Esc 关面板、G9 重开对话清空、G10 退出后 llama-server 消失、G11 hud off/on/pos 且重开后仍在 | `lifecycle-gate.sh` |
+
+`lifecycle` 与前几条的两点不同，改它之前先知道：
+
+- **它自己起客户端**：开头 `VB_XVFB_PID= bash "$VB_LIB_DIR/client.sh" stop`（传空保住 Xvfb），
+  `export YUMOAI_DEBUG_UIRECTS=1` 后再 start。自动探针的开关只在客户端启动时读环境变量，
+  而 workflow 起客户端那一步插不进变量，`prep.sh` 又是所有场景共用的，所以只能在场景里做。
+  停客户端一律传空 `VB_XVFB_PID`，否则 Xvfb 被杀、下一段没显示器。
+- **两段日志分开存**：`client.sh start` 会 `: > "$VB_RUN_LOG"`，所以段 A/段 B 各写
+  `client-a.log` / `client-b.log`，再各抄一份 `client-seg1.log` / `client-seg2.log` 给门禁读。
+- **G10 只能在门禁里判**：引擎进程要在 workflow 的 `client.sh stop` 之后才该消失，
+  场景结束时只能证明「引擎还在跑」（写进 `scene.txt`），归零那一下由门禁数。
+- **设置页里滚动区以下的控件云端点不到**：`config.html` 的 `.ya-config-scroll` 默认滚到顶，
+  「重启引擎」与四个贴角按钮都在折叠线以下；AUI 的滚动只认真滚轮，脚手架没有滚轮注入接口
+  （见 `docs/reports/config-page.md` §5）。所以门禁对 `#ya-engine-restart` 只硬判「按钮在场」，
+  `insidePanel` 与 A11 的点击都记 SOFT——硬判会是假红。
+
 ## 没做的
 
 - 没动 `GATES.md`（本轮范围外）。新门禁要不要登记成 `G-*-n` 由主人定。
 - 没做像素级断言、没做基线图对比：云端 llvmpipe 的合成与真 GPU 不同，观感留本机。
-- 没接第二条场景（计划卡、配置页等）；`#ya-plan*` / `config.html` / `plan-detail.html` 的探针数据已在日志里。
+- 计划卡（`#ya-plan*` / `plan-detail.html`）还没有云端场景：探针数据已在日志里，
+  但「什么时候该出现计划卡」这条业务判据没定，先不凑一条只拍矩形的场景。
