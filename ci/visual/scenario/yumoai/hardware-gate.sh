@@ -143,24 +143,37 @@ fi
 # H6 不可写不崩
 # =============================================================================
 say ""
-say "── H6 文件不可写不崩（合法且完整 + chmod 444 → 重启 → 不崩/有 warn）──"
+say "── H6 文件/目录不可写不崩（客户端自生成的合法档 probed=false + 文件 444 + 目录 555 → 重启）──"
 eq "H6 客户端存活"    "$(scene_kv h6.client_alive)" "yes"
 eq "H6 /api/state 200" "$(scene_kv h6.state_code)" "200"
-info "H6 运行身份" "uid=$(scene_kv h6.as_root)（root 会无视 444，写保护验不出来）"
-# 主判据：不崩 + 值没被改坏。写保护是否真生效单列一条事实读数。
-eq "H6 值未被改坏（probed 仍 true）"  "$(scene_kv h6.probed)"  "true"
-h6_wr="$(scene_kv h6.file_writable)"
-if [ "$h6_wr" = "yes" ]; then
-  ok "H6 文件确实写保护" "touch 失败（写不进去）" "写不进去"
+info "H6 起始档来源" "$(scene_kv h6.seed_from)（generated=客户端自己写的那份，加载器不会想纠正）"
+info "H6 权限" "file=$(scene_kv h6.file_mode) dir=$(scene_kv h6.dir_mode) uid=$(scene_kv h6.as_root)"
+info "H6 文件头" "$(scene_kv h6.content_head)"
+# 写保护是否真生效：判据是「目录能不能新建文件」（原子写走同目录 rename，只看目录权限）
+h6_dirwr="$(scene_kv h6.dir_writable)"
+h6_savefail="$(scene_kv h6.save_fail_warn)"
+if [ "$h6_dirwr" = "no" ]; then
+  ok "H6 写保护真生效（config 目录不可写）" "touch 失败，dir_writable=no" "no"
+  # 这才是文档点名的路径：加载器不纠正 → mod 的 applyPreset()→save() 真失败 → 只 warn
+  if [ "${h6_savefail:-0}" -ge 1 ] 2>/dev/null; then
+    ok "H6 save 失败被捕获（mod 自己的 warn，不崩）" "$h6_savefail 条「保存硬件判定配置失败」" ">=1"
+  else
+    bad "H6 save 失败被捕获" "save_fail_warn=0（写保护生效但 mod 没走到 save，路径没验到）" ">=1"
+  fi
+  # 写盘失败 → 文件应一字节没动（probed 仍是脚本写进去的 false）
+  eq "H6 写盘失败文件未被动（md5 不变）" "$(scene_kv h6.md5_after)" "$(scene_kv h6.md5_before)"
+  eq "H6 文件仍是合法内容（probed=false 原样）" "$(scene_kv h6.probed)" "false"
 else
-  soft "H6 文件确实写保护" "touch 成功（uid=$(scene_kv h6.as_root) 可能是 root，444 拦不住）→ 本相只验到不崩"
+  soft "H6 写保护生效" "dir_writable=$(scene_kv h6.dir_writable)（目录仍可写 → 原子替换照样成功，写保护没造成）→ 本相只验到不崩"
+  eq "H6 值未被改坏（probed 仍是脚本写的 false）" "$(scene_kv h6.probed)" "false"
+  if [ "${h6_savefail:-0}" -ge 1 ] 2>/dev/null; then
+    ok "H6 有 mod 侧 save 失败 warn" "$h6_savefail 条" ">=1"
+  else
+    info "H6 mod 侧 save 失败 warn" "0 条（写保护没生效，如实记录）"
+  fi
 fi
-if [ "$(scene_kv h6.save_fail_warn)" -ge 1 ] 2>/dev/null; then
-  ok "H6 save 失败被捕获（mod 自己的 warn）" "$(scene_kv h6.save_fail_warn) 条「保存硬件判定配置失败」" ">=1"
-elif [ "$(scene_kv h6.warn_hw)" -ge 1 ] 2>/dev/null; then
-  ok "H6 有 yumoai-hardware.toml 的 warn" "$(scene_kv h6.warn_hw) 条：$(scene_kv h6.warn_hw_line)" ">=1"
-else
-  soft "H6 有 warn" "save_fail=$(scene_kv h6.save_fail_warn) warn_hw=$(scene_kv h6.warn_hw) warn_all=$(scene_kv h6.warn_all)"
+if [ "$(scene_kv h6.warn_hw)" -ge 1 ] 2>/dev/null; then
+  info "H6 yumoai-hardware.toml 相关 warn" "$(scene_kv h6.warn_hw) 条：$(scene_kv h6.warn_hw_line)"
 fi
 
 # =============================================================================
@@ -211,6 +224,8 @@ info "H7 ya-save rect"      "$(scene_kv h7.rect_save)  gui=$(scene_kv h7.gui_sav
 info "H7 uirects autostart/save" "$(scene_kv h7.uirects_autostart) | $(scene_kv h7.uirects_save)"
 info "H7 tap 路径与坐标" "via=$(scene_kv h7.tap_via) autostart=$(scene_kv h7.tap_autostart_xy) save=$(scene_kv h7.tap_save_xy)"
 info "H7 tap 响应 1/2" "tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp) uirects=$(scene_kv h7.uirects_resp)"
+info "H7 tap 模式" "tap1_mode=$(scene_kv h7.tap1_mode) tap2_mode=$(scene_kv h7.tap2_mode)（hook=模组自定义回调吃到）"
+info "H7 点击探测" "$(scene_kv h7.click_probe_count) 条 最后一条=$(scene_kv h7.click_probe_line)"
 info "H7 autostart 改前→改后" "$before -> $after"
 if [ "$before" = "true" ] && [ "$after" = "false" ]; then
   ok "H7 配置页翻转落盘 hardware" "true->false" "true->false"
@@ -219,7 +234,16 @@ else
   if [ "$(scene_kv h7.tap_via)" = "none" ] || [ -z "$(scene_kv h7.tap_via)" ]; then
     soft "H7 配置页翻转落盘 hardware" "按钮矩形一个都没拿到（布局 dump 与 uirects 都没出），tap 未发 → 未验；before=$before after=$after"
   else
-    soft "H7 配置页翻转落盘 hardware" "tap 已发（via=$(scene_kv h7.tap_via)，autostart=$(scene_kv h7.tap_autostart_xy)）但值未翻（before=$before after=$after），可能没点中或事件没派发到 AUI"
+    # tap 已发但没生效：先看是不是请求本身报错（那是场景脚本的问题，算 bad），
+    # 否则才是「点不动」这种产品侧未验，记 SOFT 并说明，绝不当 PASS。
+    case "$(scene_kv h7.tap1_resp)$(scene_kv h7.tap2_resp)" in
+      *'"ok":false'*)
+        bad "H7 配置页翻转落盘 hardware" "tap 回包 ok:false（$(scene_kv h7.tap1_resp)/$(scene_kv h7.tap2_resp)）→ 请求没到位，未验"
+        ;;
+      *)
+        soft "H7 配置页翻转落盘 hardware" "tap 已发（via=$(scene_kv h7.tap_via)，autostart=$(scene_kv h7.tap_autostart_xy)，mode=$(scene_kv h7.tap1_mode)/$(scene_kv h7.tap2_mode)）但值未翻（before=$before after=$after），探测行=$(scene_kv h7.click_probe_line)"
+        ;;
+    esac
   fi
 fi
 

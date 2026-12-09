@@ -182,7 +182,19 @@ say "已删除 $HW"
 begin_phase reprobe
 if start_client; then
   kv reprobe.start ok
-  wait_hw_file && kv reprobe.file_recreated yes || kv reprobe.file_recreated no
+  if wait_hw_file; then
+    kv reprobe.file_recreated yes
+    # 客户端自己生成的那份（NeoForge 写盘、注释齐全、加载器认为 isCorrect）留一份存档：
+    # H6 要用它造「能读、内容合法、但真写不进去」的文件（手写的没有注释，必被判「要纠正」）。
+    if cp "$HW" "$VB_OUT_DIR/hw-generated.toml" 2>/dev/null; then
+      kv reprobe.generated_copy yes
+    else
+      kv reprobe.generated_copy no
+    fi
+  else
+    kv reprobe.file_recreated no
+    kv reprobe.generated_copy no
+  fi
   kv reprobe.probed   "$(hw_field probed)"
   kv reprobe.vram     "$(hw_field vramTotalMb)"
   kv reprobe.source   "$(hw_field source)"
@@ -290,18 +302,26 @@ fi
 mark h5.end
 
 # -----------------------------------------------------------------------------
-# 阶段 4：H6（文件不可写不崩）
-#   hardware 写成合法但 probed=false（逼 mod 尝试 save），chmod 444 → 重启 →
-#   仍能进游戏、日志一条 warn（save 失败被捕获）、不崩
+# 阶段 4：H6（文件/目录不可写不崩）
+#   hardware 改成「能读、内容合法、但真写不进去」→ 重启 → 仍能进游戏、
+#   mod 自己的 save() 失败只打一条 warn、文件没被改坏、不崩。
+#
+#   两个坑（都是上一轮实测踩出来的）：
+#   1) 手写 TOML 没有 spec 注释，NeoForge 的 isCorrect 一律判 false，加载器会自己
+#      「纠正」并写盘——那样验的是加载器的纠正路径，不是 mod 的写盘失败路径。
+#      所以内容取客户端自己生成的那份存档（注释齐全），只把 probed 改成 false，
+#      逼 mod 走 applyPreset() → save()。
+#   2) 只 chmod 444 文件根本拦不住：TomlWriter 是 REPLACE_ATOMIC（同目录写临时
+#      文件再 rename），改名只看目录权限。必须连 config 目录一起 chmod 555。
 # -----------------------------------------------------------------------------
-say "=== 阶段4：H6 文件不可写不崩 ==="
+say "=== 阶段4：H6 文件/目录不可写不崩 ==="
 stop_client
-# H6 要验的是「文件能读、内容合法、但写不进去」这条路径，所以内容必须让加载器
-# 一点都不想纠正（六项齐全、值对、无未知键）：这样它才会去走 mod 自己的 save()。
-# 若留 probed=false，NeoForge 先按「缺键」纠正一遍，accepted 就成 false，mod 的
-# 写盘根本不会发生，H6 就验成了另一件事。
-cat >"$HW" <<'TOML'
-# H6：合法且完整，加载器不想纠正；文件设只读，逼 mod 探测后的 save() 失败
+if [ -s "$VB_OUT_DIR/hw-generated.toml" ]; then
+  cp "$VB_OUT_DIR/hw-generated.toml" "$HW"
+  kv h6.seed_from generated
+else
+  cat >"$HW" <<'TOML'
+# H6 兜底（拿不到客户端生成的存档）：内容合法但注释不全，加载器会先纠正再写
 probed = true
 vramTotalMb = 8192
 source = "h6-test"
@@ -309,8 +329,24 @@ engineAutoStart = true
 shareEnabled = false
 shareMaxSlots = 1
 TOML
+  kv h6.seed_from handwrite
+fi
+sed -i -E 's/^([[:space:]]*)probed[[:space:]]*=.*/\1probed = false/' "$HW"
+kv h6.content_head "$(head -c 200 "$HW" | tr '\n' '|')"
+kv h6.md5_before "$(md5sum "$HW" 2>/dev/null | awk '{print $1}')"
+kv h6.keys "$(toml_keys "$HW")"
 chmod 444 "$HW" 2>/dev/null || true
-say "已写合法且完整的 hardware 文件并 chmod 444"
+chmod 555 "$CONFIG_DIR" 2>/dev/null || true
+kv h6.file_mode "$(stat -c %a "$HW" 2>/dev/null || echo '?')"
+kv h6.dir_mode  "$(stat -c %a "$CONFIG_DIR" 2>/dev/null || echo '?')"
+# 真写探测：往目录里建文件（原子写同样需要目录写权限，touch 失败才是真的写不进去）
+if touch "$CONFIG_DIR/.h6-probe" 2>/dev/null; then
+  kv h6.dir_writable yes
+  rm -f "$CONFIG_DIR/.h6-probe" 2>/dev/null || true
+else
+  kv h6.dir_writable no
+fi
+say "已写合法 hardware（probed=false）+ chmod 444 文件 + chmod 555 config 目录"
 
 begin_phase h6
 if start_client; then
@@ -322,18 +358,18 @@ if start_client; then
   kv h6.warn_hw      "$(hw_warn_lines "$LOG")"
   kv h6.warn_hw_line "$(grep -E 'WARN|ERROR' "$LOG" | grep -F 'yumoai-hardware.toml' | head -1 | cut -c1-300)"
   kv h6.save_fail_warn "$(grep -acF '[yumoai-ai] 保存硬件判定配置失败' "$LOG" 2>/dev/null)"
-  # 没崩且没被改坏：值应原样（probed=true 时不重探，也不该有 set/share 动静）
+  # 没崩且没被写坏：文件应原样（save 真失败时 probed 保持 false，文件一字节没动）
   kv h6.probed "$(hw_field probed)"
   kv h6.autostart "$(hw_field engineAutoStart)"
+  kv h6.md5_after "$(md5sum "$HW" 2>/dev/null | awk '{print $1}')"
   kv h6.as_root "$(id -u 2>/dev/null || echo '?')"
-  # 写盘是不是「真失败」：capability 探测（能不能写）比「试写后失败」更能说明写保护生效
-  # 能不能写：touch 一个已存在的 444 文件失败就是真写不进去（EACCES）
-  if touch "$HW" 2>/dev/null; then kv h6.file_writable no; else kv h6.file_writable yes; fi
+  kv h6.dir_writable_after "$([ -w "$CONFIG_DIR" ] && echo yes || echo no)"
 else
   kv h6.start fail
 fi
 mark h6.end
 # 恢复可写，免得影响后面阶段
+chmod 755 "$CONFIG_DIR" 2>/dev/null || true
 chmod 644 "$HW" 2>/dev/null || true
 
 # -----------------------------------------------------------------------------
@@ -429,13 +465,18 @@ if start_client; then
       kv h7.tap_autostart_xy "$ax,$ay"
       kv h7.tap_save_xy "$sx,$sy"
       say "tap ya-autostart ($ax,$ay)"
-      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'"}' 2>/dev/null || echo '')"
+      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'}' 2>/dev/null || echo '')"
       kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
+      kv h7.tap1_mode "$(printf '%s' "$tap1" | sed -nE 's/.*"mode":"([^"]*)".*/\1/p')"
       sleep 1
       say "tap ya-save ($sx,$sy)"
-      tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'"}' 2>/dev/null || echo '')"
+      tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'}' 2>/dev/null || echo '')"
       kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
+      kv h7.tap2_mode "$(printf '%s' "$tap2" | sed -nE 's/.*"mode":"([^"]*)".*/\1/p')"
       sleep 2
+      # 诊断：injectClick 命中的元素（LayoutDump 开时才有），看是「没命中按钮」还是「命中了但没落盘」
+      kv h7.click_probe_count "$(grep -acF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null || echo 0)"
+      kv h7.click_probe_line "$(grep -aF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null | tail -1 | head -c 300)"
       kv h7.autostart_after "$(hw_field engineAutoStart)"
     else
       kv h7.tap "未解析到坐标，跳过 tap"
@@ -464,7 +505,7 @@ if start_client; then
     if [ -n "$uax" ] && [ -n "$uaw" ]; then
       ax=$(( ${uax%.*} + ${uaw%.*} / 2 )); ay=$(( ${uay%.*} + ${uah%.*} / 2 ))
       kv h7.tap_autostart_xy "$ax,$ay"
-      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'"}' 2>/dev/null || echo '')"
+      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'}' 2>/dev/null || echo '')"
       kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
       sleep 1
       usx="$(printf '%s' "$us" | sed -nE 's/.* x=([0-9.-]+) .*/\1/p')"
@@ -474,7 +515,7 @@ if start_client; then
       if [ -n "$usx" ] && [ -n "$usw" ]; then
         sx=$(( ${usx%.*} + ${usw%.*} / 2 )); sy=$(( ${usy%.*} + ${ush%.*} / 2 ))
         kv h7.tap_save_xy "$sx,$sy"
-        tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'"}' 2>/dev/null || echo '')"
+        tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'}' 2>/dev/null || echo '')"
         kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
       fi
       sleep 2
