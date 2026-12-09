@@ -124,29 +124,43 @@ say "── H5 坏文件不崩（probed = 语法错 → 重启 → 不崩/文件
 eq "H5 客户端存活"   "$(scene_kv h5.client_alive)" "yes"
 eq "H5 /api/state 200" "$(scene_kv h5.state_code)" "200"
 eq "H5 文件被重写为合法" "$(scene_kv h5.file_valid)" "yes"
-h5_log="$(log_of h5)"
-h5_cfgwarn="$(scene_kv h5.warn_config)"
-if [ "${h5_cfgwarn:-0}" -ge 1 ] 2>/dev/null; then
-  ok "H5 日志有配置相关 warn" "$h5_cfgwarn 条" ">=1"
-elif [ "$(scene_kv h5.warn_all)" -ge 1 ] 2>/dev/null; then
-  soft "H5 有 warn 但未命中关键词" "warn_all=$(scene_kv h5.warn_all) config=$(scene_kv h5.warn_config)"
+# 只查 probed 会假绿：NeoForge 的「部分纠正」会把其余五项丢掉，所以要求六项齐全
+h5_complete="$(scene_kv h5.file_complete)"
+if [ "$h5_complete" = "yes" ]; then
+  ok "H5 重写后六项齐全" "$(scene_kv h5.file_fields)" "六项都在"
 else
-  soft "H5 未捕获到 warn" "warn_all=0 config=0（文件已重写、客户端不崩是主判据）"
+  bad "H5 重写后六项齐全" "${h5_complete:-缺读数}" "六项都在"
+fi
+# warn 按文件名精确数（实测两条真实 warn 都带 yumoai-hardware.toml）
+h5_hwwarn="$(scene_kv h5.warn_hw)"
+if [ "${h5_hwwarn:-0}" -ge 1 ] 2>/dev/null; then
+  ok "H5 日志有 yumoai-hardware.toml 的 warn" "$h5_hwwarn 条：$(scene_kv h5.warn_hw_line)" ">=1"
+else
+  bad "H5 日志有 yumoai-hardware.toml 的 warn" "warn_hw=$(scene_kv h5.warn_hw) warn_all=$(scene_kv h5.warn_all)" ">=1"
 fi
 
 # =============================================================================
 # H6 不可写不崩
 # =============================================================================
 say ""
-say "── H6 文件不可写不崩（合法但 probed=false + chmod 444 → 重启 → 不崩/有 warn）──"
+say "── H6 文件不可写不崩（合法且完整 + chmod 444 → 重启 → 不崩/有 warn）──"
 eq "H6 客户端存活"    "$(scene_kv h6.client_alive)" "yes"
 eq "H6 /api/state 200" "$(scene_kv h6.state_code)" "200"
-if [ "$(scene_kv h6.save_fail_warn)" -ge 1 ] 2>/dev/null; then
-  ok "H6 save 失败被捕获（有 warn）" "$(scene_kv h6.save_fail_warn) 条「保存硬件判定配置失败」" ">=1"
-elif [ "$(scene_kv h6.warn_all)" -ge 1 ] 2>/dev/null; then
-  soft "H6 有 warn 但非 save 失败关键词" "warn_all=$(scene_kv h6.warn_all) config=$(scene_kv h6.warn_config)"
+info "H6 运行身份" "uid=$(scene_kv h6.as_root)（root 会无视 444，写保护验不出来）"
+# 主判据：不崩 + 值没被改坏。写保护是否真生效单列一条事实读数。
+eq "H6 值未被改坏（probed 仍 true）"  "$(scene_kv h6.probed)"  "true"
+h6_wr="$(scene_kv h6.file_writable)"
+if [ "$h6_wr" = "yes" ]; then
+  ok "H6 文件确实写保护" "touch 失败（写不进去）" "写不进去"
 else
-  soft "H6 未捕获到 warn" "warn_all=0（客户端不崩是主判据；文件 444 下写盘可能走 temp+rename 未失败）"
+  soft "H6 文件确实写保护" "touch 成功（uid=$(scene_kv h6.as_root) 可能是 root，444 拦不住）→ 本相只验到不崩"
+fi
+if [ "$(scene_kv h6.save_fail_warn)" -ge 1 ] 2>/dev/null; then
+  ok "H6 save 失败被捕获（mod 自己的 warn）" "$(scene_kv h6.save_fail_warn) 条「保存硬件判定配置失败」" ">=1"
+elif [ "$(scene_kv h6.warn_hw)" -ge 1 ] 2>/dev/null; then
+  ok "H6 有 yumoai-hardware.toml 的 warn" "$(scene_kv h6.warn_hw) 条：$(scene_kv h6.warn_hw_line)" ">=1"
+else
+  soft "H6 有 warn" "save_fail=$(scene_kv h6.save_fail_warn) warn_hw=$(scene_kv h6.warn_hw) warn_all=$(scene_kv h6.warn_all)"
 fi
 
 # =============================================================================
@@ -191,18 +205,21 @@ info "H7 reprobe.share（删档重探后 hardware 里的共享开关）" "$(scen
 before="$(scene_kv h7.autostart_before)"
 after="$(scene_kv h7.autostart_after)"
 info "H7 配置页到达（建世界/开页）" "world=$(scene_kv h7.world) config_open=$(scene_kv h7.config_open) layout_dump=$(scene_kv h7.layout_dump)"
-info "H7 ya-autostart rect" "$(scene_kv h7.rect_autostart)"
-info "H7 ya-save rect"      "$(scene_kv h7.rect_save)"
-info "H7 tap 响应 1/2" "tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp)"
+info "H7 渲染帧" "before=$(scene_kv h7.render_frames_before) after=$(scene_kv h7.render_frames_after)"
+info "H7 ya-autostart rect" "$(scene_kv h7.rect_autostart)  gui=$(scene_kv h7.gui_autostart_raw)"
+info "H7 ya-save rect"      "$(scene_kv h7.rect_save)  gui=$(scene_kv h7.gui_save_raw)"
+info "H7 uirects autostart/save" "$(scene_kv h7.uirects_autostart) | $(scene_kv h7.uirects_save)"
+info "H7 tap 路径与坐标" "via=$(scene_kv h7.tap_via) autostart=$(scene_kv h7.tap_autostart_xy) save=$(scene_kv h7.tap_save_xy)"
+info "H7 tap 响应 1/2" "tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp) uirects=$(scene_kv h7.uirects_resp)"
 info "H7 autostart 改前→改后" "$before -> $after"
 if [ "$before" = "true" ] && [ "$after" = "false" ]; then
   ok "H7 配置页翻转落盘 hardware" "true->false" "true->false"
 else
   # 点不动/没生效：如实记 SOFT，绝不当 PASS
-  if [ "$(scene_kv h7.layout_dump)" != "yes" ]; then
-    soft "H7 配置页翻转落盘 hardware" "布局 dump 没出来（rect 拿不到），未验；before=$before after=$after"
+  if [ "$(scene_kv h7.tap_via)" = "none" ] || [ -z "$(scene_kv h7.tap_via)" ]; then
+    soft "H7 配置页翻转落盘 hardware" "按钮矩形一个都没拿到（布局 dump 与 uirects 都没出），tap 未发 → 未验；before=$before after=$after"
   else
-    soft "H7 配置页翻转落盘 hardware" "tap 后值未翻（before=$before after=$after），可能 tap 没点中/事件没派发到 AUI"
+    soft "H7 配置页翻转落盘 hardware" "tap 已发（via=$(scene_kv h7.tap_via)，autostart=$(scene_kv h7.tap_autostart_xy)）但值未翻（before=$before after=$after），可能没点中或事件没派发到 AUI"
   fi
 fi
 

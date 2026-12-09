@@ -71,6 +71,12 @@ count_matches() {
 warn_lines()        { count_matches "$1" 'WARN|ERROR'; }
 config_warn_lines() { local m; m=$(grep -E 'WARN|ERROR' "$1" 2>/dev/null | grep -ciE 'config|hardware|toml|parse|night|纠正|保存|探测|加载|配置'); printf '%s' "${m:-0}"; }
 
+# 配置加载器/mod 自己就 yumoai-hardware.toml 发的 warn（按文件名精确匹配，别数满屏的 mixin/字体 warn）。
+# 实测两种形态各一次：
+#   语法错 + 可写 → `Failed to load config yumoai-hardware.toml: ...ParsingException... Attempting to recreate`
+#   合法但缺键/不可写 → `Configuration file .../yumoai-hardware.toml is not correct. Correcting`
+hw_warn_lines() { local m; m=$(grep -E 'WARN|ERROR' "$1" 2>/dev/null | grep -cF 'yumoai-hardware.toml'); printf '%s' "${m:-0}"; }
+
 # 客户端是否还活着（/api/health 里 client:true）
 client_alive_probe() {
   if vb_get /api/health 2>/dev/null | grep -q '"client":true'; then echo yes; else echo no; fi
@@ -261,6 +267,8 @@ if start_client; then
   kv h5.state_code   "$(state_code)"
   kv h5.warn_all     "$(warn_lines "$LOG")"
   kv h5.warn_config  "$(config_warn_lines "$LOG")"
+  kv h5.warn_hw      "$(hw_warn_lines "$LOG")"
+  kv h5.warn_hw_line "$(grep -E 'WARN|ERROR' "$LOG" | grep -F 'yumoai-hardware.toml' | head -1 | cut -c1-300)"
   # 文件是否被重写为合法内容（probed 能被解析出来）
   if hw_has probed; then
     kv h5.file_valid yes
@@ -268,6 +276,14 @@ if start_client; then
   else
     kv h5.file_valid no
   fi
+  # 重写后的文件必须六项齐全：只查 probed 会被 NeoForge 的「部分纠正」骗过去
+  # （实测跑出来 probed 有值，其余五项全丢）
+  kv h5.file_fields "$(toml_keys "$HW")"
+  hw_missing=""
+  for k in probed vramTotalMb source engineAutoStart shareEnabled shareMaxSlots; do
+    hw_has "$k" || hw_missing="$hw_missing $k"
+  done
+  kv h5.file_complete "$([ -z "$hw_missing" ] && echo yes || echo "no:$hw_missing")"
 else
   kv h5.start fail
 fi
@@ -280,17 +296,21 @@ mark h5.end
 # -----------------------------------------------------------------------------
 say "=== 阶段4：H6 文件不可写不崩 ==="
 stop_client
+# H6 要验的是「文件能读、内容合法、但写不进去」这条路径，所以内容必须让加载器
+# 一点都不想纠正（六项齐全、值对、无未知键）：这样它才会去走 mod 自己的 save()。
+# 若留 probed=false，NeoForge 先按「缺键」纠正一遍，accepted 就成 false，mod 的
+# 写盘根本不会发生，H6 就验成了另一件事。
 cat >"$HW" <<'TOML'
-# H6：合法内容但 probed=false，逼 mod 探测后尝试写盘；文件设只读
-probed = false
-vramTotalMb = 0
-source = ""
+# H6：合法且完整，加载器不想纠正；文件设只读，逼 mod 探测后的 save() 失败
+probed = true
+vramTotalMb = 8192
+source = "h6-test"
 engineAutoStart = true
 shareEnabled = false
 shareMaxSlots = 1
 TOML
 chmod 444 "$HW" 2>/dev/null || true
-say "已写合法 hardware 文件并 chmod 444"
+say "已写合法且完整的 hardware 文件并 chmod 444"
 
 begin_phase h6
 if start_client; then
@@ -299,7 +319,16 @@ if start_client; then
   kv h6.state_code   "$(state_code)"
   kv h6.warn_all     "$(warn_lines "$LOG")"
   kv h6.warn_config  "$(config_warn_lines "$LOG")"
+  kv h6.warn_hw      "$(hw_warn_lines "$LOG")"
+  kv h6.warn_hw_line "$(grep -E 'WARN|ERROR' "$LOG" | grep -F 'yumoai-hardware.toml' | head -1 | cut -c1-300)"
   kv h6.save_fail_warn "$(grep -acF '[yumoai-ai] 保存硬件判定配置失败' "$LOG" 2>/dev/null)"
+  # 没崩且没被改坏：值应原样（probed=true 时不重探，也不该有 set/share 动静）
+  kv h6.probed "$(hw_field probed)"
+  kv h6.autostart "$(hw_field engineAutoStart)"
+  kv h6.as_root "$(id -u 2>/dev/null || echo '?')"
+  # 写盘是不是「真失败」：capability 探测（能不能写）比「试写后失败」更能说明写保护生效
+  # 能不能写：touch 一个已存在的 444 文件失败就是真写不进去（EACCES）
+  if touch "$HW" 2>/dev/null; then kv h6.file_writable no; else kv h6.file_writable yes; fi
 else
   kv h6.start fail
 fi
@@ -347,14 +376,17 @@ if start_client; then
 
   # 轮询跑 /yumoai config，直到不再是 not_in_game（世界加载需要时间）
   say "跑 /yumoai config 开配置页"
-  cfg_ok no
+  cfg_ok=no                      # 必须先初始化：set -u 下未赋值直接炸，还会连累后面的读数
+  resp=""
   for ((i = 0; i < 40; i++)); do
     resp="$(vb_cmd '/yumoai config' 2>/dev/null || echo '')"
     case "$resp" in
       *not_in_game*) sleep 3 ;;
-      *) cfg_ok yes; kv h7.config_resp "$(printf '%s' "$resp" | head -c 160)"; break ;;
+      *'"exited":true'*) sleep 3 ;;          # 世界已建但指令表还没同步下来，下一轮再来
+      *) cfg_ok=yes; kv h7.config_resp "$(printf '%s' "$resp" | head -c 160)"; break ;;
     esac
   done
+  kv h7.config_resp_final "$(printf '%s' "$resp" | head -c 160)"
   kv h7.config_open "$cfg_ok"
   if grep -aqF '[yumoai-ai] 指令 /yumoai config 收到' "$LOG" 2>/dev/null; then
     kv h7.config_cmd_log yes
@@ -362,8 +394,21 @@ if start_client; then
     kv h7.config_cmd_log no
   fi
 
-  # 等布局 dump 行
-  if wait_log "$LOG" '[yumoai-ai] 布局(config)：' 30; then
+  # 等布局 dump 行。注意 dump 打在 YumoAiConfigScreen.render() 里（每 10 tick 一次），
+  # 只有配置页真的在画才会出；实测开页面后一度几乎没有新日志，所以先等渲染帧恢复。
+  say "等配置页开始绘制（dump 挂在 render 里）"
+  frames_before="$(grep -ac 'AUI Screen\] render' "$LOG" 2>/dev/null || echo 0)"
+  for ((i = 0; i < 30; i++)); do
+    frames_now="$(grep -ac 'AUI Screen\] render' "$LOG" 2>/dev/null || echo 0)"
+    grep -aqF '[yumoai-ai] 布局(config)：' "$LOG" 2>/dev/null && break
+    [ "$frames_now" -gt "$frames_before" ] && break
+    sleep 1
+  done
+  kv h7.render_frames_before "$frames_before"
+  kv h7.render_frames_after  "$(grep -ac 'AUI Screen\] render' "$LOG" 2>/dev/null || echo 0)"
+  # 多等几秒给 dump（10 tick 一跳）机会
+  wait_log "$LOG" '[yumoai-ai] 布局(config)：' 20 || true
+  if grep -aqF '[yumoai-ai] 布局(config)：' "$LOG" 2>/dev/null; then
     kv h7.layout_dump yes
     layout_line="$(grep -aF '[yumoai-ai] 布局(config)：' "$LOG" | tail -1)"
     kv h7.layout_line "$(printf '%s' "$layout_line" | head -c 400)"
@@ -372,8 +417,12 @@ if start_client; then
     sv="$(printf '%s' "$layout_line" | grep -oE 'ya-save\[[^]]*\]=\([^)]*\)-\([^)]*\) gui=\([-0-9]+,[-0-9]+\)' | tail -1)"
     kv h7.rect_autostart "${au:-未解析到}"
     kv h7.rect_save      "${sv:-未解析到}"
-    au_xy="$(printf '%s' "$au" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | tr -d 'gui=()' )"
-    sv_xy="$(printf '%s' "$sv" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | tr -d 'gui=()')"
+    # 只取 gui=(x,y) 里的数字：grep -oE 拿整段再用 sed 剥壳，别用 tr -d 'gui=()'
+    # （tr 会把坐标里的数字字符一起删掉，等于坐标全丢）
+    au_xy="$(printf '%s' "$au" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | sed -E 's/gui=\(//; s/\)//' | tail -1)"
+    sv_xy="$(printf '%s' "$sv" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | sed -E 's/gui=\(//; s/\)//' | tail -1)"
+    kv h7.gui_autostart_raw "${au_xy:-未解析到}"
+    kv h7.gui_save_raw "${sv_xy:-未解析到}"
     if [ -n "$au_xy" ] && [ -n "$sv_xy" ]; then
       ax="${au_xy%%,*}"; ay="${au_xy##*,}"
       sx="${sv_xy%%,*}"; sy="${sv_xy##*,}"
@@ -391,10 +440,49 @@ if start_client; then
     else
       kv h7.tap "未解析到坐标，跳过 tap"
       kv h7.autostart_after "$(hw_field engineAutoStart)"
+      kv h7.tap_via layout
     fi
   else
     kv h7.layout_dump no
     kv h7.autostart_after "$(hw_field engineAutoStart)"
+    # 兜底：用 uirects（同一套 GUI 口径）再敲一次门，能拿到按钮矩形就照样点
+    say "布局 dump 没出来，改试 /yumoai uirects 拿按钮矩形"
+    env_flag="$VB_RUN_DIR/yumoai-debug-uirects.on"
+    touch "$env_flag" 2>/dev/null || true
+    uri_resp="$(vb_cmd '/yumoai uirects' 2>/dev/null || echo '')"
+    kv h7.uirects_resp "$(printf '%s' "$uri_resp" | head -c 160)"
+    sleep 2
+    ua="$(grep -aF 'uirects btn' "$LOG" 2>/dev/null | grep -aF 'id=ya-autostart' | tail -1)"
+    us="$(grep -aF 'uirects btn' "$LOG" 2>/dev/null | grep -aF 'id=ya-save' | tail -1)"
+    kv h7.uirects_autostart "$(printf '%s' "$ua" | head -c 200)"
+    kv h7.uirects_save "$(printf '%s' "$us" | head -c 200)"
+    rm -f "$env_flag" 2>/dev/null || true
+    uax="$(printf '%s' "$ua" | sed -nE 's/.* x=([0-9.-]+) .*/\1/p')"
+    uay="$(printf '%s' "$ua" | sed -nE 's/.* y=([0-9.-]+) .*/\1/p')"
+    uaw="$(printf '%s' "$ua" | sed -nE 's/.* w=([0-9.-]+) .*/\1/p')"
+    uah="$(printf '%s' "$ua" | sed -nE 's/.* h=([0-9.-]+) .*/\1/p')"
+    if [ -n "$uax" ] && [ -n "$uaw" ]; then
+      ax=$(( ${uax%.*} + ${uaw%.*} / 2 )); ay=$(( ${uay%.*} + ${uah%.*} / 2 ))
+      kv h7.tap_autostart_xy "$ax,$ay"
+      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'"}' 2>/dev/null || echo '')"
+      kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
+      sleep 1
+      usx="$(printf '%s' "$us" | sed -nE 's/.* x=([0-9.-]+) .*/\1/p')"
+      usy="$(printf '%s' "$us" | sed -nE 's/.* y=([0-9.-]+) .*/\1/p')"
+      usw="$(printf '%s' "$us" | sed -nE 's/.* w=([0-9.-]+) .*/\1/p')"
+      ush="$(printf '%s' "$us" | sed -nE 's/.* h=([0-9.-]+) .*/\1/p')"
+      if [ -n "$usx" ] && [ -n "$usw" ]; then
+        sx=$(( ${usx%.*} + ${usw%.*} / 2 )); sy=$(( ${usy%.*} + ${ush%.*} / 2 ))
+        kv h7.tap_save_xy "$sx,$sy"
+        tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'"}' 2>/dev/null || echo '')"
+        kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
+      fi
+      sleep 2
+      kv h7.autostart_after "$(hw_field engineAutoStart)"
+      kv h7.tap_via uirects
+    else
+      kv h7.tap_via none
+    fi
   fi
 else
   kv h7.start fail
