@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="utf-8">
-    <title>Yumo AI 对话 —— 静态预览（G-AICORE-53~56）</title>
+    <title>Yumo AI 对话 —— 静态预览（G-AICORE-53~60）</title>
     <!--
       给浏览器看的静态预览，不是游戏里的页面（真机页面是 chat-screen.html，由 ApricityUI 加载）。
       这个文件做三件事：
@@ -12,6 +12,11 @@
         3) 消息区 HTML 与 ChatLogHtml#build 输出逐字同构：行容器 ya-row ya-self / ya-other、
            气泡 ya-bubble、图片气泡 ya-photo-bubble + img.ya-photo + ya-photo-caption、
            居中时间行 ya-time。对话内容是手编的示例。
+      照片的 <img style="width:..;height:.."> 就是 Java 侧按「原图比例 + 可用空间」算出来的内联尺寸
+      （G-AICORE-57~59），这里手写变成同一组数：这个面板 360×600，消息区内容 336×500，
+      所以图片可用空间 = 68% × 336 = 228 宽、60% × 500 = 300 高；
+      854×480 的示例图按 0.267 缩放 → 228×128（比例 1.78 不变），
+      小图那条按「原图本身是 160×90」写 160×90 —— 小图不放大，气泡宽度就跟着图片收。
       抽屉里那条内联脚本只做一件事：把消息区滚到最底 —— 真机上 YumoAiUi 每帧也是这么做的，
       不滚的话看到的是最老的消息，跟玩家实际见到的不一样。
     -->
@@ -31,9 +36,9 @@
             <div class="ya-row ya-other"><div class="ya-bubble">光照够，但离水太近，下雨容易积水。建议先沿河岸清一条排水沟，再种<strong>小麦</strong>和胡萝卜；南边那块空地围一圈栅栏，可以放两头牛。</div></div>
             <div class="ya-row ya-self"><div class="ya-bubble">行，我先去挖沟</div></div>
             <div class="ya-time">10:15</div>
-            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败"><div class="ya-photo-caption">按你说的挖好了，这样行吗？</div></div></div>
+            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败" style="width:228px;height:128px"><div class="ya-photo-caption">按你说的挖好了，这样行吗？</div></div></div>
             <div class="ya-row ya-other"><div class="ya-bubble">可以。沟底再压低一格，水就顺着流到河边，不会倒灌进田里。</div></div>
-            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败"></div></div>
+            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败" style="width:160px;height:90px"></div></div>
             <div class="ya-row ya-other"><div class="ya-bubble">这张也看到了，牛圈的位置没问题。</div></div>
         </div>
         <div id="ya-status" class="ya-status">按 Enter 发送，Esc 关闭</div>

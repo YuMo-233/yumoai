@@ -51,6 +51,18 @@ public final class ChatLogHtml {
     private static final DateTimeFormatter TIME_FORMAT =
             DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
 
+    /**
+     * 照片宽度上限占「气泡可用宽」的比例。
+     *
+     * <p>和 {@code chat.css} 里 {@code #ya-log .ya-bubble} 的 {@code max-width: 68%} 是同一个数：
+     * 气泡最宽就那么多，照片跟着气泡走才不会把气泡顶出去。两边必须一起改
+     * （G-AICORE-60 读 CSS 对账）。</p>
+     */
+    public static final double BUBBLE_WIDTH_RATIO = 0.68;
+
+    /** 照片高度上限占「日志区可视高度」的比例：一张竖照片再高就把历史挤出视野了。 */
+    public static final double LOG_HEIGHT_RATIO = 0.60;
+
     private ChatLogHtml() {
     }
 
@@ -82,6 +94,27 @@ public final class ChatLogHtml {
                                String liveText,
                                List<ToolCallLog.Entry> tools,
                                String emptyHint) {
+        return build(snapshot, pendingUser, pendingImage, errorText, liveText, tools, emptyHint,
+                PhotoSizing.NONE);
+    }
+
+    /**
+     * 整块消息区 HTML，照片带上显式尺寸。
+     *
+     * <p>尺寸按 {@code photos} 算好写进 {@code <img style="width:..;height:..">}：
+     * AUI 1.3.2 不按固有比例解 {@code height:auto}，靠 CSS 只会画出一条扁条（G-AICORE-57）。
+     * {@code photos} 量不到可用空间时（面板刚开、还没排版）退回不带尺寸的 {@code <img>}，
+     * 下一轮量到了指纹会变、自然重画。</p>
+     */
+    public static String build(List<YumoAiHistory.Entry> snapshot,
+                               String pendingUser,
+                               String pendingImage,
+                               String errorText,
+                               String liveText,
+                               List<ToolCallLog.Entry> tools,
+                               String emptyHint,
+                               PhotoSizing photos) {
+        PhotoSizing sizing = photos == null ? PhotoSizing.NONE : photos;
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
         List<ToolCallLog.Entry> records = tools == null ? List.of() : tools;
         int size = history.size();
@@ -101,7 +134,7 @@ public final class ChatLogHtml {
                 sb.append("<div class=\"ya-time\">").append(formatTime(e.timeMillis)).append("</div>");
             }
             if (e.user) {
-                appendUserBubbleHtml(sb, e.text, e.imagePath);
+                appendUserBubbleHtml(sb, e.text, e.imagePath, sizing);
             } else {
                 appendBubbleHtml(sb, "ya-other", e.text);
             }
@@ -112,7 +145,7 @@ public final class ChatLogHtml {
             }
         }
         if (pendingUser != null || pendingImage != null) {
-            appendUserBubbleHtml(sb, pendingUser, pendingImage);
+            appendUserBubbleHtml(sb, pendingUser, pendingImage, sizing);
         }
         for (ToolCallLog.Entry record : tail) {
             sb.append(record.html());
@@ -153,6 +186,21 @@ public final class ChatLogHtml {
                              String pendingImage,
                              String errorText,
                              ToolCallLog log) {
+        return key(snapshot, pendingUser, pendingImage, errorText, log, PhotoSizing.NONE);
+    }
+
+    /**
+     * 消息区的内容指纹（带照片可用空间）。
+     *
+     * <p>照片尺寸是由可用空间算出来的，面板换形态、窗口缩放都会让它变；
+     * {@code photos.key()} 不进指纹的话，空间变了 DOM 不重建，照片就停在旧尺寸上。</p>
+     */
+    public static String key(List<YumoAiHistory.Entry> snapshot,
+                             String pendingUser,
+                             String pendingImage,
+                             String errorText,
+                             ToolCallLog log,
+                             PhotoSizing photos) {
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
         StringBuilder images = new StringBuilder();
         for (YumoAiHistory.Entry e : history) {
@@ -165,7 +213,8 @@ public final class ChatLogHtml {
                 + "\u0001" + (pendingImage == null ? "" : pendingImage)
                 + "\u0001" + images
                 + "\u0001" + errorText
-                + "\u0001" + (log == null ? "" : log.fingerprint());
+                + "\u0001" + (log == null ? "" : log.fingerprint())
+                + "\u0001" + (photos == null ? "" : photos.key());
     }
 
     /**
@@ -204,17 +253,27 @@ public final class ChatLogHtml {
      *
      * <p>有图就先画图再画字（图在上、字在下）：caption 为空只输出 {@code <img>}，
      * 不生成空文字节点（G-AICORE-48）；图加载不出来时有 alt 文案和边框占位，不会留一片空白。</p>
+     *
+     * <p>图片盒尺寸按原图比例算好写成内联 {@code width/height}（G-AICORE-57）：
+     * AUI 1.3.2 不会替 {@code height:auto} 解固有比例，只靠 CSS 会画成扁条。
+     * 读不到原图尺寸时就不写——宁可尺寸由样式表兜，也不编一个比例。</p>
      */
-    private static void appendUserBubbleHtml(StringBuilder sb, String text, String imagePath) {
+    private static void appendUserBubbleHtml(StringBuilder sb, String text, String imagePath,
+                                             PhotoSizing photos) {
         if (imagePath == null || imagePath.isBlank()) {
             appendBubbleHtml(sb, "ya-self", text);
             return;
         }
+        PhotoSizing.Box box = photos == null ? null : photos.box(imagePath);
         sb.append("<div class=\"ya-row ya-self\">")
                 .append("<div class=\"ya-bubble ya-photo-bubble\">")
                 .append("<img class=\"ya-photo\" src=\"")
                 .append(YumoAiInlineHtml.toHtml(imagePath))
-                .append("\" alt=\"照片加载失败\">");
+                .append("\" alt=\"照片加载失败\"");
+        if (box != null) {
+            sb.append(" style=\"").append(box.inlineStyle()).append('"');
+        }
+        sb.append('>');
         String caption = text == null ? "" : text;
         if (!caption.isEmpty()) {
             sb.append("<div class=\"ya-photo-caption\">")
