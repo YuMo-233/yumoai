@@ -246,6 +246,34 @@ else
 fi
 say ""
 
+# ---------------------------------------------------------------- 8. 输入条焦点态
+say "---- 断言 7：输入条焦点圈（uifocus，G-AICORE-67）----"
+# 绿框是 Ore 主题 `.ore-theme .form-input:focus`（ore.css:462-467）画在输入框自己身上的 2px 直角
+# outline。改法是输入框 outline:none + 焦点圈改画在有 16px 圆角的胶囊 .ya-input-row:focus-within 上。
+# 这几条判的是**运行时算出来的样式**（Box.Outline / Box.SideBorder / Box.getCalculatedRadii），
+# 不是 CSS 文本：伪类到底命中没有、圈有没有跟着圆角，只有探针读得到。
+FLINE="$(printf '%s' "$BLOCK" | grep -a 'uifocus doc=yumoai/ai/chat-screen.html' | tail -1)"
+gtf() { if awk -v a="$2" -v b="$3" 'BEGIN{exit !(a+0 > b+0)}'; then ok "$1" "$2" "> $3"; else bad "$1" "${2:-（空）}" "> $3"; fi; }
+if [ -z "$FLINE" ]; then
+    bad "焦点探针在场" "最后一次 uirects 里没有 uifocus 行" "uifocus doc=yumoai/ai/chat-screen.html"
+else
+    say "    探针原文：$FLINE"
+    ffield() {
+        printf '%s' "$FLINE" | grep -oE "[ ]$1=[^ ]+" | head -1 | cut -d= -f2-
+    }
+    # 取样前提：拍图那一刻焦点就在输入框上（不然量到的是失焦态，红得有道理）。
+    eq "取样时焦点在输入框上" "$(ffield focused)" "ya-input"
+    # 主题的直角绿框：宽度必须是 0。
+    eq "输入框自己不画 outline（主题直角绿框已关）" "$(ffield inputOutlineW)" "0.0"
+    # 新焦点圈：宽度 > 0 才说明 :focus-within 真的命中了；颜色是强调色 #5aa9ff（ARGB #FF5AA9FF）。
+    gtf "胶囊上的焦点圈有宽度（:focus-within 命中）" "$(ffield rowOutlineW)" 0
+    eq "焦点圈颜色是我们的强调色" "$(ffield rowOutlineColor)" "#FF5AA9FF"
+    eq "焦点圈不偏移（贴着胶囊外缘）" "$(ffield rowOutlineOffset)" "0.0"
+    # 圈画在胶囊上、胶囊 16px 圆角：矩形圆角读出来必须 ≥15，直角（0）说明圈还是方的。
+    gtf "焦点圈跟着胶囊圆角（左上半径 ≥ 15）" "$(ffield rowRadius | cut -d, -f1)" 15
+fi
+say ""
+
 # ---------------------------------------------------------------- 软判据（只记录）
 say "---- 软判据（只记录，不改 verdict）----"
 STATS="${VB_OUT_DIR}/png-stats.txt"

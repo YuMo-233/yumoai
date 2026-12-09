@@ -245,7 +245,13 @@ body.ya-screen {
     color: var(--ya-bubble-ink);
     background: var(--ya-bubble-other);
     font-size: var(--ya-font);
-    line-height: 1.35;
+    /* 行高必须是整数 px，不能写 1.35 这种倍数：AUI 1.3.2 的行数是
+       floor(内容高 / 行高)，9px × 1.35 = 12.15px，折成 2 行时内容高正好
+       24.3，24.3 / 12.15 在浮点里是 1.9999999999999998，floor 成 1 —— 最后
+       一行根本画不出来，气泡看着还有空高却没字。整数 12px 让每行都是精确
+       值（2 行 = 24，24 / 12 = 2.0），行数不会被截。改这个值要同步 G-AICORE-65
+       那条断言（行高必须是整数 px）。 */
+    line-height: 12px;
     white-space: normal;
     word-break: break-all;
     overflow-wrap: break-word;
@@ -488,6 +494,22 @@ body.ya-screen {
     /* 主题给 .form-input 垫了 `inset 0 5px #242425`（深色输入框顶部的凹槽），
        在这层胶囊里会变成一条横贯的黑杠，必须一并去掉。 */
     box-shadow: none;
+    /* 主题 `.ore-theme .form-input:focus`（ore.css:462-467）在获得焦点时给输入框自己画一圈
+       2px 直角 outline（--green #3c8527）。这个输入框是无边框、无圆角的透明层，那圈框既不
+       贴我们的胶囊、颜色也不在我们的调色板里。id 选择器权重 (1,0,0) 压过主题的 (0,3,0)，
+       这里无条件关掉；焦点表达交给下面胶囊上的 outline。 */
+    outline: none;
+}
+
+/* 输入条的焦点态：圈画在胶囊 .ya-input-row 上，而不是输入框自己身上。
+   AUI 的 outline 走边框那套圆角带绘制（Rect.drawOutline 把边框盒外扩后按同带宽画一圈），
+   胶囊有 16px 圆角，所以这圈跟着圆角走；offset 0 让它贴着胶囊外缘，不占布局。
+   伪类用 :focus-within —— AUI 1.3.2 的 Selector 支持它，Element.setFocus 会给每个祖先
+   请求 focus-within 重算，焦点一进 input 胶囊就亮、一失焦就灭，不用 Java 再挂 class。 */
+.ya-screen .ya-input-row:focus-within {
+    border-color: var(--ya-accent);
+    outline: 2px solid var(--ya-accent);
+    outline-offset: 0;
 }
 
 #ya-send {

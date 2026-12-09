@@ -146,8 +146,55 @@ final class YumoAiUiProbe {
             if (doc != null && !doc.isDisposed()) {
                 emitChatStack(doc, YumoAiUi.SCREEN_PATH);
                 emitChatBubbleCounts(doc, YumoAiUi.SCREEN_PATH);
+                emitChatFocus(doc, YumoAiUi.SCREEN_PATH);
             }
         }
+    }
+
+    /**
+     * 输入条焦点态的实测读数（Item 187 绿框取证，G-AICORE-67）。
+     *
+     * <p>为什么要在探针里读：主题 {@code .ore-theme .form-input:focus}（ore.css:462-467）会给
+     * 输入框自己画一圈 2px 直角 outline；我们在 chat.css 里改成「输入框 outline:none + 焦点圈画在
+     * 胶囊 .ya-input-row:focus-within 上」。改完到底生不生效、圈是不是真的跟着 16px 圆角走，
+     * 只有读运行时算出来的样式才算数——CSS 文本断言证明不了伪类命中，也证明不了 outline 的半径。</p>
+     *
+     * <p>数值全部取自 AUI 自己的绘制口径：{@code Box.outline}（Rect.drawOutline 就是按它画的）、
+     * {@code Box.getBorderTopSide()}（边框色）与 {@code Box.getCalculatedRadii}（圆角，[左上H,左上V,
+     * 右上H,右上V,右下H,右下V,左下H,左下V]）。{@code focused} 是文档当前焦点元素 id，
+     * 门禁靠它确认「这次读数是在输入框真的获得焦点时取的」，没焦点时红得有道理。</p>
+     */
+    private static void emitChatFocus(Document doc, String path) {
+        Element input = doc.querySelector("#ya-input");
+        Element row = doc.querySelector(".ya-input-row");
+        if (input == null || row == null) {
+            YumoAiMod.LOGGER.info(PREFIX + " uifocus doc=" + path + " state=incomplete");
+            return;
+        }
+        Element focused = doc.getFocusedElement();
+        String focusedId = focused == null ? "none"
+                : (focused.id == null || focused.id.isEmpty() ? focused.tagName : focused.id);
+        Box.Outline inputOutline = Box.of(input).outline;
+        Box rowBox = Box.of(row);
+        Box.Outline rowOutline = rowBox.outline;
+        Box.SideBorder rowBorder = rowBox.getBorderTopSide();
+        Element.DOMRect rowRect = row.getBoundingClientRect();
+        float[] radii = rowRect == null ? new float[8]
+                : rowBox.getCalculatedRadii((float) rowRect.width, (float) rowRect.height);
+
+        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                "%s uifocus doc=%s focused=%s "
+                        + "inputOutlineW=%.1f inputOutlineColor=%s "
+                        + "rowOutlineW=%.1f rowOutlineColor=%s rowOutlineOffset=%.1f "
+                        + "rowBorderW=%.1f rowBorderColor=%s "
+                        + "rowRadius=%.1f,%.1f,%.1f,%.1f rowRect=%s",
+                PREFIX, path, focusedId,
+                inputOutline.width(), inputOutline.isVisible() ? hex(inputOutline.color()) : "none",
+                rowOutline.width(), rowOutline.isVisible() ? hex(rowOutline.color()) : "none",
+                rowOutline.offset(),
+                rowBorder.size(), rowBorder.color().toHexString(),
+                radii[0], radii[2], radii[4], radii[6],
+                rectText(row)));
     }
 
     /**
@@ -221,6 +268,7 @@ final class YumoAiUiProbe {
             }
         }
         boolean toolTextInside = true;
+        boolean toolNoClip = true;
         for (Element block : tools) {
             for (String sel : List.of(".ya-tool-label", ".ya-tool-result")) {
                 List<Element> parts = block.querySelectorAll(sel);
@@ -229,6 +277,9 @@ final class YumoAiUiProbe {
                     if (fit != null && fit.overhang() > 0.5d) {
                         toolTextInside = false;
                     }
+                    if (fit != null && fit.clipped()) {
+                        toolNoClip = false;
+                    }
                 }
             }
         }
@@ -236,14 +287,19 @@ final class YumoAiUiProbe {
         YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
                 "%s uibubbles doc=%s rows=%d self=%d other=%d bubbles=%d tools=%d "
                         + "playerBubble=%s aiBubble=%s toolBlock=%s insideLog=%b toolInside=%b "
-                        + "textInside=%b noClip=%b toolTextInside=%b worstText=%s",
+                        + "textInside=%b noClip=%b toolTextInside=%b toolNoClip=%b worstText=%s",
                 PREFIX, path, rows.size(), selfRows.size(), otherRows.size(), bubbles.size(), tools.size(),
                 rectText(playerBubble), rectText(aiBubble), rectText(toolBlock), insideLog, toolInside,
-                textInside, noClip, toolTextInside, worst));
+                textInside, noClip, toolTextInside, toolNoClip, worst));
     }
 
     /** 一个元素里文字折行后的实测结果：最宽一行超出内容框多少、行数有没有被高度截掉。 */
     private record TextFit(double overhang, boolean clipped, int wrappedLines, int visibleLines) {
+    }
+
+    /** ARGB 整数读成 {@code #AARRGGBB}（{@code Box.Outline.color()} / {@code SideBorder.color()} 的原始值）。 */
+    private static String hex(int argb) {
+        return String.format(Locale.ROOT, "#%08X", argb);
     }
 
     /**

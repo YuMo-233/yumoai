@@ -298,7 +298,11 @@ class ChatWechatLayoutTest {
         assertTrue(bubble.contains("padding: 7px 9px"), "气泡内边距 7px 9px：" + bubble);
         assertTrue(bubble.contains("border-radius: var(--ya-bubble-radius)"), "气泡圆角走 token：" + bubble);
         assertTrue(bubble.contains("border: 1px solid var(--ya-bubble-other-edge)"), "气泡要有 1px 亮边：" + bubble);
-        assertTrue(bubble.contains("line-height: 1.35"), "气泡行高 1.35：" + bubble);
+        // 行高必须是无单位倍数以外的东西也不能是小数：AUI 按 floor(内容高 / 行高) 截行数，
+        // 9px × 1.35 = 12.15 会让 2 行的 24.3 除出 1.9999…，最后一行被 floor 掉。
+        assertTrue(Pattern.compile("line-height:\\s*\\d+px").matcher(bubble).find(),
+                "气泡行高必须写成整数 px（AUI 截行数用 floor，小数行高会少画最后一行）：" + bubble);
+        assertFalse(bubble.contains("line-height: 1.35"), "不许用 1.35 这种倍数行高：" + bubble);
         assertTrue(bubble.contains("font-size: var(--ya-font)"), "字号走 token（AUI 里写死 px 会被小屏适配绕开）：" + bubble);
         assertTrue(bubble.contains("white-space: normal"), "长中文要换行（normal 才是 AUI 的折行开关）：" + bubble);
         assertTrue(bubble.contains("word-break: break-all"), "长中文要能任意处断开：" + bubble);

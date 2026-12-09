@@ -303,6 +303,36 @@ class BubbleWrapTest {
         assertEquals(232, Integer.parseInt(m.group(1)), "caption 宽度 = 图片宽度");
     }
 
+    // --------------------------------------------------------------- 行高（截行数）
+
+    @Test
+    @DisplayName("G65：气泡行高是整数 px，AUI 按 floor(内容高/行高) 截行时不会少画一行")
+    void lineHeightIsIntegralSoNoLineIsDropped() {
+        String bubble = blockAfter(readUnchecked(), "#ya-log .ya-bubble {");
+        assertNotNull(bubble, "chat.css 里要有 #ya-log .ya-bubble");
+        Matcher m = Pattern.compile("line-height:\\s*(\\d+(?:\\.\\d+)?)(px)?").matcher(bubble);
+        assertTrue(m.find(), "气泡块里要有 line-height：" + bubble);
+        assertEquals("px", m.group(2), "行高要写 px（无单位会被 AUI 当成字号倍数，乘出小数）：" + bubble);
+        double lineHeight = Double.parseDouble(m.group(1));
+
+        // AUI 的 Element.resolveRenderedLines：heightLineCount = floor(内容高 / lineHeight)。
+        // 内容高 = 行数 × 行高（padding 上下各 7px、边框上下各 1px 在 innerSize 里已经减掉）。
+        // 行高不是整数、或者整数乘出来的高再除回去带浮点尾巴，floor 就会把最后一行吃掉。
+        for (int lines = 1; lines <= 6; lines++) {
+            double contentHeight = lines * lineHeight;
+            int visible = (int) Math.floor(contentHeight / lineHeight);
+            assertEquals(lines, visible,
+                    lines + " 行的气泡要能画出 " + lines + " 行（行高 " + lineHeight + "px）");
+        }
+
+        // 反例守门：1.35 这种倍数在 9px 字号下是 12.15px。真机上气泡高 = 行数×行高 + 上下内边距 14
+        // + 上下边框 2，再减回 16 才拿到内容高，这一来一回会带浮点尾巴：2 行算出 24.299999999999997，
+        // 除回去是 1.9999999999999998，floor 成 1 —— 第二行整行画不出来，这就是要防的坑。
+        double bad = 9 * 1.35;
+        double badContent = (2 * bad + 7 * 2 + 1 * 2) - 7 * 2 - 1 * 2;
+        assertEquals(1, (int) Math.floor(badContent / bad), "12.15px 行高下 2 行只剩 1 行，是本用例的反例基线");
+    }
+
     // --------------------------------------------------------------- 指纹
 
     @Test
