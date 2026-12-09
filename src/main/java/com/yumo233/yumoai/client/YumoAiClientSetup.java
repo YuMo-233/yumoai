@@ -1,6 +1,7 @@
 package com.yumo233.yumoai.client;
 
 import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.command.YumoAiCommands;
 import com.yumo233.yumoai.command.YumoAiKeys;
 import com.yumo233.yumoai.config.YumoAiConfig;
@@ -12,6 +13,7 @@ import com.yumo233.yumoai.core.YumoAiTools;
 import com.yumo233.yumoai.ui.YumoAiConfigScreen;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.config.ModConfig;
@@ -19,7 +21,11 @@ import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.RenderGuiLayerEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.ModConfigSpec;
 import net.neoforged.neoforge.common.NeoForge;
@@ -82,6 +88,17 @@ public final class YumoAiClientSetup {
         NeoForge.EVENT_BUS.addListener(YumoAiClientSetup::onLoggingIn);
         NeoForge.EVENT_BUS.addListener(YumoAiClientSetup::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(YumoAiCommands::register);
+
+        // ---- 拍照模式（yumoai 自带的默认能力，任何装了本模组的玩法模组都能用）----
+        // 界面上的「拍照」按钮 → 关面板 → 取景框 → 左键拍 → 回面板 → 发图，
+        // 全部在 PhotoModeClient 里，玩法模组不用自己写界面。
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
+                (InputEvent.MouseButton.Pre event) -> PhotoModeClient.onMouseButton(event));
+        NeoForge.EVENT_BUS.addListener((InputEvent.Key event) -> PhotoModeClient.onKeyInput(event));
+        NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
+                (ScreenEvent.Opening event) -> PhotoModeClient.onScreenOpening(event));
+        NeoForge.EVENT_BUS.addListener((RenderGuiLayerEvent.Post event) -> PhotoModeClient.onGuiLayer(event));
+        NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> PhotoModeClient.onRenderFrame(event));
 
         // ---- 退出游戏时把 llama-server 收掉 ----
         // NeoForge 21.1 没有可靠的「游戏退出」事件能覆盖崩溃/强退，
@@ -178,6 +195,7 @@ public final class YumoAiClientSetup {
         YumoAiKeys.handleTick();
         YumoAiUi.onClientTick(event);
         ScaffoldInputBridge.tick();
+        PhotoModeClient.onClientTick(event);
     }
 
     private static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -185,6 +203,8 @@ public final class YumoAiClientSetup {
     }
 
     private static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        // 取景状态挂在客户端上，换世界必须清干净：否则 HUD 会一直保持被藏起来的样子
+        PhotoModeClient.reset();
         YumoAiUi.onLoggingOut(event);
     }
 }

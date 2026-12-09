@@ -9,6 +9,8 @@ import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiScreenshot;
 import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.YumoAiTools;
+import com.yumo233.yumoai.core.VisionCapability;
+import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.plan.PlanListener;
 import com.yumo233.yumoai.tool.AiTool;
@@ -241,10 +243,35 @@ public final class YumoAi {
     /**
      * 设置上下文注入钩子：每轮请求前被调用一次，返回值拼到系统提示词末尾。
      *
-     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。</p>
+     * <p>全局只有一个 {@code default} 来源，后设置的覆盖先设置的；传 {@code null} 取消。
+     * 想多个模组各注入各的，用 {@link #registerContextSource(ContextSource)}。</p>
      */
+    @Deprecated
     public static void setContextProvider(ContextProvider provider) {
         YumoAiSession.setContextProvider(provider);
+    }
+
+    /**
+     * 注册一个上下文来源：每轮请求前在后台线程问一次，返回的文本按注册顺序拼在系统提示词末尾。
+     *
+     * <p>同一 id 再注册就是覆盖（位置不变）；某个来源抛异常只记一行日志，不影响其他来源和这轮请求。
+     * 这是多来源注册，模组之间谁都不会盖掉谁，建议用这个而不是
+     * {@link #setContextProvider(ContextProvider)}。</p>
+     *
+     * @throws IllegalArgumentException id 为空或空白
+     */
+    public static void registerContextSource(ContextSource source) {
+        YumoAiSession.registerContextSource(source);
+    }
+
+    /** 注销一个上下文来源；没有这个 id 就什么都不做。 */
+    public static void unregisterContextSource(String id) {
+        YumoAiSession.unregisterContextSource(id);
+    }
+
+    /** 清掉所有上下文来源（含老接口注册的那个 default）。 */
+    public static void clearContextSources() {
+        YumoAiSession.clearContextSources();
     }
 
     // ================================================================== 工具调用
@@ -295,8 +322,13 @@ public final class YumoAi {
      * 照片写到面板目录下（{@code apricity/yumoai/ai/photos/}），重开面板、重建日志都还在；
      * 写盘失败时退化成纯文字气泡，不影响这次对话。</p>
      *
-     * <p>没配视觉投影文件（mmproj）时会立刻 {@link ChatCallbacks#onError(String)}，
-     * 不会把请求发出去。</p>
+     * <p><b>模型看不了图时降级，不拦人：</b>截图照常落盘、聊天栏照常显示照片气泡，
+     * 底部状态行给一句人话说明，请求本身照发 —— 只是消息体里不带图，
+     * 而是「拍了一张截图但当前模型看不了图」+ 玩家原话 + 本轮上下文。
+     * 历史里同样留着照片条目，换上有视觉的模型以后还能回看。</p>
+     *
+     * <p>引擎到底能不能看图由 {@link #canSeeImages()} 那边的判定说了算
+     * （问引擎 {@code /props}，缓存到下次重启）。</p>
      *
      * @param text         玩家自己写的话，可以为空（只显示照片）
      * @param png          {@link #captureScreenshotPng()} 的返回值
@@ -304,14 +336,22 @@ public final class YumoAi {
      * @param callbacks    回调；传 {@code null} 也可以
      */
     public static ChatHandle sendPhoto(String text, byte[] png, String extraContext, ChatCallbacks callbacks) {
+        return sendPhoto(text, png, extraContext, PhotoAim.none(), callbacks);
+    }
+
+    /**
+     * 同 {@link #sendPhoto(String, byte[], String, ChatCallbacks)}，额外带上这张照片拍的是哪儿。
+     *
+     * <p>坐标会进 {@link ChatTurn}，注册的 {@link ContextSource} 按它决定要不要描述那块地形。
+     * 默认聊天面板的拍照按钮走的是这一条；模组没有坐标就传 {@link PhotoAim#none()}。</p>
+     *
+     * @param aim 取景坐标，{@code null} 按「没打到地面」算
+     */
+    public static ChatHandle sendPhoto(String text, byte[] png, String extraContext, PhotoAim aim,
+                                       ChatCallbacks callbacks) {
         ChatCallbacks cb = callbacks == null ? new ChatCallbacks() { } : callbacks;
         if (!isClient()) {
             cb.onError("AI 对话只能在客户端用，服务端没有界面也没有引擎。");
-            return CancelledHandle.INSTANCE;
-        }
-        String guard = YumoAiClient.photoGuardMessage();
-        if (guard != null) {
-            cb.onError(guard);
             return CancelledHandle.INSTANCE;
         }
         if (png == null || png.length == 0) {
@@ -319,11 +359,51 @@ public final class YumoAi {
             return CancelledHandle.INSTANCE;
         }
         String userText = text == null ? "" : text.trim();
-        // 先把 PNG 落到面板目录下，聊天栏靠路径画 <img>；写盘失败返回空串，退化成文字气泡。
+        String mmproj = YumoAiConfig.engineMmproj();
+        if (mmproj != null && !mmproj.isBlank() && isReady()) {
+            // 引擎刚起来 / 刚换过节点时补问一次；问完之前按「看不了图」走降级，不误发图。
+            VisionCapability.ensureProbed(YumoAiRuntime.baseUrl(), YumoAiRuntime.nodeKey(), true);
+        }
+        boolean degraded = YumoAiClient.photoGuardMessage(mmproj) != null;
+        // 不管能不能看图，PNG 都先落到面板目录下：聊天栏靠路径画 <img>，降级了也照样显示。
         String imagePath = PhotoStore.save(YumoAiRuntime.gameDir(), png,
                 PhotoStore.referencedPaths(YumoAiSession.history().snapshot()));
         YumoAiUi.noteUserSent(userText, imagePath);
-        return YumoAiClient.sendPhoto(userText, png, extraContext, imagePath, wrapCallbacks(cb));
+        if (degraded) {
+            // 走状态行那条通道：不写历史、不写错误框，请求还在正常跑。
+            YumoAiUi.notePhotoDegraded(degradedNotice(imagePath));
+        }
+        return YumoAiClient.sendPhoto(userText, png, extraContext, imagePath, wrapCallbacks(cb),
+                aim == null ? PhotoAim.none() : aim);
+    }
+
+    /**
+     * 由客户端本帧画面拍一张 PNG，拍照流程内部用（截图前会先把取景框藏起来）。
+     *
+     * <p>和 {@link #captureScreenshotPng()} 是同一张图，只是差一个「别把取景框拍进去」的时机。</p>
+     */
+
+    /**
+     * 降级时给玩家的那句话：截图存没存下、第几张、模型那边收到了什么。
+     *
+     * @param imagePath 落盘路径；空串表示这张没存下（磁盘满了 / 没权限）
+     */
+    static String degradedNotice(String imagePath) {
+        boolean saved = imagePath != null && !imagePath.isBlank();
+        if (!saved) {
+            return "当前模型看不了图，截图也没存下，就把你说的这句话发过去了。";
+        }
+        return "当前模型看不了图，截图已存下（第 " + PhotoStore.savedCount()
+                + " 张）；已经把画面描述和你说的话一起发过去了。";
+    }
+
+    /**
+     * 当前引擎能不能看图 —— 给界面用（比如按钮上标个提示），<b>不是门禁</b>。
+     *
+     * <p>没就绪、没查到、模型确实没视觉，一律返回 {@code false}。可以在客户端线程直接调。</p>
+     */
+    public static boolean canSeeImages() {
+        return isReady() && VisionCapability.canSeeImages();
     }
 
     // ================================================================== 计划协议
@@ -371,10 +451,12 @@ public final class YumoAi {
      * <p>这段文本不进对话历史（{@link #historyTurns()} 不变），下一轮会重新取，
      * 所以可以放心每轮都塞最新的局势。钩子抛异常或返回空文本时这一段直接跳过，对话照常发。</p>
      *
-     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。注意这里有个同名老方法
-     * {@link #setContextProvider(ContextProvider)}，要取消时请写成
-     * {@code setContextProvider((java.util.function.Supplier<String>) null)} 以免歧义。</p>
+     * <p>这个 {@code default} 来源全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。
+     * 注意这里有个同名老方法 {@link #setContextProvider(ContextProvider)}，要取消时请写成
+     * {@code setContextProvider((java.util.function.Supplier<String>) null)} 以免歧义。
+     * 多个模组各注入各的，用 {@link #registerContextSource(ContextSource)}。</p>
      */
+    @Deprecated
     public static void setContextProvider(Supplier<String> provider) {
         YumoAiSession.setContextProvider(provider);
     }

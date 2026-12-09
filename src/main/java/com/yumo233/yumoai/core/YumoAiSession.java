@@ -1,15 +1,22 @@
 package com.yumo233.yumoai.core;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
+import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.ContextProvider;
+import com.yumo233.yumoai.ContextSource;
+import com.yumo233.yumoai.PhotoAim;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * 当前这一局对话的共享状态：历史、系统提示词、上下文钩子。
+ * 当前这一局对话的共享状态：历史、系统提示词、上下文来源。
  *
  * <p>整个模组只有一份会话（v1 的约定），默认界面和附属模组的
  * {@code YumoAi.chat(...)} 用的是同一份历史，所以「玩家在面板里聊的」
@@ -32,15 +39,20 @@ public final class YumoAiSession {
     /** 由 {@code YumoAi.setSystemPrompt} 覆盖；null 表示用默认值。 */
     private static volatile String systemPromptOverride;
 
+    /** 老接口 {@link ContextProvider} 的最近一次设置值，只给兼容 getter 用。 */
     private static volatile ContextProvider contextProvider;
 
-    /**
-     * 世界状态钩子：每轮请求前取一次，作为独立段落拼在系统提示词后面。
-     *
-     * <p>和 {@link #contextProvider} 分开存：老钩子的行为（直接拼在末尾、无标题）
-     * 一个字都不改，新钩子单独成段、带固定标题。</p>
-     */
+    /** 老接口 {@code setContextProvider(Supplier)} 的最近一次设置值，只给兼容 getter 用。 */
     private static volatile Supplier<String> worldContextProvider;
+
+    /** 老接口转成的来源 id：同名再设 = 覆盖，等价于原来的「后设置覆盖先设置」。 */
+    public static final String DEFAULT_SOURCE_ID = "default";
+
+    /** 注册顺序就是合并顺序；同 id 覆盖时保留原位（{@link LinkedHashMap#put} 的行为）。 */
+    private static final Map<String, ContextSource> SOURCES = new LinkedHashMap<>();
+
+    /** 上下文来源表的锁：注册/注销在客户端线程，取文本在请求线程。 */
+    private static final Object SOURCES_LOCK = new Object();
 
     /** 交计划时的写法规则（有计划接收方时拼在基础提示后面）。 */
     private static final String PLAN_SPOKEN_RULE =
@@ -53,6 +65,9 @@ public final class YumoAiSession {
 
     /** 世界状态段的标题行，玩法模组和玩家都能一眼看出这段不是历史。 */
     public static final String WORLD_CONTEXT_HEADER = "## 当前世界状态（每轮刷新，不是历史）";
+
+    /** 拍照轮的小节标题；普通对话轮一个字都不出现。 */
+    public static final String PHOTO_TURN_HEADER = "本轮是拍照轮，玩家刚拍了一张截图";
 
     /**
      * 会话代数。每次 {@link #clear()} 自增，用来把「清空之前发出的请求」
@@ -87,44 +102,169 @@ public final class YumoAiSession {
         return (p == null || p.isBlank()) ? DEFAULT_SYSTEM_PROMPT : p;
     }
 
-    /** 全局只有一个上下文钩子，后设置的覆盖先设置的；null 取消。 */
-    public static void setContextProvider(ContextProvider provider) {
-        contextProvider = provider;
+    /**
+     * 注册一个上下文来源；同一个 id 再注册会覆盖前一个（保持原来的合并位置）。
+     *
+     * @throws IllegalArgumentException id 为 {@code null} 或空白
+     */
+    public static void registerContextSource(ContextSource source) {
+        if (source == null) {
+            throw new IllegalArgumentException("上下文来源不能是 null");
+        }
+        String id = source.id();
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("上下文来源的 id 不能为空");
+        }
+        String key = id.trim();
+        synchronized (SOURCES_LOCK) {
+            SOURCES.put(key, source);
+        }
     }
 
+    /** 注销一个来源；没有这个 id 就什么都不做。 */
+    public static void unregisterContextSource(String id) {
+        if (id == null || id.isBlank()) {
+            return;
+        }
+        String key = id.trim();
+        synchronized (SOURCES_LOCK) {
+            ContextSource removed = SOURCES.remove(key);
+            if (removed != null && DEFAULT_SOURCE_ID.equals(key)) {
+                contextProvider = null;
+                worldContextProvider = null;
+            }
+        }
+    }
+
+    /** 清掉所有上下文来源（含老接口注册的 default）。 */
+    public static void clearContextSources() {
+        synchronized (SOURCES_LOCK) {
+            SOURCES.clear();
+            contextProvider = null;
+            worldContextProvider = null;
+        }
+    }
+
+    /** 当前注册表的一份只读快照，按注册顺序；拍照取坐标时用。 */
+    public static List<ContextSource> contextSources() {
+        synchronized (SOURCES_LOCK) {
+            return new ArrayList<>(SOURCES.values());
+        }
+    }
+
+    /**
+     * 按下快门那一刻问一遍来源：谁先给出坐标就用谁的。
+     *
+     * <p>yumoai 自己不做任何地形射线 —— 它不知道玩法模组怎么算地面；来源
+     * （例如沙盘）在自己的 {@link ContextSource#aimForPhoto()} 里算好交出来。
+     * 来源抛异常按「这轮不贡献」处理，不影响别的来源。</p>
+     *
+     * @return 第一个非 {@code null} 的坐标；没人给就是 {@code null}（调用方自己兜底）
+     */
+    public static PhotoAim aimFromSources() {
+        for (ContextSource source : contextSources()) {
+            try {
+                PhotoAim aim = source.aimForPhoto();
+                if (aim != null) {
+                    return aim;
+                }
+            } catch (Throwable t) {
+                LOGGER.warn("[yumoai-ai] 上下文来源 {} 取景坐标时抛异常，这次忽略：{}",
+                        sourceIdOf(source), t.toString());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 老接口：等价于注册 id 为 {@value #DEFAULT_SOURCE_ID} 的来源，文本原样拼在末尾、不带标题。
+     *
+     * @deprecated 用 {@link #registerContextSource(ContextSource)}，多个模组才不会互相覆盖。
+     */
+    @Deprecated
+    public static void setContextProvider(ContextProvider provider) {
+        contextProvider = provider;
+        if (provider == null) {
+            unregisterContextSource(DEFAULT_SOURCE_ID);
+            return;
+        }
+        registerContextSource(new ContextSource() {
+            @Override
+            public String id() {
+                return DEFAULT_SOURCE_ID;
+            }
+
+            @Override
+            public String textFor(ChatTurn turn) {
+                return provider.contextFor(turn.userMessage());
+            }
+        });
+    }
+
+    /** 老接口最近设置的那个 {@link ContextProvider}；不是它占着 default 就是 null。 */
+    @Deprecated
     public static ContextProvider contextProvider() {
         return contextProvider;
     }
 
     /**
-     * 世界状态钩子：每轮请求前在请求线程上调用一次，返回值单独成段拼进系统提示词。
+     * 老接口：等价于注册 id 为 {@value #DEFAULT_SOURCE_ID} 的来源，返回值带世界状态标题、忽略轮次类型。
      *
-     * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。
-     * 抛异常或返回空文本时这一段直接跳过，对话照常发。</p>
+     * <p>全局只有一个 default 来源，后设置的覆盖先设置的；传 {@code null} 取消。</p>
+     *
+     * @deprecated 用 {@link #registerContextSource(ContextSource)}。
      */
+    @Deprecated
     public static void setContextProvider(Supplier<String> provider) {
         worldContextProvider = provider;
+        if (provider == null) {
+            unregisterContextSource(DEFAULT_SOURCE_ID);
+            return;
+        }
+        registerContextSource(new ContextSource() {
+            @Override
+            public String id() {
+                return DEFAULT_SOURCE_ID;
+            }
+
+            @Override
+            public String textFor(ChatTurn turn) {
+                String text = provider.get();
+                if (text == null || text.isBlank()) {
+                    return null;
+                }
+                return WORLD_CONTEXT_HEADER + "\n" + text.trim();
+            }
+        });
     }
 
+    /** 老接口最近设置的那个世界状态 {@link Supplier}；不是它占着 default 就是 null。 */
+    @Deprecated
     public static Supplier<String> worldContextProvider() {
         return worldContextProvider;
     }
 
+    /** 普通对话轮：{@link #resolveSystemPrompt(ChatTurn)} 的简写。 */
+    public static String resolveSystemPrompt(String userMessage) {
+        return resolveSystemPrompt(ChatTurn.chat(userMessage));
+    }
+
     /**
-     * 组装这次请求实际要用的系统提示词：默认/自定义提示词 + 世界状态段 + 上下文钩子的返回值。
+     * 组装这次请求实际要用的系统提示词：基础提示词 + 计划规则 + 本轮类型说明 + 各来源文本。
      *
-     * <p>在请求线程上调用（不是客户端线程），两个钩子也都在这个线程执行。
-     * 什么都没挂时返回的就是 {@link #baseSystemPrompt()} 本身，和 1.1.1 逐位相同。</p>
+     * <p>在请求线程上调用（不是客户端线程），来源的 {@link ContextSource#textFor(ChatTurn)}
+     * 也都在这个线程执行。什么都没有时返回的就是 {@link #baseSystemPrompt()} 本身。</p>
      *
-     * @param userMessage 这一轮玩家发的话，原样转给 {@link ContextProvider#contextFor(String)}
+     * @param turn 这一轮的类型（普通对话 / 拍照轮）和玩家说的话
      * @return 拼好的系统提示词，永不为 null
      */
-    public static String resolveSystemPrompt(String userMessage) {
+    public static String resolveSystemPrompt(ChatTurn turn) {
+        ChatTurn t = turn == null ? ChatTurn.chat("") : turn;
         String base = baseSystemPrompt();
         String plan = planRuleText();
-        String world = worldContextText();
-        String legacy = legacyContextText(userMessage);
-        if (world == null && legacy == null && plan == null) {
+        String photo = photoTurnText(t);
+        List<String> extras = sourceTexts(t);
+        if (plan == null && photo == null && extras.isEmpty()) {
             return base;
         }
         StringBuilder sb = new StringBuilder(base.length() + 400);
@@ -132,11 +272,11 @@ public final class YumoAiSession {
         if (plan != null) {
             sb.append("\n\n").append(plan);
         }
-        if (world != null) {
-            sb.append("\n\n").append(WORLD_CONTEXT_HEADER).append('\n').append(world);
+        if (photo != null) {
+            sb.append("\n\n").append(photo);
         }
-        if (legacy != null) {
-            sb.append("\n\n").append(legacy);
+        for (String extra : extras) {
+            sb.append("\n\n").append(extra);
         }
         return sb.toString();
     }
@@ -151,41 +291,48 @@ public final class YumoAiSession {
         return YumoAiTools.planEnabled() ? PLAN_SPOKEN_RULE : null;
     }
 
-    /** 取世界状态文本；没挂、抛异常、空白都当没有。 */
-    private static String worldContextText() {
-        Supplier<String> provider = worldContextProvider;
-        if (provider == null) {
+    /** 拍照轮的小节；普通对话轮返回 null（这一句不能漏进普通对话）。 */
+    private static String photoTurnText(ChatTurn turn) {
+        if (!turn.isPhoto()) {
             return null;
         }
-        String text;
-        try {
-            text = provider.get();
-        } catch (Throwable t) {
-            LOGGER.warn("[yumoai-ai] 世界上下文钩子抛异常，这次忽略：{}", t.toString());
-            return null;
+        PhotoAim aim = turn.aim();
+        if (aim == null || !aim.hasPoint()) {
+            return PHOTO_TURN_HEADER + "，没打到地面";
         }
-        if (text == null || text.isBlank()) {
-            return null;
-        }
-        return text.trim();
+        return PHOTO_TURN_HEADER + "，取景是" + aim.text();
     }
 
-    /** 老钩子（{@link ContextProvider}）的返回值；没挂、抛异常、空白都当没有。 */
-    private static String legacyContextText(String userMessage) {
-        ContextProvider provider = contextProvider;
-        if (provider == null) {
-            return null;
+    /** 按注册顺序问一遍所有来源；抛异常/空白都当这轮没说话，不影响别人。 */
+    private static List<String> sourceTexts(ChatTurn turn) {
+        List<ContextSource> snapshot;
+        synchronized (SOURCES_LOCK) {
+            snapshot = new ArrayList<>(SOURCES.values());
         }
-        String extra;
+        List<String> texts = new ArrayList<>(snapshot.size());
+        for (ContextSource source : snapshot) {
+            String text;
+            try {
+                text = source.textFor(turn);
+            } catch (Throwable t) {
+                LOGGER.warn("[yumoai-ai] 上下文来源 {} 抛异常，这次忽略：{}", sourceIdOf(source), t.toString());
+                continue;
+            }
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            texts.add(text.trim());
+        }
+        return texts;
+    }
+
+    /** 日志里用的 id；连 id() 都抛异常也不能把整轮带崩。 */
+    private static String sourceIdOf(ContextSource source) {
         try {
-            extra = provider.contextFor(userMessage);
+            String id = source.id();
+            return id == null ? "?" : id;
         } catch (Throwable t) {
-            LOGGER.warn("[yumoai-ai] 上下文钩子抛异常，这次忽略：{}", t.toString());
-            return null;
+            return "?";
         }
-        if (extra == null || extra.isBlank()) {
-            return null;
-        }
-        return extra.trim();
     }
 }

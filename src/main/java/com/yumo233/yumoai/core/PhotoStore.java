@@ -44,6 +44,15 @@ public final class PhotoStore {
     }
 
     /**
+     * 这个进程到现在一共成功落盘几张（含已经被清理掉的）。
+     *
+     * <p>玩家提示里的「第 N 张」用它：说「你拍的第几张」比说「盘上还剩几张」自然。</p>
+     */
+    public static long savedCount() {
+        return SEQ.get();
+    }
+
+    /**
      * 写盘，返回相对 {@code yumoai/ai/} 的路径（形如 {@code photos/shot-1-123.png}），
      * 可以直接当 {@code <img src>} 用。
      *

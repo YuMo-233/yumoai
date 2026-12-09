@@ -529,6 +529,22 @@ body.ya-screen {
     box-shadow: none;
 }
 
+/* 「拍照」跟「发送」并排。底色用白的（点一下就走、不是主操作），
+   宽度让内容自己定：中文两个字在窄面板里绝不许折成两行，所以 nowrap 兜住。
+   不写 flex-shrink=0 的话，输入框 min-width:0 会把按钮压扁 —— 那就白写了。 */
+#ya-photo {
+    width: auto;
+    min-width: 0;
+    flex: 0 0 auto;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--ya-bubble-ink);
+    white-space: nowrap;
+    box-shadow: none;
+}
+
 /* ==================== 计划卡（摘要 + 节点链预览 + 状态） ==================== */
 
 /* 默认隐藏，Java 侧收到计划时把 inline display 改成 flex 才出现。

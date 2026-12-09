@@ -28,6 +28,7 @@ import com.yumo233.yumoai.core.PhotoStore;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.tool.ToolObserver;
 
 import net.minecraft.client.Minecraft;
@@ -388,6 +389,22 @@ public final class YumoAiUi {
         busy = false;
         statusText = "出错了，看下面那条红框。";
         logKey = "";
+        renderChatNow();
+    }
+
+    /**
+     * 拍照降级：模型看不了图，但请求照发 —— 只换状态行那句话，别的不动。
+     *
+     * <p>为什么不走 {@link #noteFailed}：那条会把照片气泡从「正在想」里摘掉、再弹一个红框，
+     * 看着像「发送失败」，可这轮其实正常在跑。状态行只改写底部那行小字
+     * （{@code statusText} 只用于界面渲染，不写历史、不进请求体），
+     * 聊天气泡、忙碌态、之后的 {@code onDelta / onDone} 全都不受影响。</p>
+     */
+    public static void notePhotoDegraded(String friendly) {
+        if (!busy) {
+            return;
+        }
+        statusText = friendly == null || friendly.isBlank() ? "当前模型看不了图，这次只发文字。" : friendly;
         renderChatNow();
     }
 
@@ -1030,6 +1047,30 @@ public final class YumoAiUi {
             close.addEventListener("click", e -> {
                 e.preventDefault();
                 closeChat();
+            });
+        }
+
+        // 拍照：把输入框里已经打好的字带走，关面板去取景（真正的切屏在下一个 tick 做，
+        // 见 PhotoModeClient.requestPhoto —— 现在还在 AUI 的点击派发里）。
+        // 清空输入框 + 压光标这套和 sendFromInput 一样，理由见那边。
+        Element photo = doc.getElementById("ya-photo");
+        if (photo != null) {
+            photo.addEventListener("click", e -> {
+                e.preventDefault();
+                if (busy) {
+                    setStatus(doc, "上一句还没答完，等它说完。");
+                    return;
+                }
+                Element field = doc.getElementById("ya-input");
+                String typed = field == null ? "" : field.getValue();
+                if (field != null) {
+                    field.setValue("");
+                    if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
+                        editable.setSelectionRange(0, 0, "none");
+                    }
+                }
+                draftInput = "";
+                PhotoModeClient.requestPhoto(typed);
             });
         }
 

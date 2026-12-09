@@ -41,9 +41,11 @@ final class YumoAiUiProbe {
     private static int autoCheckTicker;
     private static boolean autoEnabled;
 
-    /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、发送按钮、关闭按钮。 */
+    /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、拍照键、发送按钮、关闭按钮。 */
     private static final List<String> CHAT_SELECTORS = List.of(
             ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
+            // 拍照键：云端场景要点它的矩形中心，也顺带验证它没被压成两行。
+            "#ya-photo",
             // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
             "#ya-log .ya-tool",
             // 空历史引导语：G-TINY-06 要量它有没有被日志区的 overflow-x 裁掉（w ≤ 面板 w - 12）。

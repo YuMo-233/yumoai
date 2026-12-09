@@ -1,7 +1,7 @@
 package com.yumo233.yumoai;
 
 /**
- * 往系统提示词里塞动态上下文的钩子。
+ * 往系统提示词里塞动态上下文的钩子（单来源版，保留兼容）。
  *
  * <p>玩法模组用它把「自己那边的情况」告诉模型，比如玩家在哪个关卡、血量多少、
  * 正在做什么任务。每轮请求前调用一次，返回值拼到系统提示词末尾。</p>
@@ -19,8 +19,17 @@ package com.yumo233.yumoai;
  * 只读数据就行，别在里面碰里面 UI / 别调 {@code Minecraft.setScreen}。
  * 实现里抛异常不影响对话，只会记一条日志当没返回。</p>
  *
- * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消注入。</p>
+ * <p><b>现在是多来源了：</b>用 {@link YumoAi#registerContextSource(ContextSource)} 注册的
+ * 每个来源各占一段，谁都覆盖不了谁；{@code setContextProvider(...)} 只是往这张表里
+ * 写一条 id 为 {@code "default"} 的来源。所以「全局只有一个、后设置的覆盖先设置的」
+ * 现在只对这条 {@code default} 来源成立：{@link YumoAi#setContextProvider(ContextProvider)}
+ * 和 {@link YumoAi#setContextProvider(java.util.function.Supplier)} 共用同一个 id，
+ * 后调的赢，传 {@code null} 取消。别的 id 的来源不受影响。</p>
+ *
+ * @deprecated 用 {@link ContextSource} + {@link YumoAi#registerContextSource(ContextSource)}，
+ *         多个模组各注册各的，不会互相盖掉。
  */
+@Deprecated
 @FunctionalInterface
 public interface ContextProvider {
 

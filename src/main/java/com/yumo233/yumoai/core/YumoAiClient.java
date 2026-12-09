@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import com.anthropic.client.AnthropicClient;
 import com.anthropic.client.okhttp.AnthropicOkHttpClient;
@@ -36,6 +37,8 @@ import com.anthropic.models.messages.ToolUseBlockParam;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yumo233.yumoai.ChatHandle;
+import com.yumo233.yumoai.ChatTurn;
+import com.yumo233.yumoai.PhotoAim;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.client.NodeSelector;
@@ -80,6 +83,14 @@ public final class YumoAiClient {
 
     /** 判死原因：节点进程挂着不动（首字看门狗和读响应头兜底共用同一句话）。 */
     static final String NODE_STALL_REASON = "节点进程无响应";
+
+    /**
+     * 单测钩子：拍照「发送」时把这轮要发的东西交给它，不碰引擎。
+     *
+     * <p>正式运行永远是 {@code null}，走真正的 {@link #submit}。留着是因为降级路径必须
+     * 证明「请求照发、只是不带图」，而单测里起不了引擎。</p>
+     */
+    static volatile Consumer<UserTurn> PHOTO_TURN_SINK;
 
     /** 流式回调，全部已切到客户端线程。{@code onDelta} 给的是<b>累计</b>文本。 */
     public interface Listener {
@@ -252,16 +263,9 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("消息是空的，先写点什么吧。"));
             return req;
         }
-        return submit(new UserTurn(userText, userText, null, null, null), listener);
+        return submit(new UserTurn(userText, ChatTurn.chat(userText), null, null, null), listener);
     }
 
-    /**
-     * 一轮要发给引擎的东西：历史里写什么、系统提示词按哪句话算、是不是带图的 user 消息、
-     * 以及只在本次请求里追加到系统提示后面的额外段落（例如玩家要改的那份计划原文）。
-     *
-     * <p>{@code extraSystem} 只进请求体，不进历史、不进聊天区 —— 注入的计划原文
-     * 玩家不该在消息里看到（他看的是卡片和详情面板）。</p>
-     */
     /**
      * 让 AI 在<b>现有计划</b>上改一版。
      *
@@ -280,7 +284,7 @@ public final class YumoAiClient {
             onClient(() -> listener.onError("要先说一句想怎么改，比如「别打仗，先攒粮」。"));
             return req;
         }
-        return submit(new UserTurn(userText, userText, null, revisionExtra(planJson), null), listener);
+        return submit(new UserTurn(userText, ChatTurn.chat(userText), null, revisionExtra(planJson), null), listener);
     }
 
     /**
@@ -301,7 +305,7 @@ public final class YumoAiClient {
 
     /** 系统提示 = 基础提示（+ 世界状态等）+ 本次请求的附加段落。 */
     private static String systemPrompt(UserTurn turn) {
-        return composeSystemPrompt(YumoAiSession.resolveSystemPrompt(turn.systemText()), turn.extraSystem());
+        return composeSystemPrompt(YumoAiSession.resolveSystemPrompt(turn.chatTurn()), turn.extraSystem());
     }
 
     /**
@@ -316,9 +320,28 @@ public final class YumoAiClient {
         return base + "\n\n" + extra;
     }
 
-    /** 一轮的入参。包可见，方便单测直接驱动 {@link #attempt}。 */
-    record UserTurn(String historyText, String systemText, MessageParam photoMessage, String extraSystem,
-                            String imagePath) {
+    /** 包可见：给单测按这一轮算出实际要发的系统提示（含上下文来源）。 */
+    static String systemPromptOf(UserTurn turn) {
+        return systemPrompt(turn);
+    }
+
+    /**
+     * 一轮要发给引擎的东西：历史里写什么、系统提示词按哪一轮算、是不是带图的 user 消息、
+     * 以及只在本次请求里追加到系统提示后面的额外段落（例如玩家要改的那份计划原文）。
+     *
+     * <p>{@code extraSystem} 只进请求体，不进历史、不进聊天区 —— 注入的计划原文
+     * 玩家不该在消息里看到（他看的是卡片和详情面板）。</p>
+     *
+     * <p>包可见，方便单测直接驱动 {@link #attempt}（main 侧把这条 record 从 private 提了上来）。</p>
+     *
+     * @param historyText 落进历史 / 聊天栏的文字
+     * @param chatTurn    这一轮的类型（普通对话 / 拍照轮）和玩家说的话，上下文来源按它计算
+     * @param photoMessage 带图的 user 消息；{@code null} = 纯文字
+     * @param extraSystem 只进请求体的系统提示附加段
+     * @param imagePath   截图落盘的相对路径，历史里按它画照片
+     */
+    record UserTurn(String historyText, ChatTurn chatTurn, MessageParam photoMessage, String extraSystem,
+                    String imagePath) {
     }
 
     /**
@@ -330,51 +353,78 @@ public final class YumoAiClient {
      * @param listener     回调
      */
     public static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener) {
-        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(), "");
+        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(), "", PhotoAim.none());
     }
 
-    /** 带图片落盘路径的入口：聊天栏和历史都按这个路径画照片。 */
+    /**
+     * 带图片落盘路径的入口：聊天栏和历史都按这个路径画照片。
+     */
     public static Request sendPhoto(String text, byte[] png, String extraContext, String imagePath, Listener listener) {
         return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(),
-                imagePath == null ? "" : imagePath);
+                imagePath == null ? "" : imagePath, PhotoAim.none());
+    }
+
+    /** 带落盘路径 + 取景坐标的入口：默认聊天面板的拍照按钮走这条。 */
+    public static Request sendPhoto(String text, byte[] png, String extraContext, String imagePath,
+                                    Listener listener, PhotoAim aim) {
+        return sendPhoto(text, png, extraContext, listener, YumoAiConfig.engineMmproj(),
+                imagePath == null ? "" : imagePath, aim == null ? PhotoAim.none() : aim);
     }
 
     /** 内部/单测入口：mmproj 由调用方给定，避免单测加载配置类。 */
     static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener, String configuredMmproj) {
-        return sendPhoto(text, png, extraContext, listener, configuredMmproj, "");
+        return sendPhoto(text, png, extraContext, listener, configuredMmproj, "", PhotoAim.none());
     }
 
     /** 内部/单测入口：mmproj 与图片落盘路径都由调用方给定。 */
     static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener,
                              String configuredMmproj, String imagePath) {
+        return sendPhoto(text, png, extraContext, listener, configuredMmproj, imagePath, PhotoAim.none());
+    }
+
+    /**
+     * 最内层入口：取景坐标也一起带上（拍照流程用）。
+     *
+     * <p>模型看不了图时<b>不再拦截</b>：截图照旧落盘、聊天栏照旧显示照片气泡（这两步在
+     * {@code YumoAi} 里），这里改成发一条纯文本请求，把「拍了一张截图但是看不了」和玩家的原话
+     * 一起说清楚，而不是让玩家白拍一张。</p>
+     */
+    static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener,
+                             String configuredMmproj, String imagePath, PhotoAim aim) {
         Request req = new Request();
-        String guard = photoGuardMessage(configuredMmproj);
-        if (guard != null) {
-            // 没配视觉投影文件：直接报人话，绝不把请求发出去等 500。
-            req.markDone();
-            onClient(() -> listener.onError(guard));
-            return req;
-        }
         if (png == null || png.length == 0) {
             req.markDone();
             onClient(() -> listener.onError("截图没拍到，再试一次。"));
             return req;
         }
         String userText = text == null ? "" : text.trim();
-        MessageParam photo;
-        try {
-            photo = buildPhotoMessage(userText, png, extraContext);
-        } catch (RuntimeException e) {
-            YumoAiMod.LOGGER.warn("[yumoai-ai] 组装截图消息失败", e);
-            req.markDone();
-            onClient(() -> listener.onError("截图处理失败，再试一次。"));
-            return req;
+        String path = imagePath == null ? "" : imagePath;
+        MessageParam message;
+        if (photoGuardMessage(configuredMmproj) != null) {
+            // 降级：请求照发，只是消息体里不带 image 块。
+            message = buildTextOnlyPhotoMessage(userText, extraContext);
+        } else {
+            try {
+                message = buildPhotoMessage(userText, png, extraContext);
+            } catch (RuntimeException e) {
+                YumoAiMod.LOGGER.warn("[yumoai-ai] 组装截图消息失败", e);
+                req.markDone();
+                onClient(() -> listener.onError("截图处理失败，再试一次。"));
+                return req;
+            }
         }
         // 历史里留什么：有图就走 Entry.modelText() 补占位（界面上只显示图）；
         // 没图（落盘失败）时退回那句「发了一张截图」，至少留个文字气泡。
-        String historyText = photoHistoryText(userText, imagePath);
-        return submit(new UserTurn(historyText, userText, photo, null,
-                imagePath != null && !imagePath.isBlank() ? imagePath : ""), listener);
+        String historyText = photoHistoryText(userText, path);
+        UserTurn turn = new UserTurn(historyText, ChatTurn.photo(aim, userText), message, null, path);
+        Consumer<UserTurn> sink = PHOTO_TURN_SINK;
+        if (sink != null) {
+            // 单测钩子：只把这轮要发的东西交出去，不碰引擎。
+            sink.accept(turn);
+            req.markDone();
+            return req;
+        }
+        return submit(turn, listener);
     }
 
     /**
@@ -392,17 +442,42 @@ public final class YumoAiClient {
         return imagePath != null && !imagePath.isBlank() ? "" : YumoAiHistory.PHOTO_PLACEHOLDER;
     }
 
-    /** 没配 mmproj 时给玩家的提示；配了返回 {@code null}。 */
+    /**
+     * 这一轮会不会降级：能看图返回 {@code null}，看不了返回一句降级说明。
+     *
+     * <p><b>这不是拦截</b>：返回非 {@code null} 时请求照发，只是不带图（见
+     * {@link #sendPhoto(String, byte[], String, Listener, String, String, PhotoAim)}）。
+     * 判定源是引擎自己报的 {@link VisionCapability#state()}；{@code mmproj} 为空时连查都不用查，
+     * 直接按看不了处理。</p>
+     */
     public static String photoGuardMessage() {
         return photoGuardMessage(YumoAiConfig.engineMmproj());
     }
 
-    /** 内部/单测入口：按给定的 mmproj 配置判断。 */
-    static String photoGuardMessage(String mmproj) {
+    /** 内部/单测入口：按给定的 mmproj 配置判断；{@code YumoAi} 门面也走这条。 */
+    public static String photoGuardMessage(String mmproj) {
         if (mmproj == null || mmproj.isBlank()) {
-            return "当前模型看不了图（没有视觉投影文件），先在设置里配上再拍";
+            return VisionCapability.DEGRADED_NOTICE;
         }
-        return null;
+        return VisionCapability.guardMessage();
+    }
+
+    /** 降级时那句话的开头；文案和断言都认这一句。 */
+    public static final String DEGRADED_PHOTO_PREFIX = "玩家拍了一张截图，但当前模型看不了图。";
+
+    /**
+     * 看不了图时发出去的纯文本 user 消息：说清「拍了但看不了」+ 玩家原话 + 本轮上下文。
+     *
+     * <p>不带 image 块 —— 模型看不见，塞进去只会换来一个 500 或者一段瞎编。</p>
+     */
+    static MessageParam buildTextOnlyPhotoMessage(String text, String extraContext) {
+        String said = text == null ? "" : text.trim();
+        StringBuilder body = new StringBuilder(DEGRADED_PHOTO_PREFIX);
+        body.append("玩家写的话：").append(said.isEmpty() ? "（没写别的）" : said);
+        if (extraContext != null && !extraContext.isBlank()) {
+            body.append('\n').append(extraContext.trim());
+        }
+        return MessageParam.ofUser(body.toString());
     }
 
     /**
