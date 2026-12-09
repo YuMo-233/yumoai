@@ -505,10 +505,14 @@ body.ya-screen {
    AUI 的 outline 走边框那套圆角带绘制（Rect.drawOutline 把边框盒外扩后按同带宽画一圈），
    胶囊有 16px 圆角，所以这圈跟着圆角走；offset 0 让它贴着胶囊外缘，不占布局。
    伪类用 :focus-within —— AUI 1.3.2 的 Selector 支持它，Element.setFocus 会给每个祖先
-   请求 focus-within 重算，焦点一进 input 胶囊就亮、一失焦就灭，不用 Java 再挂 class。 */
+   请求 focus-within 重算，焦点一进 input 胶囊就亮、一失焦就灭，不用 Java 再挂 class。
+   圈宽 1px：2px 时探针读 rowOutlineW=2.0、画面上跟胶囊自带的 1px 边框叠成 3px 厚，偏粗；
+   收到 1px 后与边框一起是 2px 外缘。1px 会不会被 AUI 舍掉某条边？drawOutline 走
+   Graph.addComplexRoundedBorder 的「四条直边 + 四个圆角」网格，带宽 1（CSS px）在
+   guiScale=2 下是 2 个设备像素，几何上不可能整条丢；门禁另在截图上逐边数像素复查。 */
 .ya-screen .ya-input-row:focus-within {
     border-color: var(--ya-accent);
-    outline: 2px solid var(--ya-accent);
+    outline: 1px solid var(--ya-accent);
     outline-offset: 0;
 }
 

@@ -52,12 +52,17 @@ class InputFocusStyleTest {
         assertTrue(Pattern.compile("border-radius:\\s*16px").matcher(row).find(),
                 "胶囊必须保留 16px 圆角，焦点圈才有形状可贴：" + row);
 
+        assertTrue(Pattern.compile("border:\\s*1px solid").matcher(row).find(),
+                "胶囊自身边框固定 1px，焦点态不许把它加粗：" + row);
+
         String ring = blockAfter(css, ".ya-screen .ya-input-row:focus-within {");
         assertNotNull(ring, "焦点圈必须用 .ya-input-row:focus-within 挂在胶囊上：" + css);
-        assertTrue(Pattern.compile("outline:\\s*2px solid var\\(--ya-accent\\)").matcher(ring).find(),
-                "焦点圈用 2px 强调色实线：" + ring);
+        assertTrue(Pattern.compile("outline:\\s*1px solid var\\(--ya-accent\\)").matcher(ring).find(),
+                "焦点圈用 1px 强调色实线（2px 时与边框叠成 3px，偏粗）：" + ring);
         assertTrue(Pattern.compile("outline-offset:\\s*0").matcher(ring).find(),
                 "offset 必须为 0，圈才贴着胶囊外缘：" + ring);
+        assertFalse(Pattern.compile("border(?:-width)?\\s*:").matcher(ring).find(),
+                "焦点态只许改 border-color，不许顺手改边框宽度：" + ring);
     }
 
     @Test
@@ -100,7 +105,7 @@ class InputFocusStyleTest {
         }
     }
 
-    /** 去掉注释再断言：否则解释性注释里的「outline: 2px」会把门禁顶红，或者反过来糊过门禁。 */
+    /** 去掉注释再断言：否则解释性注释里的「outline: 1px」会把门禁顶红，或者反过来糊过门禁。 */
     private static String stripComments(String css) {
         return css.replaceAll("(?s)/\\*.*?\\*/", "");
     }

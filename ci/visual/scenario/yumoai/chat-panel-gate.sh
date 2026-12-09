@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 判据：对话面板结构（gate_script = ci/visual/scenario/yumoai/chat-panel-gate.sh）
 #
-# 全部断言读 `/yumoai uirects` 写进客户端日志的实时矩形，**不做像素级断言**：
+# 除断言 8 外，全部断言读 `/yumoai uirects` 写进客户端日志的实时矩形，不读像素：
 # AUI 在 llvmpipe 下（云端只有软件渲染）与真 GPU 的合成结果不一样，观感一律留本机终验。
 # 结构判据只问「元素在不在、有没有尺寸、在不在视口/面板里、两个按钮有没有叠」。
+# 断言 8 是唯一一处数像素：焦点圈的四条边在运行时几何里读不出差异（四边共用一个宽度），
+# 只有图上逐边数强调色像素才能发现「某条边被舍掉」。它数的是「有没有」，不是色调/明暗。
 #
 # 退出码：0 = 全绿；1 = 至少一条硬判据挂（`conclusion=success` 不能当门禁绿，看这里的 verdict）。
 # 软判据（截图非黑比例、面板占屏比例）只打印，不参与 verdict。
@@ -274,6 +276,56 @@ else
     # 上下两个 16px 垂直半径加起来 32 > 胶囊高 29，缩放系数 29/32，16×0.90625=14.5），
     # 与浏览器口径一致，所以判据取「> 10」而不是精确 16；胶囊高度一变这个值也会跟着变。
     gtf "焦点圈跟着胶囊圆角（左上半径 > 10）" "$(ffield rowRadius | cut -d, -f1)" 10
+fi
+say ""
+
+# ---------------------------------------------------------------- 9. 焦点圈四条边逐边数像素
+say "---- 断言 8：焦点圈四条边都在（截图逐边数像素，G-AICORE-67）----"
+# 唯一一处读像素的断言，理由：圈宽从 2px 收到 1px 之后，「某条边被浮点舍掉」这种缺陷
+# 运行时几何里看不出来（Box.Outline 四边共用同一个宽度，读出来永远是 1.0），只能到图上数。
+# 生成 outline 的网格是「四条直边 + 四个圆角」（Graph.addComplexRoundedBorder），1px 在
+# guiScale=2 下占 2 个设备像素，理论上丢不了；这里是把「理论上」变成读数。
+# 数法与取样窗口在 outline_edges.py 顶部写清；胶囊是药丸形，左右两条直边长度为 0，
+# 所以左右两边按整条边（含圆角弧）数，不然左右恒为 0、判不出东西。
+EDGE_PY="${HERE}/outline_edges.py"
+EDGE_SHOT="${VB_SHOT_DIR}/chat-panel.png"
+# python3 优先（ubuntu runner 自带），本机 Git Bash 上 python3 常是商店占位符（能 --version 失败），
+# 要真的能跑一段代码才算数，退到 python。
+PY_BIN=""
+for cand in python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then
+        PY_BIN="$cand"
+        break
+    fi
+done
+if [ -z "${FLINE:-}" ]; then
+    bad "焦点圈逐边像素" "没有 uifocus 行，取不到胶囊 rect" "uifocus 行在场"
+elif [ ! -f "$EDGE_PY" ]; then
+    bad "焦点圈逐边像素" "缺 $EDGE_PY" "脚本随场景一起进仓库"
+elif [ ! -f "$EDGE_SHOT" ]; then
+    bad "焦点圈逐边像素" "缺 $EDGE_SHOT" "截图在场"
+elif [ -z "$PY_BIN" ]; then
+    bad "焦点圈逐边像素" "找不到能用的 python3/python" "环境带 python3（ubuntu runner 自带）"
+else
+    # Windows 上（本机复跑）$HERE 是 /c/... 形式，原生 python.exe 认不出来，转成 C:\...；
+    # CI 的 Linux 没有 cygpath，保持原样。
+    EDGE_PY_ARG="$EDGE_PY"
+    EDGE_SHOT_ARG="$EDGE_SHOT"
+    if command -v cygpath >/dev/null 2>&1; then
+        EDGE_PY_ARG="$(cygpath -w "$EDGE_PY")"
+        EDGE_SHOT_ARG="$(cygpath -w "$EDGE_SHOT")"
+    fi
+    EDGE_OUT="$("$PY_BIN" "$EDGE_PY_ARG" "$EDGE_SHOT_ARG" --rect "$(ffield rowRect)" --scale "${SCALE:-2}" --color '#5aa9ff' 2>&1)"
+    EDGE_RC=$?
+    say "    读数：${EDGE_OUT}"
+    if [ "$EDGE_RC" -ne 0 ] && ! printf '%s' "$EDGE_OUT" | grep -q '^outline_edges '; then
+        bad "焦点圈逐边像素" "脚本跑挂（rc=$EDGE_RC）：${EDGE_OUT}" "打印 outline_edges 行"
+    else
+        num "焦点圈上边有像素" "$(field "$EDGE_OUT" top)" 0
+        num "焦点圈下边有像素" "$(field "$EDGE_OUT" bottom)" 0
+        num "焦点圈左边有像素" "$(field "$EDGE_OUT" left)" 0
+        num "焦点圈右边有像素" "$(field "$EDGE_OUT" right)" 0
+    fi
 fi
 say ""
 
