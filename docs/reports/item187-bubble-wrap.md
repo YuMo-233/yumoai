@@ -89,6 +89,7 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref YuMo-233/item187-bubble-wrap
 | `verdict` | `1` | **`0`** |
 | 探针 `uibubbles` | `playerBubble=257,-87,230,28 aiBubble=149,17,291,40 toolBlock=149,-51,338,60 insideLog=true toolInside=true **textInside=false noClip=false** toolTextInside=true worstText=bubble@257,-87,230,28:105` | `playerBubble=258,-101,229,40 aiBubble=149,16,290,40 toolBlock=149,-53,338,60 insideLog=true toolInside=true **textInside=true noClip=true** toolTextInside=true **toolNoClip=true** worstText=none` |
 | 气泡高 | 28 / 40（行数被截） | 40 / 40（折出来的行都画得下） |
+| 焦点圈宽（同一轮产物里的 `uifocus`） | — | 2px 版 `rowOutlineW=2.0`；主人要求改细后，1px 版 run `48405761624`（`visual-yumoai-96`，head `2d3150e`）读 `rowOutlineW=1.0`，`rowOutlineColor`/`rowOutlineOffset`/`rowRadius`/`rowRect` 全不变，`verdict=0`；气泡读数与 2px 版一致（`textInside=true noClip=true toolTextInside=true toolNoClip=true worstText=none`），圈宽没动到布局 |
 
 判据里量的是「文字行宽 ≤ 气泡内容宽」「折出来的行都在内容高内」——是探针用 AUI 的
 `Text.wrap` + `Text.measureLine` 在运行时逐行量出来的，不是面板亮度那种间接数字。
@@ -101,6 +102,9 @@ gh workflow run visual.yml -R YuMo-233/yumoai --ref YuMo-233/item187-bubble-wrap
 - **G-AICORE-65** 气泡与工具块长中文折行、文字不出界、不被裁行（单测 + 云端 `verdict=0`）。
 - **G-AICORE-66** 两侧气泡最大宽度比例与 CSS 对账（68% / 86%）。
 - **G-AICORE-67** 输入条焦点圈（见 `item187-green-input-frame.md`）。
+- **G-AICORE-68** 焦点圈收细到 1px 后四条边都还在：除上面的单测与 `rowOutlineW` 读数，
+  门禁新增断言 8，用 `ci/visual/scenario/yumoai/outline_edges.py` 在截图上逐边数强调色像素，
+  四边命中数各自 > 0 才算过（这是本条门禁唯一读像素的地方，只判「有没有边」，不判色调）。
 
 ## 没做的事
 

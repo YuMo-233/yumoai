@@ -78,7 +78,7 @@ Item 186 把输入行改成暗底胶囊 + 蓝色发送键之后，这个绿环�
 颜色取 `--ya-accent: #5aa9ff`（`chat.css:87`，发送键同色）：它是这面板里唯一的强调色，
 深底 `#1a1f27` 上对比度足够，和主题绿 `#3c8527` 那句「游戏化绿」彻底分开。
 
-## 运行时读数（云端 GitHub Actions，run `48397302394`，artifact `visual-yumoai-94`）
+## 运行时读数（云端 GitHub Actions，run `48397302394`，artifact `visual-yumoai-94`，2px 版）
 
 探针 `uifocus` 行（`/yumoai uirects`，GUI 640x360、guiScale=2）：
 
@@ -99,8 +99,34 @@ uifocus doc=yumoai/ai/chat-screen.html focused=ya-input
 改前基线用的是 Item 186 的云端图（run `48382844164`，产物 `visual-yumoai-91`），
 输入条上那圈直角绿框就是那条主题规则。
 
+## 圈宽收敛到 1px（主人追加「蓝色边框改细一点」）
+
+1px 版（head `2594b51`）重跑同场景，读数逐项与 2px 版对账，几何里只有圈宽变了：
+
+| 项 | 2px 版（run `48397302394`，`visual-yumoai-94`） | 1px 版（run `48405761624`，`visual-yumoai-96`，head `2d3150e`） |
+|---|---|---|
+| `rowOutlineW`（焦点圈宽） | `2.0` | **`1.0`** |
+| `rowOutlineColor` / `rowOutlineOffset` | `#FF5AA9FF` / `0.0` | 不变 |
+| `rowBorderW` / `rowBorderColor`（胶囊自带边框） | `1.0` / `#5AA9FF` | 不变（没顺手改边框） |
+| `rowRadius` / `rowRect` | `14.5,14.5,14.5,14.5` / `149,267,342,29` | 不变 |
+| 逐边强调色像素 | 未量 | `top=2584 right=80 bottom=2584 left=80` |
+| `verdict` | `0` | **`0`** |
+
+**1px 会不会被 AUI 舍掉某条边**：不会整条丢。AUI 的 outline 是「四条直边 + 四个圆角」网格
+（`render/Rect.java:310 drawOutline` 复用边框那套圆角带绘制），四边共用同一个宽度，运行时几何
+（`Box.Outline`）里根本读不出「某条边没了」。所以这一项只能靠数像素，落成了门禁里的断言 8：
+新脚本 `ci/visual/scenario/yumoai/outline_edges.py`（标准库解 PNG，不引 PIL）以探针的 `rowRect`
+为界，四边各取「外侧 outline 宽 + 内侧 border 宽」这么宽的一条带，数里面接近 `#5aa9ff` 的像素。
+
+一个要注意的地方：胶囊是药丸形（圆角 14.5 占掉 29px 高的整段左右直边），如果按浏览器里那套
+「左右各跳过两端圆角」的写法数，左右会恒为 0，判不出东西；所以脚本四边都沿整条边含圆角弧铺满。
+读数里左右（80）远小于上下（2584）正是这个形状原因，不是漏画边。四边命中数都 > 0，且 1px 版
+读数（2584/80）比 2px 版略低，与圈宽变窄一致。
+
 ## 防回退
 
 `src/test/java/com/yumo233/yumoai/ui/InputFocusStyleTest.java`（5 条）：输入框永久
-`outline: none`、焦点圈挂在带 16px 圆角的胶囊上、颜色来自 `--ya-accent`、样式表里不再出现
-`3c8527` / `var(--green)`、焦点态不改几何、输入框仍挂着 `form-input` 类。
+`outline: none`、焦点圈挂在带 16px 圆角的胶囊上且宽度是 `1px`、颜色来自 `--ya-accent`、
+样式表里不再出现 `3c8527` / `var(--green)`、焦点态不改几何（只许改 `border-color`，
+出现 `border` / `border-width` 直接红）、胶囊基础规则仍是 `border: 1px solid`。
+像素层面另有门禁断言 8（`outline_edges.py` 逐边数强调色像素），防「圈细到画不出来还当绿的」。
