@@ -1,0 +1,407 @@
+#!/usr/bin/env bash
+# =============================================================================
+# 场景：硬件判定配置拆分（config/yumoai-hardware.toml）的真机验收 H2–H7。
+#
+# 背景：PR #6 把「首次按本机硬件探测出来的结论」从主配置 yumoai-client.toml 拆到
+# 独立的 yumoai-hardware.toml。代码与单测都绿了，但 H2–H7 六条真机验收没跑过。
+# 本场景在云端 runner 上用「多次重启客户端 + 直接读写 config/ 下的 toml」来验这六条，
+# 不开本机窗口、不下载引擎、全程不 /yumoai on（不碰引擎，只验配置文件）。
+#
+# 客户端由本脚本自管：workflow 在场景前已经起好一个客户端，这里先把它停掉
+# （VB_XVFB_PID= 传空，保 Xvfb 活着，只杀游戏 JVM），之后每个检查阶段
+# stop → 按需改文件 → start → 等就绪。每次 start 换一个 VB_RUN_LOG 名字，
+# 因为 client.sh start 会 `: >"$VB_RUN_LOG"` 把它清空。
+#
+# 读数写进 scene.txt（门禁按 kv 名读）；各段客户端日志留在
+# ci-visual-out/<scene>/client-<阶段>.log（门禁读它们查 warn / 探测行）。
+#
+# 配置目录是 $VB_RUN_DIR/config（runner 上就是真实游戏目录），直接 cat/sed 读写，
+# 不走 HTTP。六条验收的细节见工单 yumoai-cloud-hardware.md，别简化。
+# =============================================================================
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+: "${VB_LIB_DIR:?VB_LIB_DIR 没设置（应由 visual-shot.yml 注入）}"
+# shellcheck source=/dev/null
+. "$VB_LIB_DIR/lib.sh"
+
+mkdir -p "$VB_OUT_DIR" "$VB_SHOT_DIR" 2>/dev/null || true
+
+SCENE_TXT="${VB_OUT_DIR}/scene.txt"
+: >"$SCENE_TXT"
+
+CONFIG_DIR="$VB_RUN_DIR/config"
+HW="$CONFIG_DIR/yumoai-hardware.toml"
+CLIENT="$CONFIG_DIR/yumoai-client.toml"
+LAYOUT_FLAG="$VB_RUN_DIR/yumoai-debug-layout.on"   # 开 YumoAiLayoutDump（H7 用）
+SEED="${VB_WORLD_SEED:-20261208}"
+
+PHASE_NO=0
+LOG=""                                              # 当前阶段客户端日志
+T0=$(date +%s%3N)
+
+say() { printf '[scene] %s\n' "$*"; }
+kv()  { printf '%s=%s\n' "$1" "$2" >>"$SCENE_TXT"; }
+mark() {
+  local now; now=$(date +%s%3N)
+  printf '%s\t%s\t%s\n' "$1" "$now" "$((now - T0))" >>"${VB_OUT_DIR}/phase-timing.tsv"
+}
+
+# ---- toml 读取小工具 -------------------------------------------------------
+# 取 hardware 文件里某个键的值（顶层扁平键，形如 `key = value`）
+hw_field() {
+  sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*(.*)[[:space:]]*$/\1/p" "$HW" 2>/dev/null | tail -1
+}
+hw_has() { grep -qE "^[[:space:]]*$1[[:space:]]*=" "$HW" 2>/dev/null; }
+
+# 把一份 toml 的「键名」抽成排序去重的一行（忽略注释与空行），给 H3 对比用
+toml_keys() {
+  grep -vE '^[[:space:]]*(#|$)' "$1" 2>/dev/null \
+    | sed -nE 's/^[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*=.*/\1/p' | sort -u | tr '\n' ' '
+}
+
+# 数某文件里匹配某正则的行数（文件缺失/无匹配都回 "0"）
+count_matches() {
+  local n
+  n=$(grep -cE "$2" "$1" 2>/dev/null)
+  printf '%s' "${n:-0}"
+}
+
+# 日志里 WARN/ERROR 行数，以及其中跟配置/硬件相关的行数
+warn_lines()        { count_matches "$1" 'WARN|ERROR'; }
+config_warn_lines() { local m; m=$(grep -E 'WARN|ERROR' "$1" 2>/dev/null | grep -ciE 'config|hardware|toml|parse|night|纠正|保存|探测|加载|配置'); printf '%s' "${m:-0}"; }
+
+# 客户端是否还活着（/api/health 里 client:true）
+client_alive_probe() {
+  if vb_get /api/health 2>/dev/null | grep -q '"client":true'; then echo yes; else echo no; fi
+}
+
+# ---- 客户端生命周期 --------------------------------------------------------
+# 停掉当前客户端，但保 Xvfb（VB_XVFB_PID= 传空，client.sh stop 就不杀 Xvfb）。
+stop_client() {
+  say "── 停当前客户端（保 Xvfb）──"
+  VB_XVFB_PID= bash "$VB_LIB_DIR/client.sh" stop 2>&1 | tail -3 || true
+}
+
+# 设置本阶段的日志名并 export 给 client.sh start（start 会清空它）。
+# 调用前必须先 stop_client 并改好文件。
+begin_phase() {
+  local tag="$1"
+  PHASE_NO=$((PHASE_NO + 1))
+  LOG="${VB_OUT_DIR}/client-${tag}.log"
+  export VB_RUN_LOG="$LOG"
+  kv "${tag}.log" "$LOG"
+  mark "${tag}.begin"
+}
+
+# 起客户端并等 HTTP 就绪（client.sh start 内部轮询 /api/health 的 client:true）。
+start_client() {
+  say "── 起客户端，日志 $LOG ──"
+  if ! bash "$VB_LIB_DIR/client.sh" start; then
+    say "【失败】客户端没起来，日志尾 60 行："
+    tail -n 60 "$LOG" 2>&1 || true
+    return 1
+  fi
+  # 给 mod 一点时间把配置处理完（探测/重建发生在 FML 加载期，HTTP 就绪时基本已完成）
+  sleep 2
+  return 0
+}
+
+# 等 hardware 文件出现（删档阶段的具体证据），最多 ~120s
+wait_hw_file() {
+  local i
+  for ((i = 0; i < 120; i++)); do
+    [ -f "$HW" ] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# 等日志里出现某行（定长匹配），最多 $3 秒
+wait_log() {
+  local i
+  for ((i = 0; i < $3; i++)); do
+    grep -aqF "$2" "$1" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# /api/state 的 HTTP 状态码（scaffold 对 /api/state 永远回 200，这里只是确认服务活着）
+state_code() {
+  curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$VB_BASE/api/state" 2>/dev/null || echo 000
+}
+
+# =============================================================================
+say "================ 硬件配置拆分验收 H2–H7 开始 ================"
+kv scene hardware
+kv config_dir "$CONFIG_DIR"
+kv hw_path "$HW"
+kv client_path "$CLIENT"
+kv env_uid "$(id -u 2>/dev/null || echo '?')"
+kv env_os "$(uname -s 2>/dev/null || echo '?')"
+kv env_run_dir "$VB_RUN_DIR"
+
+# 开布局 dump（H7 要点配置页拿按钮 GUI 坐标）；文件最省事，客户端工作目录就是 run/
+touch "$LAYOUT_FLAG" 2>/dev/null || true
+
+# -----------------------------------------------------------------------------
+# 阶段 1：H2（首次生成）+ H3（主配置不被动）+ H4b（删档即重探）
+#   一次「改 client.toml + 删 hardware + 重启」同时验三条：
+#     H2 ：hardware 重建、probed=true、有 vramTotalMb/source、日志有首次探测行
+#     H3 ：engine.port 改 11999 后重启仍在、玩家设置键一条没少
+#     H4b：删档重探后 engineAutoStart 回到本机判定值（记录实际值，不硬编）
+# -----------------------------------------------------------------------------
+say "=== 阶段1：H2 首次生成 + H3 主配置不被动 + H4b 删档重探 ==="
+stop_client
+
+# H3 前置：快照改前的 client.toml，把 engine.port 手改成 11999
+if [ -f "$CLIENT" ]; then
+  cp "$CLIENT" "$VB_OUT_DIR/client-toml-before.toml"
+  kv h3.client_exists yes
+  kv h3.keys_before "$(toml_keys "$CLIENT")"
+  kv h3.port_before "$(sed -nE 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$CLIENT" | tail -1)"
+  # 只改 [engine] 下的 port（client.toml 里 port 作为键只出现一次）
+  sed -i -E 's/^([[:space:]]*)port[[:space:]]*=.*/\1port = 11999/' "$CLIENT"
+  say "已把 engine.port 改成 11999"
+else
+  kv h3.client_exists no
+  say "【警告】client.toml 不存在，H3 跳过端口对比"
+fi
+
+# H2/H4b 前置：删掉 hardware 文件，逼下次启动重新探测
+rm -f "$HW"
+say "已删除 $HW"
+
+begin_phase reprobe
+if start_client; then
+  kv reprobe.start ok
+  wait_hw_file && kv reprobe.file_recreated yes || kv reprobe.file_recreated no
+  kv reprobe.probed   "$(hw_field probed)"
+  kv reprobe.vram     "$(hw_field vramTotalMb)"
+  kv reprobe.source   "$(hw_field source)"
+  kv reprobe.has_vram   "$(hw_has vramTotalMb && echo yes || echo no)"
+  kv reprobe.has_source "$(hw_has source && echo yes || echo no)"
+  kv reprobe.autostart "$(hw_field engineAutoStart)"
+  kv reprobe.share     "$(hw_field shareEnabled)"
+  kv reprobe.slots     "$(hw_field shareMaxSlots)"
+  # 首次探测日志行
+  if grep -aqF '[yumoai-ai] 首次硬件探测：' "$LOG" 2>/dev/null; then
+    kv reprobe.probe_log yes
+    kv reprobe.probe_line "$(grep -aF '[yumoai-ai] 首次硬件探测：' "$LOG" | tail -1)"
+  else
+    kv reprobe.probe_log no
+  fi
+  # H3 改后快照
+  if [ -f "$CLIENT" ]; then
+    cp "$CLIENT" "$VB_OUT_DIR/client-toml-after.toml"
+    kv h3.client_exists_after yes
+    kv h3.keys_after "$(toml_keys "$CLIENT")"
+    kv h3.port_after "$(sed -nE 's/^[[:space:]]*port[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' "$CLIENT" | tail -1)"
+  else
+    kv h3.client_exists_after no
+  fi
+else
+  kv reprobe.start fail
+fi
+mark reprobe.end
+
+# -----------------------------------------------------------------------------
+# 阶段 2：H4a（手改不被覆盖）
+#   hardware 写成 probed=true 且 engineAutoStart=false → 重启 → 仍是这两值
+#   （probed=true 时 applyHardwarePresetOnce 直接 return，不会重探覆盖）
+# -----------------------------------------------------------------------------
+say "=== 阶段2：H4a 手改不被覆盖 ==="
+stop_client
+cat >"$HW" <<'TOML'
+# H4a：人为写成「已探测 + 关掉自动启动」，重启后不应被覆盖
+probed = true
+vramTotalMb = 4096
+source = "h4a-test"
+engineAutoStart = false
+shareEnabled = false
+shareMaxSlots = 1
+TOML
+chmod 644 "$HW" 2>/dev/null || true
+say "已写入 probed=true / engineAutoStart=false"
+
+begin_phase h4a
+if start_client; then
+  kv h4a.start ok
+  kv h4a.probed    "$(hw_field probed)"
+  kv h4a.autostart "$(hw_field engineAutoStart)"
+  kv h4a.vram      "$(hw_field vramTotalMb)"
+  kv h4a.source    "$(hw_field source)"
+  # probed=true 时不应再出现首次探测行
+  if grep -aqF '[yumoai-ai] 首次硬件探测：' "$LOG" 2>/dev/null; then
+    kv h4a.reprobed yes   # 不该发生：出现了说明被覆盖重探
+  else
+    kv h4a.reprobed no
+  fi
+else
+  kv h4a.start fail
+fi
+mark h4a.end
+
+# -----------------------------------------------------------------------------
+# 阶段 3：H5（坏文件不崩）
+#   hardware 写成语法错的 `probed = `（文件可写）→ 重启 →
+#   客户端正常（HTTP 通、/api/state 200）、日志一条 warn、文件被重写为合法内容
+# -----------------------------------------------------------------------------
+say "=== 阶段3：H5 坏文件不崩 ==="
+stop_client
+printf 'probed = \n' >"$HW"          # 赋值缺右值 = TOML 语法错
+chmod 644 "$HW" 2>/dev/null || true  # 可写，NeoForge 纠正时能写盘
+say "已写入语法错的 hardware 文件"
+
+begin_phase h5
+if start_client; then
+  kv h5.start ok
+  kv h5.client_alive "$(client_alive_probe)"
+  kv h5.state_code   "$(state_code)"
+  kv h5.warn_all     "$(warn_lines "$LOG")"
+  kv h5.warn_config  "$(config_warn_lines "$LOG")"
+  # 文件是否被重写为合法内容（probed 能被解析出来）
+  if hw_has probed; then
+    kv h5.file_valid yes
+    kv h5.probed "$(hw_field probed)"
+  else
+    kv h5.file_valid no
+  fi
+else
+  kv h5.start fail
+fi
+mark h5.end
+
+# -----------------------------------------------------------------------------
+# 阶段 4：H6（文件不可写不崩）
+#   hardware 写成合法但 probed=false（逼 mod 尝试 save），chmod 444 → 重启 →
+#   仍能进游戏、日志一条 warn（save 失败被捕获）、不崩
+# -----------------------------------------------------------------------------
+say "=== 阶段4：H6 文件不可写不崩 ==="
+stop_client
+cat >"$HW" <<'TOML'
+# H6：合法内容但 probed=false，逼 mod 探测后尝试写盘；文件设只读
+probed = false
+vramTotalMb = 0
+source = ""
+engineAutoStart = true
+shareEnabled = false
+shareMaxSlots = 1
+TOML
+chmod 444 "$HW" 2>/dev/null || true
+say "已写合法 hardware 文件并 chmod 444"
+
+begin_phase h6
+if start_client; then
+  kv h6.start ok
+  kv h6.client_alive "$(client_alive_probe)"
+  kv h6.state_code   "$(state_code)"
+  kv h6.warn_all     "$(warn_lines "$LOG")"
+  kv h6.warn_config  "$(config_warn_lines "$LOG")"
+  kv h6.save_fail_warn "$(grep -acF '[yumoai-ai] 保存硬件判定配置失败' "$LOG" 2>/dev/null)"
+else
+  kv h6.start fail
+fi
+mark h6.end
+# 恢复可写，免得影响后面阶段
+chmod 644 "$HW" 2>/dev/null || true
+
+# -----------------------------------------------------------------------------
+# 阶段 5：H7（设置写入新文件）
+#   干净 hardware（probed=true, engineAutoStart=true）→ 重启 → 建世界 →
+#   /yumoai config 开配置页 → 布局 dump 拿 ya-autostart / ya-save 的 GUI 坐标 →
+#   /api/input/tap 点 autostart（翻转）再点 save（落盘）→ hardware 里 engineAutoStart 翻成 false。
+#   静态断言：client.toml 的 [share] 段不再有 enabled 这类键（拆分后归 hardware 管）。
+#   tap 点不动就记 SOFT + 诊断，不当 PASS。
+# -----------------------------------------------------------------------------
+say "=== 阶段5：H7 配置页写入新文件 ==="
+stop_client
+cat >"$HW" <<'TOML'
+# H7：干净起点，engineAutoStart=true，待会儿用配置页翻成 false
+probed = true
+vramTotalMb = 4096
+source = "h7-test"
+engineAutoStart = true
+shareEnabled = false
+shareMaxSlots = 1
+TOML
+chmod 644 "$HW" 2>/dev/null || true
+touch "$LAYOUT_FLAG" 2>/dev/null || true
+kv h7.autostart_before "$(hw_field engineAutoStart)"
+
+begin_phase h7
+if start_client; then
+  kv h7.start ok
+  # 建世界（/yumoai 指令要在世界里才能跑：ClientCommands.run 要 getConnection!=null）
+  say "建世界（H7 要跑 /yumoai config）"
+  VB_HTTP_TIMEOUT=300
+  create_body="{\"name\":\"hw7\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+  create_resp="$(vb_post /api/game/create "$create_body" 2>/dev/null || true)"
+  kv h7.create_resp "$(printf '%s' "$create_resp" | head -c 200)"
+  case "$create_resp" in
+    *'"ok":true'*) kv h7.world ok ;;
+    *) kv h7.world "check:${create_resp:0:80}" ;;
+  esac
+  sleep 3
+
+  # 轮询跑 /yumoai config，直到不再是 not_in_game（世界加载需要时间）
+  say "跑 /yumoai config 开配置页"
+  cfg_ok no
+  for ((i = 0; i < 40; i++)); do
+    resp="$(vb_cmd '/yumoai config' 2>/dev/null || echo '')"
+    case "$resp" in
+      *not_in_game*) sleep 3 ;;
+      *) cfg_ok yes; kv h7.config_resp "$(printf '%s' "$resp" | head -c 160)"; break ;;
+    esac
+  done
+  kv h7.config_open "$cfg_ok"
+  if grep -aqF '[yumoai-ai] 指令 /yumoai config 收到' "$LOG" 2>/dev/null; then
+    kv h7.config_cmd_log yes
+  else
+    kv h7.config_cmd_log no
+  fi
+
+  # 等布局 dump 行
+  if wait_log "$LOG" '[yumoai-ai] 布局(config)：' 30; then
+    kv h7.layout_dump yes
+    layout_line="$(grep -aF '[yumoai-ai] 布局(config)：' "$LOG" | tail -1)"
+    kv h7.layout_line "$(printf '%s' "$layout_line" | head -c 400)"
+    # 从 dump 行里抠 ya-autostart / ya-save 的 gui=(x,y)（gui 坐标即 tap 口径）
+    au="$(printf '%s' "$layout_line" | grep -oE 'ya-autostart\[[^]]*\]=\([^)]*\)-\([^)]*\) gui=\([-0-9]+,[-0-9]+\)' | tail -1)"
+    sv="$(printf '%s' "$layout_line" | grep -oE 'ya-save\[[^]]*\]=\([^)]*\)-\([^)]*\) gui=\([-0-9]+,[-0-9]+\)' | tail -1)"
+    kv h7.rect_autostart "${au:-未解析到}"
+    kv h7.rect_save      "${sv:-未解析到}"
+    au_xy="$(printf '%s' "$au" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | tr -d 'gui=()' )"
+    sv_xy="$(printf '%s' "$sv" | grep -oE 'gui=\([-0-9]+,[-0-9]+\)' | tr -d 'gui=()')"
+    if [ -n "$au_xy" ] && [ -n "$sv_xy" ]; then
+      ax="${au_xy%%,*}"; ay="${au_xy##*,}"
+      sx="${sv_xy%%,*}"; sy="${sv_xy##*,}"
+      kv h7.tap_autostart_xy "$ax,$ay"
+      kv h7.tap_save_xy "$sx,$sy"
+      say "tap ya-autostart ($ax,$ay)"
+      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'"}' 2>/dev/null || echo '')"
+      kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
+      sleep 1
+      say "tap ya-save ($sx,$sy)"
+      tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'"}' 2>/dev/null || echo '')"
+      kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
+      sleep 2
+      kv h7.autostart_after "$(hw_field engineAutoStart)"
+    else
+      kv h7.tap "未解析到坐标，跳过 tap"
+      kv h7.autostart_after "$(hw_field engineAutoStart)"
+    fi
+  else
+    kv h7.layout_dump no
+    kv h7.autostart_after "$(hw_field engineAutoStart)"
+  fi
+else
+  kv h7.start fail
+fi
+mark h7.end
+
+say "================ 验收场景跑完 ================"
+kv scene done
+sed 's/^/  /' "$SCENE_TXT"
+exit 0

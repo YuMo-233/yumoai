@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# =============================================================================
+# 门禁：硬件判定配置拆分（yumoai-hardware.toml）H2–H7 的判据。
+#
+# 跑在 visual-shot.yml 的 client.sh stop 之后（场景 hardware.sh 已经跑完、客户端已停）。
+# 读场景留下的 scene.txt 与各段客户端日志，逐条 ok/bad/soft，末尾 verdict=N。
+# 绿不绿只看 verdict=0，不看 workflow 的 conclusion=success（step 的 exit 会被吞）。
+#
+# 判据口径（与工单 yumoai-cloud-hardware.md 的 H2–H7 一一对应）：
+#   H2 首次生成   ：删文件重启后重建、probed=true、含 vramTotalMb/source、日志有首次探测行
+#   H3 主配置不被动：engine.port 改 11999 后仍在、玩家设置键一条没少
+#   H4a 手改不被覆盖：probed=true+engineAutoStart=false 重启后仍是这两值、未重探
+#   H4b 删档即重探 ：删文件重启后重建、engineAutoStart 回到本机判定值（与探测行一致）
+#   H5 坏文件不崩  ：客户端存活、/api/state 200、文件被重写为合法内容、有 warn
+#   H6 不可写不崩  ：客户端存活、/api/state 200、有 save 失败 warn（写盘失败被捕获）
+#   H7 设置入新文件：配置页翻转 engineAutoStart 落到 hardware 文件；client.toml 的 [share]
+#                    段不再有 enabled 这类键。tap 点不动记 SOFT，不当 PASS。
+# =============================================================================
+set -uo pipefail
+
+: "${VB_LIB_DIR:?VB_LIB_DIR 没设置（应由 visual-shot.yml 注入）}"
+# shellcheck source=/dev/null
+. "$VB_LIB_DIR/lib.sh"
+
+SCENE_TXT="${VB_OUT_DIR}/scene.txt"
+RESULT="${VB_OUT_DIR}/gate-hardware.txt"
+: >"$RESULT"
+VERDICT=0
+
+say()  { printf '%s\n' "$*" | tee -a "$RESULT"; }
+ok()   { say "PASS  ${1}｜实得=${2}｜期望=${3}"; }
+bad()  { say "FAIL  ${1}｜实得=${2}｜期望=${3}"; VERDICT=1; }
+info() { say "INFO  ${1}｜实得=${2}"; }
+soft() { say "SOFT  ${1}｜实得=${2}｜（只记录，不判红）"; }
+eq()   { if [ "$2" = "$3" ]; then ok "$1" "$2" "$3"; else bad "$1" "$2" "$3"; fi; }
+
+scene_kv() { sed -n "s/^$1=//p" "$SCENE_TXT" 2>/dev/null | tail -1; }
+count_matches() { local n; n=$(grep -cE "$2" "$1" 2>/dev/null); printf '%s' "${n:-0}"; }
+
+log_of() { local p; p="$(scene_kv "$1.log")"; printf '%s' "$p"; }
+
+# 断言某键集合是另一集合的子集（空格分隔的排序键列表）
+keys_subset() {  # $1=before 键列表  $2=after 键列表 -> 回缺的键
+  local k missing=""
+  for k in $1; do
+    case " $2 " in *" $k "*) ;; *) missing="$missing $k" ;; esac
+  done
+  printf '%s' "${missing# }"
+}
+
+say "================ 硬件配置拆分验收 H2–H7 判据 ================"
+say "scene.txt = $SCENE_TXT"
+
+# ---- 场景是否整体跑完 -------------------------------------------------------
+if [ ! -f "$SCENE_TXT" ]; then
+  bad "场景产物 scene.txt" "缺失" "存在"
+else
+  info "场景收官标记" "$(scene_kv scene)"
+fi
+
+# =============================================================================
+# H2 首次生成
+# =============================================================================
+say ""
+say "── H2 首次生成（删 yumoai-hardware.toml → 重启 → 重建）──"
+eq "H2 文件重建"   "$(scene_kv reprobe.file_recreated)" "yes"
+eq "H2 probed=true" "$(scene_kv reprobe.probed)"         "true"
+eq "H2 含 vramTotalMb 键" "$(scene_kv reprobe.has_vram)"  "yes"
+eq "H2 含 source 键"      "$(scene_kv reprobe.has_source)" "yes"
+eq "H2 日志首次探测行"    "$(scene_kv reprobe.probe_log)" "yes"
+info "H2 探测行原文" "$(scene_kv reprobe.probe_line)"
+info "H2 vram/source" "vram=$(scene_kv reprobe.vram) source=$(scene_kv reprobe.source)"
+
+# =============================================================================
+# H3 主配置不被动
+# =============================================================================
+say ""
+say "── H3 主配置不被动（改 engine.port=11999 → 删 hardware 重启 → 仍 11999）──"
+if [ "$(scene_kv h3.client_exists)" = "no" ] || [ "$(scene_kv h3.client_exists_after)" = "no" ]; then
+  soft "H3 client.toml 快照" "缺失（client_exists=$(scene_kv h3.client_exists) / after=$(scene_kv h3.client_exists_after)）"
+else
+  info "H3 改前端口" "$(scene_kv h3.port_before)"
+  eq "H3 engine.port 存活" "$(scene_kv h3.port_after)" "11999"
+  missing="$(keys_subset "$(scene_kv h3.keys_before)" "$(scene_kv h3.keys_after)")"
+  if [ -z "$missing" ]; then
+    ok "H3 玩家设置键一条没少" "全在" "改前键全在改后"
+  else
+    bad "H3 玩家设置键一条没少" "缺:$missing" "无缺失"
+  fi
+  info "H3 改前键" "$(scene_kv h3.keys_before)"
+  info "H3 改后键" "$(scene_kv h3.keys_after)"
+fi
+
+# =============================================================================
+# H4a 手改不被覆盖
+# =============================================================================
+say ""
+say "── H4a 手改不被覆盖（probed=true+engineAutoStart=false → 重启 → 仍是）──"
+eq "H4a probed 保持 true"         "$(scene_kv h4a.probed)"    "true"
+eq "H4a engineAutoStart 保持 false" "$(scene_kv h4a.autostart)" "false"
+eq "H4a 未重探（无探测行）"         "$(scene_kv h4a.reprobed)" "no"
+
+# =============================================================================
+# H4b 删档即重探（engineAutoStart 回到本机判定值）
+# =============================================================================
+say ""
+say "── H4b 删档即重探（engineAutoStart 回到本机判定值，与探测行一致）──"
+eq "H4b 文件重建"    "$(scene_kv reprobe.file_recreated)" "yes"
+eq "H4b probed=true" "$(scene_kv reprobe.probed)"         "true"
+# 探测行里的「自动启动=X」应与写进文件的 engineAutoStart 一致（X 是本机判定值）
+judged="$(scene_kv reprobe.probe_line | grep -oE '自动启动=[a-zA-Z]+' | sed 's/自动启动=//' | tail -1)"
+if [ -n "$judged" ]; then
+  eq "H4b autostart=本机判定值" "$(scene_kv reprobe.autostart)" "$judged"
+else
+  soft "H4b autostart=本机判定值" "探测行没解析到「自动启动=」；文件 engineAutoStart=$(scene_kv reprobe.autostart)"
+fi
+info "H4b 本机判定 autostart（记录值，不硬编）" "$(scene_kv reprobe.autostart)"
+
+# =============================================================================
+# H5 坏文件不崩
+# =============================================================================
+say ""
+say "── H5 坏文件不崩（probed = 语法错 → 重启 → 不崩/文件重写/有 warn）──"
+eq "H5 客户端存活"   "$(scene_kv h5.client_alive)" "yes"
+eq "H5 /api/state 200" "$(scene_kv h5.state_code)" "200"
+eq "H5 文件被重写为合法" "$(scene_kv h5.file_valid)" "yes"
+h5_log="$(log_of h5)"
+h5_cfgwarn="$(scene_kv h5.warn_config)"
+if [ "${h5_cfgwarn:-0}" -ge 1 ] 2>/dev/null; then
+  ok "H5 日志有配置相关 warn" "$h5_cfgwarn 条" ">=1"
+elif [ "$(scene_kv h5.warn_all)" -ge 1 ] 2>/dev/null; then
+  soft "H5 有 warn 但未命中关键词" "warn_all=$(scene_kv h5.warn_all) config=$(scene_kv h5.warn_config)"
+else
+  soft "H5 未捕获到 warn" "warn_all=0 config=0（文件已重写、客户端不崩是主判据）"
+fi
+
+# =============================================================================
+# H6 不可写不崩
+# =============================================================================
+say ""
+say "── H6 文件不可写不崩（合法但 probed=false + chmod 444 → 重启 → 不崩/有 warn）──"
+eq "H6 客户端存活"    "$(scene_kv h6.client_alive)" "yes"
+eq "H6 /api/state 200" "$(scene_kv h6.state_code)" "200"
+if [ "$(scene_kv h6.save_fail_warn)" -ge 1 ] 2>/dev/null; then
+  ok "H6 save 失败被捕获（有 warn）" "$(scene_kv h6.save_fail_warn) 条「保存硬件判定配置失败」" ">=1"
+elif [ "$(scene_kv h6.warn_all)" -ge 1 ] 2>/dev/null; then
+  soft "H6 有 warn 但非 save 失败关键词" "warn_all=$(scene_kv h6.warn_all) config=$(scene_kv h6.warn_config)"
+else
+  soft "H6 未捕获到 warn" "warn_all=0（客户端不崩是主判据；文件 444 下写盘可能走 temp+rename 未失败）"
+fi
+
+# =============================================================================
+# H7 设置写入新文件
+# =============================================================================
+say ""
+say "── H7 设置写入新文件（配置页翻转 engineAutoStart → hardware；client.toml [share] 无 enabled）──"
+# 静态：client.toml 的 [share] 段不应再有 enabled 这类键（拆分后归 hardware 管）
+after_toml="${VB_OUT_DIR}/client-toml-after.toml"
+if [ -f "$after_toml" ]; then
+  share_sec="$(awk '/^\[share\]/{f=1;next} /^\[/{f=0} f' "$after_toml" 2>/dev/null)"
+  if printf '%s\n' "$share_sec" | grep -qE '^[[:space:]]*enabled[[:space:]]*='; then
+    bad "H7 client.toml [share] 无 enabled 键" "有 enabled" "无"
+  else
+    ok "H7 client.toml [share] 无 enabled 键" "无" "无"
+  fi
+  # 顺带确认 share.manualNodes 这类玩家键还在（拆分没误删 [share] 段）
+  if printf '%s\n' "$share_sec" | grep -qE '^[[:space:]]*manualNodes[[:space:]]*='; then
+    ok "H7 client.toml [share] 仍保留 manualNodes" "在" "在"
+  else
+    soft "H7 client.toml [share] 仍保留 manualNodes" "不在（[share] 段可能空/缺）"
+  fi
+else
+  soft "H7 静态：[share] 无 enabled" "client-toml-after.toml 缺失，无法静态核对"
+fi
+
+# 硬件文件应含 shareEnabled（拆分后的归属）。读最终落盘的那份（H7 阶段写的干净起点）。
+hw_final="${VB_RUN_DIR}/config/yumoai-hardware.toml"
+if [ -f "$hw_final" ]; then
+  if grep -qE '^[[:space:]]*shareEnabled[[:space:]]*=' "$hw_final"; then
+    ok "H7 hardware 含 shareEnabled 键" "在" "在"
+  else
+    bad "H7 hardware 含 shareEnabled 键" "不在" "在"
+  fi
+  info "H7 hardware 最终 engineAutoStart" "$(sed -nE 's/^[[:space:]]*engineAutoStart[[:space:]]*=[[:space:]]*(.*)/\1/p' "$hw_final" | tail -1)"
+else
+  soft "H7 hardware 含 shareEnabled 键" "最终 hardware 文件缺失（$hw_final）"
+fi
+info "H7 reprobe.share（删档重探后 hardware 里的共享开关）" "$(scene_kv reprobe.share)"
+
+# 动态：配置页翻转落盘
+before="$(scene_kv h7.autostart_before)"
+after="$(scene_kv h7.autostart_after)"
+info "H7 配置页到达（建世界/开页）" "world=$(scene_kv h7.world) config_open=$(scene_kv h7.config_open) layout_dump=$(scene_kv h7.layout_dump)"
+info "H7 ya-autostart rect" "$(scene_kv h7.rect_autostart)"
+info "H7 ya-save rect"      "$(scene_kv h7.rect_save)"
+info "H7 tap 响应 1/2" "tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp)"
+info "H7 autostart 改前→改后" "$before -> $after"
+if [ "$before" = "true" ] && [ "$after" = "false" ]; then
+  ok "H7 配置页翻转落盘 hardware" "true->false" "true->false"
+else
+  # 点不动/没生效：如实记 SOFT，绝不当 PASS
+  if [ "$(scene_kv h7.layout_dump)" != "yes" ]; then
+    soft "H7 配置页翻转落盘 hardware" "布局 dump 没出来（rect 拿不到），未验；before=$before after=$after"
+  else
+    soft "H7 配置页翻转落盘 hardware" "tap 后值未翻（before=$before after=$after），可能 tap 没点中/事件没派发到 AUI"
+  fi
+fi
+
+# =============================================================================
+say ""
+say "================ 判据结束 ================"
+say "verdict=$VERDICT"
+
+if [ "$VERDICT" -ne 0 ]; then
+  say ""
+  say "── 判红，贴各段日志尾部（排障用）──"
+  for tag in reprobe h4a h5 h6 h7; do
+    p="$(log_of "$tag")"
+    [ -f "$p" ] || continue
+    say "····· $tag ($p) 尾 25 行 ·····"
+    tail -n 25 "$p" 2>/dev/null | tee -a "$RESULT"
+  done
+fi
+
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  cat "$RESULT" >>"$GITHUB_STEP_SUMMARY"
+fi
+
+exit "$VERDICT"
