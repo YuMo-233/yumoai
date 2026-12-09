@@ -35,15 +35,27 @@ public final class YumoAiHistory {
          * 重新打开面板、滚动重建日志时照片还在（G-AICORE-45）。</p>
          */
         public final String imagePath;
+        /**
+         * 这条消息进来的时刻（{@link System#currentTimeMillis()}），只给聊天栏画时间分隔用。
+         *
+         * <p>{@code 0} 表示「不知道时间」（直接 new 出来的老条目 / 回放），
+         * 这种条目不参与「间隔超 5 分钟」的判定，也不画时间行。</p>
+         */
+        public final long timeMillis;
 
         public Entry(boolean user, String text) {
             this(user, text, null);
         }
 
         public Entry(boolean user, String text, String imagePath) {
+            this(user, text, imagePath, 0L);
+        }
+
+        public Entry(boolean user, String text, String imagePath, long timeMillis) {
             this.user = user;
             this.text = text == null ? "" : text;
             this.imagePath = imagePath == null || imagePath.isBlank() ? null : imagePath;
+            this.timeMillis = timeMillis;
         }
 
         /**
@@ -70,19 +82,33 @@ public final class YumoAiHistory {
      * <p>有图时文字可以为空（界面上只显示照片）；两者都空才忽略。</p>
      */
     public void addUser(String text, String imagePath) {
+        addUser(text, imagePath, System.currentTimeMillis());
+    }
+
+    /**
+     * 加一条玩家消息，并钉死它的时刻。
+     *
+     * <p>只给测试 / 回放用：时间分隔按「上一条与本条相差多少」画，测试得能造出确定的间隔。</p>
+     */
+    public void addUser(String text, String imagePath, long timeMillis) {
         boolean hasText = text != null && !text.isBlank();
         boolean hasImage = imagePath != null && !imagePath.isBlank();
         if (!hasText && !hasImage) {
             return;
         }
-        entries.add(new Entry(true, text, imagePath));
+        entries.add(new Entry(true, text, imagePath, timeMillis));
     }
 
     public void addAssistant(String text) {
+        addAssistant(text, System.currentTimeMillis());
+    }
+
+    /** 加一条模型消息，并钉死它的时刻（测试 / 回放用，理由同 {@link #addUser(String, String, long)}）。 */
+    public void addAssistant(String text, long timeMillis) {
         if (text == null || text.isEmpty()) {
             return;
         }
-        entries.add(new Entry(false, text));
+        entries.add(new Entry(false, text, null, timeMillis));
     }
 
     /** 清空。 */

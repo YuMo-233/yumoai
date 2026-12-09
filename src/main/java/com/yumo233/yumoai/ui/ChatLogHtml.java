@@ -1,7 +1,11 @@
 package com.yumo233.yumoai.ui;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
@@ -16,8 +20,36 @@ import com.yumo233.yumoai.core.YumoAiInlineHtml;
  *   <li>{@code renderChat} 的内容指纹也在这里算，指纹里必须带上工具记录和图片路径，
  *       否则「工具结束了但历史没变」「同样的 caption 连发两张照片」时 DOM 不会重建。</li>
  * </ul>
+ *
+ * <h2>布局：一行一条消息（G-AICORE-53）</h2>
+ *
+ * <p>每个可见元素都是 {@code #ya-log} 这个纵向 flex 容器的子项，一行一条：</p>
+ * <pre>
+ * &lt;div class="ya-row ya-self"&gt;&lt;div class="ya-bubble"&gt;玩家的话&lt;/div&gt;&lt;/div&gt;
+ * &lt;div class="ya-row ya-other"&gt;&lt;div class="ya-bubble"&gt;AI 的话&lt;/div&gt;&lt;/div&gt;
+ * &lt;div class="ya-time"&gt;14:03&lt;/div&gt;
+ * </pre>
+ *
+ * <p>左右靠行容器的 {@code justify-content} 分（{@code ya-self} 靠右、{@code ya-other} 靠左），
+ * 气泡自己的宽度按内容自适应、上限在 CSS 里（{@code max-width: 68%}）。没有头像——主人点名不要。</p>
+ *
+ * <p>{@code ya-self} / {@code ya-other} <b>只出现在行容器上</b>，一条消息各一次：
+ * 气泡上也挂一遍的话「数出现次数」那条门禁（G-AICORE-56）就会翻倍。</p>
+ *
+ * <h2>时间分隔（G-AICORE-55）</h2>
+ *
+ * <p>相邻两条消息（历史里的顺序，不含工具记录与待发那条）时间差<b>超过</b> 5 分钟才在中间插一条
+ * 居中的 {@code ya-time}，格式 {@code HH:mm}。时间戳为 0（不知道时间的老条目 / 回放）
+ * 一律不参与判定，也就不会有时间行。</p>
  */
 public final class ChatLogHtml {
+
+    /** 时间分隔阈值：间隔超过这么久才插一条时间（毫秒）。 */
+    static final long TIME_GAP_MILLIS = 5 * 60 * 1000L;
+
+    /** 时间行格式：{@code HH:mm}，24 小时制（跟微信 / 豆包一致）。 */
+    private static final DateTimeFormatter TIME_FORMAT =
+            DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT);
 
     private ChatLogHtml() {
     }
@@ -65,10 +97,13 @@ public final class ChatLogHtml {
         for (int i = 0; i < size; i++) {
             appendRecordsAt(sb, records, i);
             YumoAiHistory.Entry e = history.get(i);
+            if (showsTime(history, i)) {
+                sb.append("<div class=\"ya-time\">").append(formatTime(e.timeMillis)).append("</div>");
+            }
             if (e.user) {
                 appendUserBubbleHtml(sb, e.text, e.imagePath);
             } else {
-                appendBubbleHtml(sb, "ya-ai", e.text);
+                appendBubbleHtml(sb, "ya-other", e.text);
             }
         }
         for (ToolCallLog.Entry record : records) {
@@ -83,12 +118,18 @@ public final class ChatLogHtml {
             sb.append(record.html());
         }
         if (errorText != null) {
-            appendBubbleHtml(sb, "ya-error", errorText);
+            sb.append("<div class=\"ya-row ya-notice\">")
+                    .append("<div class=\"ya-bubble ya-error\">")
+                    .append(YumoAiInlineHtml.toHtml(errorText))
+                    .append("</div></div>");
         }
         if (liveText != null && !liveText.isEmpty()) {
-            sb.append("<div id=\"ya-live\" class=\"ya-msg ya-ai ya-live\">")
+            // 流式那条不是「已定的 AI 消息」：行容器不挂 ya-other，
+            // 免得把 G-AICORE-56 的「ya-other 次数 == assistant 条数」带偏。
+            sb.append("<div class=\"ya-row ya-live-row\">")
+                    .append("<div id=\"ya-live\" class=\"ya-bubble ya-live\">")
                     .append(YumoAiInlineHtml.toHtml(liveText))
-                    .append("</div>");
+                    .append("</div></div>");
         }
         return sb.toString();
     }
@@ -127,6 +168,29 @@ public final class ChatLogHtml {
                 + "\u0001" + (log == null ? "" : log.fingerprint());
     }
 
+    /**
+     * 第 {@code index} 条消息前面要不要画时间行。
+     *
+     * <p>规矩：跟<b>上一条历史消息</b>相隔超过 5 分钟才画，第一条不画（上面没有「上一条」），
+     * 任一方时间戳为 0 也不画。所以同一分钟里连发的几条只会在组头出现一次时间。</p>
+     */
+    static boolean showsTime(List<YumoAiHistory.Entry> history, int index) {
+        if (index <= 0 || index >= history.size()) {
+            return false;
+        }
+        long now = history.get(index).timeMillis;
+        long previous = history.get(index - 1).timeMillis;
+        if (now <= 0 || previous <= 0) {
+            return false;
+        }
+        return now - previous > TIME_GAP_MILLIS;
+    }
+
+    /** 时间行文字：{@code HH:mm}，按本机时区（玩家看到的钟点就是自己系统的钟点）。 */
+    static String formatTime(long timeMillis) {
+        return TIME_FORMAT.format(Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()));
+    }
+
     private static void appendRecordsAt(StringBuilder sb, List<ToolCallLog.Entry> records, int index) {
         for (ToolCallLog.Entry record : records) {
             if (record.anchor == index) {
@@ -136,17 +200,18 @@ public final class ChatLogHtml {
     }
 
     /**
-     * 玩家气泡：有图先画图，再画文字。
+     * 玩家那一行：行容器靠右，里面是气泡。
      *
-     * <p>caption 为空就只输出 {@code <img>}，不生成空文字节点（G-AICORE-48）；
-     * 图加载不出来时有 alt 文案和边框占位，不会留一片空白。</p>
+     * <p>有图就先画图再画字（图在上、字在下）：caption 为空只输出 {@code <img>}，
+     * 不生成空文字节点（G-AICORE-48）；图加载不出来时有 alt 文案和边框占位，不会留一片空白。</p>
      */
     private static void appendUserBubbleHtml(StringBuilder sb, String text, String imagePath) {
         if (imagePath == null || imagePath.isBlank()) {
-            appendBubbleHtml(sb, "ya-user", text);
+            appendBubbleHtml(sb, "ya-self", text);
             return;
         }
-        sb.append("<div class=\"ya-msg ya-user ya-photo-msg\">")
+        sb.append("<div class=\"ya-row ya-self\">")
+                .append("<div class=\"ya-bubble ya-photo-bubble\">")
                 .append("<img class=\"ya-photo\" src=\"")
                 .append(YumoAiInlineHtml.toHtml(imagePath))
                 .append("\" alt=\"照片加载失败\">");
@@ -156,12 +221,17 @@ public final class ChatLogHtml {
                     .append(YumoAiInlineHtml.toHtml(caption))
                     .append("</div>");
         }
-        sb.append("</div>");
+        sb.append("</div></div>");
     }
 
-    private static void appendBubbleHtml(StringBuilder sb, String classes, String text) {
-        sb.append("<div class=\"ya-msg ").append(classes).append("\">")
+    /**
+     * 一行消息：行容器带 {@code side}（{@code ya-self} / {@code ya-other} / {@code ya-notice}），
+     * 气泡在行里。
+     */
+    private static void appendBubbleHtml(StringBuilder sb, String side, String text) {
+        sb.append("<div class=\"ya-row ").append(side).append("\">")
+                .append("<div class=\"ya-bubble\">")
                 .append(YumoAiInlineHtml.toHtml(text == null ? "" : text))
-                .append("</div>");
+                .append("</div></div>");
     }
 }

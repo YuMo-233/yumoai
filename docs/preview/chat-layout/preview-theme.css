@@ -1,0 +1,97 @@
+/*
+ * 静态预览用的 Ore 主题薄壳。
+ *
+ * 真机上 chat-screen.html 先加载 /apricityui/theme/ore/ore.css（ApricityUI 模组里的主题，
+ * 浏览器里没有这个路径），再加载 chat.css。这里只抄主题里**本页用到的那几样**：
+ *   - .ore-theme 的 --ore-* 颜色 token（数值与 ore.css 一致）；
+ *   - .button / .button-small / .button-tertiary、.form-input、.input-group 的基础外观。
+ * 字体不走 OreRegular（主题字体是二进制文件，不随预览分发），落到 Microsoft YaHei。
+ *
+ * 预览只负责「看布局」，不参与门禁；门禁读的是源码里的 chat.css 与 ChatLogHtml。
+ */
+
+.ore-theme {
+  --ink: #f4f5f7;
+  --ink-muted: #b6bac1;
+  --ink-dark: #191a1c;
+  --surface: #48494a;
+  --surface-deep: #313233;
+  --surface-soft: #d0d1d4;
+  --edge: #1e1e1f;
+  --edge-light: #77797c;
+  --green: #3c8527;
+  --green-hover: #2a641c;
+  --green-shadow: #1d4d13;
+  --gold: #f0b92d;
+  --red: #b33b31;
+  --danger: #d45b50;
+  --ore-ink: var(--ink);
+  --ore-ink-muted: var(--ink-muted);
+  --ore-ink-dark: var(--ink-dark);
+  --ore-surface: var(--surface);
+  --ore-surface-deep: var(--surface-deep);
+  --ore-surface-soft: var(--surface-soft);
+  --ore-edge: var(--edge);
+  --ore-edge-light: var(--edge-light);
+  --ore-green: var(--green);
+  --ore-green-hover: var(--green-hover);
+  --ore-green-shadow: var(--green-shadow);
+  --ore-gold: var(--gold);
+  --ore-red: var(--red);
+  --ore-danger: var(--danger);
+}
+
+/* 面板底下原本是游戏世界，预览里垫一块深灰，免得截图是透明底。 */
+body.ya-screen {
+  background: #202124;
+}
+
+.ore-theme .button {
+  margin: 0;
+  border: 3px solid var(--edge);
+  color: #ffffff;
+  background: var(--green);
+  box-shadow:
+    inset 0 -6px var(--green-shadow),
+    inset 3px 3px rgba(255, 255, 255, 0.22),
+    inset -3px -9px rgba(0, 0, 0, 0.12);
+  font-family: "Microsoft YaHei", sans-serif;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
+}
+
+.ore-theme .button-tertiary {
+  color: var(--ink-dark);
+  background: var(--surface-soft);
+  box-shadow:
+    inset 0 -6px #58585a,
+    inset 3px 3px rgba(255, 255, 255, 0.55),
+    inset -3px -9px rgba(0, 0, 0, 0.08);
+  text-shadow: none;
+}
+
+.ore-theme .form-input {
+  width: 100%;
+  border: 3px solid var(--edge);
+  color: #ffffff;
+  background: var(--surface-deep);
+  box-shadow: inset 0 5px #242425;
+  font-family: "Microsoft YaHei", sans-serif;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.ore-theme .input-group {
+  width: 100%;
+  display: flex;
+}
+
+.ore-theme .input-group .form-input {
+  min-width: 0;
+  flex: 1;
+}
+
+.ore-theme .input-group .button {
+  min-width: 96px;
+}
