@@ -1341,6 +1341,11 @@ public final class YumoAiUi {
      * <p>入口是 {@code /yumoai uirects}，给界面缩放门禁（item 117 / G16、G17）取证用；
      * 不写屏幕、不改 DOM，截图和探针可以随便穿插跑。</p>
      */
+    /** 按当前历史 / 工具记录重画一次消息区（取证命令塞完数据后调用）。 */
+    public static void refreshChat() {
+        renderChatNow();
+    }
+
     public static void dumpUiRects() {
         YumoAiUiProbe.dump();
     }

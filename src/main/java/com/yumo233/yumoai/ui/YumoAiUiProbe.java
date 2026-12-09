@@ -143,8 +143,71 @@ final class YumoAiUiProbe {
         for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
             if (doc != null && !doc.isDisposed()) {
                 emitChatStack(doc, YumoAiUi.SCREEN_PATH);
+                emitChatBubbleCounts(doc, YumoAiUi.SCREEN_PATH);
             }
         }
+    }
+
+    /**
+     * 气泡 / 工具块计数与代表性矩形（G-AICORE-61 取证）。
+     *
+     * <p>为什么要单独一行：{@link #dumpPage} 每个选择器只取第一个元素，数不出「几条消息几个气泡」，
+     * 也看不出 AI 气泡到底有没有。这里一次数全，并挑玩家气泡、AI 气泡、第一个工具块各量一份矩形，
+     * 门禁可以判「气泡数 = 消息数」「AI 气泡有正尺寸」「气泡没越出日志区」。</p>
+     */
+    private static void emitChatBubbleCounts(Document doc, String path) {
+        List<Element> rows = doc.querySelectorAll("#ya-log .ya-row");
+        List<Element> selfRows = doc.querySelectorAll("#ya-log .ya-self");
+        List<Element> otherRows = doc.querySelectorAll("#ya-log .ya-other");
+        List<Element> bubbles = doc.querySelectorAll("#ya-log .ya-bubble");
+        List<Element> tools = doc.querySelectorAll("#ya-log .ya-tool");
+        Element log = doc.querySelector("#ya-log");
+        Element logRectOwner = log;
+        Element.DOMRect logRect = logRectOwner == null ? null : logRectOwner.getBoundingClientRect();
+        Element aiBubble = doc.querySelector("#ya-log .ya-row.ya-other .ya-bubble");
+        Element playerBubble = doc.querySelector("#ya-log .ya-row.ya-self .ya-bubble");
+        Element toolBlock = doc.querySelector("#ya-log .ya-tool");
+
+        boolean insideLog = true;
+        if (logRect != null) {
+            for (Element bubble : bubbles) {
+                Element.DOMRect r = bubble.getBoundingClientRect();
+                if (r == null) {
+                    continue;
+                }
+                if (r.x < logRect.x - 0.5d || r.right > logRect.right + 0.5d) {
+                    insideLog = false;
+                    break;
+                }
+            }
+        }
+        boolean toolInside = true;
+        if (logRect != null) {
+            for (Element block : tools) {
+                Element.DOMRect r = block.getBoundingClientRect();
+                if (r != null && (r.x < logRect.x - 0.5d || r.right > logRect.right + 0.5d)) {
+                    toolInside = false;
+                    break;
+                }
+            }
+        }
+        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
+                "%s uibubbles doc=%s rows=%d self=%d other=%d bubbles=%d tools=%d "
+                        + "playerBubble=%s aiBubble=%s toolBlock=%s insideLog=%b toolInside=%b",
+                PREFIX, path, rows.size(), selfRows.size(), otherRows.size(), bubbles.size(), tools.size(),
+                rectText(playerBubble), rectText(aiBubble), rectText(toolBlock), insideLog, toolInside));
+    }
+
+    /** 矩形读成 {@code x,y,w,h}；元素不在场就写 {@code none}。 */
+    private static String rectText(Element element) {
+        if (element == null) {
+            return "none";
+        }
+        Element.DOMRect r = element.getBoundingClientRect();
+        if (r == null) {
+            return "none";
+        }
+        return Math.round(r.x) + "," + Math.round(r.y) + "," + Math.round(r.width) + "," + Math.round(r.height);
     }
 
     /**

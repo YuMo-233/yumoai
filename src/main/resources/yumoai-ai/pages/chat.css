@@ -58,18 +58,36 @@ body.ya-config-body {
     /* 面板实心底色（不透明）。面板底下永远垫着游戏世界，也垫着左下角的
        原版聊天 HUD —— 面板半透明时原版那两行聊天字会透出来，跟
        #ya-status 的白字叠在同一条基线上（3 档 512×288 视口实测，见报告）。
-       底必须全不透明，这是唯一不靠视口算数、任何档位都不再糊的修法。 */
-    --ya-surface: #0e1013;
+       底必须全不透明，这是唯一不靠视口算数、任何档位都不再糊的修法。
+       暗色磨砂观感靠「近黑实心底 + 1px 亮边 + 内阴影 + 里面再垫一层半透明」做，
+       不写 backdrop-filter（AUI 1.3.2 没有）。 */
+    --ya-surface: #101216;
 
-    /* 对话区（G-AICORE-51~56）：参照豆包 / 通义千问 / 腾讯元宝的桌面端。
-       浅灰消息区 + 绿色小气泡靠右、AI 靠左不加气泡；颜色与圆角只在这里定义一次。 */
-    --ya-chat-bg: #ededed;          /* 消息区浅灰底 */
-    --ya-bubble-self: #95ec69;      /* 玩家气泡（浅绿） */
-    --ya-bubble-other: #ffffff;     /* AI 气泡底色（不加气泡时透明，留给引用块） */
-    --ya-bubble-ink: #1a1a1a;       /* 气泡里的字（深灰） */
-    --ya-bubble-time: #9a9a9a;      /* 居中时间小字 */
-    --ya-bubble-radius: 6px;
-    --ya-photo-radius: 4px;
+    /* 对话区（G-AICORE-61~64）：参照 Claude Code 桌面版 / 国内 AI 助手的暗色对话。
+       深色消息区 + 玩家/AI 各自的气泡 + 块状工具调用；颜色与圆角只在这里定义一次。
+       消息区那层是半透明黑，但底下垫着不透明的 --ya-surface，所以游戏世界透不上来。 */
+    --ya-chat-bg: rgba(6, 8, 12, 0.55);   /* 消息区：近黑、微冷 */
+    --ya-bubble-self: #2a3240;            /* 玩家气泡：深蓝灰 */
+    --ya-bubble-self-edge: #3d4a5e;       /* 玩家气泡 1px 亮边 */
+    --ya-bubble-other: #1a1e24;           /* AI 气泡：中性深灰 */
+    --ya-bubble-other-edge: #2c333c;      /* AI 气泡 1px 亮边 */
+    --ya-bubble-ink: #e4e7ec;             /* 气泡里的字：近白 */
+    --ya-bubble-time: #7f8894;            /* 居中时间/次要小字 */
+    --ya-bubble-radius: 10px;
+    --ya-bubble-tail: 4px;                /* 靠说话人那一角的「尾巴」圆角 */
+    --ya-photo-radius: 6px;
+
+    /* 工具调用块：比气泡再深一档，头行略亮、结果区垫等宽感的深底。 */
+    --ya-tool-bg: #171b21;
+    --ya-tool-head-bg: #1e242c;
+    --ya-tool-edge: #2f3742;
+    --ya-tool-code-bg: #0e1218;
+    --ya-tool-ink: #c7ced8;
+    --ya-tool-result-ink: #9fb0c0;
+    --ya-accent: #5aa9ff;
+    --ya-ok: #63b981;
+    --ya-fail: #e27a72;
+    --ya-gold: #d9a94a;
 }
 
 html,
@@ -138,9 +156,10 @@ body.ya-screen {
     overflow: hidden;
     color: var(--ore-ink);
     background: var(--ya-surface);
-    border: 2px solid var(--ore-edge);
-    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
-                inset -1px -1px rgba(0, 0, 0, 0.35);
+    /* 1px 亮边 + 两道内阴影就是 AUI 版的「磨砂玻璃」：上缘一道高光、下缘一道暗边。 */
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: inset 0 1px rgba(255, 255, 255, 0.08),
+                inset 0 -1px rgba(0, 0, 0, 0.55);
     border-radius: var(--ya-bubble-radius);
 }
 
@@ -170,10 +189,9 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
-/* 消息区：浅灰底（--ya-chat-bg），行距 10px、首尾 10px 内边距（豆包 / 千问桌面端的量级）。
-   高度吃掉面板里除头/状态行/输入行以外的全部，内容超出时内部滚动
-   （Java 侧负责把 scrollTop 拉到最底）。不再写死高度 —— 写死的高度在矮视口里
-   会把输入行挤出面板。 */
+/* 消息区：半透明近黑（底下垫着不透明的面板底，游戏世界透不上来），
+   行距 8px、首尾 8px 内边距。高度吃掉面板里除头/状态行/输入行以外的全部，
+   内容超出时内部滚动（Java 侧负责把 scrollTop 拉到最底）。 */
 #ya-log {
     flex: 1 1 auto;
     min-height: 0;
@@ -181,11 +199,11 @@ body.ya-screen {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px;
+    gap: 8px;
+    padding: 8px;
     background: var(--ya-chat-bg);
     scrollbar-width: thin;
-    scrollbar-color: rgba(0, 0, 0, 0.28) transparent;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
 /* 一行一条消息（G-AICORE-53）：行容器吃满消息区宽度，左右分侧全靠它自己的
@@ -207,13 +225,16 @@ body.ya-screen {
 /* 气泡：按内容自适应，上限 68%（G-AICORE-54 的 68% 落在这里）。
    图片是气泡里的 100%，气泡再被这条上限收住，所以图片最宽 = 消息区 68%。
    flex: 0 1 auto + max-width 走的是 AUI 的 flex 项收缩路径：项宽先取内容宽，
-   再被 max-width 钳制；折行宽度取元素自己的已用宽度，跟着气泡一起收。 */
+   再被 max-width 钳制；折行宽度取元素自己的已用宽度，跟着气泡一起收。
+   1px 边框 + 圆角 + 靠说话人那一角收小（border-bottom-right-radius），就是桌面端气泡的样子。 */
 #ya-log .ya-bubble {
     flex: 0 1 auto;
     box-sizing: border-box;
     max-width: 68%;
-    padding: 8px 10px;
+    padding: 7px 9px;
+    border: 1px solid var(--ya-bubble-other-edge);
     border-radius: var(--ya-bubble-radius);
+    border-bottom-left-radius: var(--ya-bubble-tail);
     color: var(--ya-bubble-ink);
     background: var(--ya-bubble-other);
     font-size: var(--ya-font);
@@ -223,18 +244,21 @@ body.ya-screen {
     overflow-wrap: break-word;
 }
 
-/* 玩家气泡：浅绿（#95EC69），深灰字。 */
+/* 玩家气泡：深蓝灰底 + 更亮的 1px 边，尾巴在右下角。 */
 #ya-log .ya-row.ya-self .ya-bubble {
     background: var(--ya-bubble-self);
+    border-color: var(--ya-bubble-self-edge);
+    border-bottom-left-radius: var(--ya-bubble-radius);
+    border-bottom-right-radius: var(--ya-bubble-tail);
 }
 
-/* AI 回复：不加气泡（网页版豆包 / 千问的做法）——直接在浅灰底上排版，
-   可用宽度到 88%，长文自然折行。底色 #FFFFFF 那份 token 留给引用块之类的白底块。 */
+/* AI 回复：也有气泡（这次要修的就是「只有玩家有气泡」）——中性深灰底、靠左、
+   尾巴在左下角；可用宽度放到 86%，长文、多段、代码块都装得下。 */
 #ya-log .ya-row.ya-other .ya-bubble,
 #ya-log .ya-live-row .ya-bubble {
-    max-width: 88%;
-    padding: 0;
-    background: transparent;
+    max-width: 86%;
+    background: var(--ya-bubble-other);
+    border-color: var(--ya-bubble-other-edge);
 }
 
 /* 行内加粗：AUI 没有 UA 默认样式表，<strong> 得自己给重量。 */
@@ -289,54 +313,107 @@ body.ya-screen {
 /* 正在流式输出的那条：末尾带一个光标块，出完就摘掉。 */
 #ya-log .ya-bubble.ya-live::after {
     content: "▌";
-    color: #4b8b3b;
+    color: var(--ya-accent);
 }
 
-/* 出错那一行：浅红底 + 深红字（消息区是浅底，原来那套浅粉字在这儿看不清）。 */
+/* 出错那一行：深红底 + 浅红字（暗色消息区里原来那套浅粉底会亮得刺眼）。 */
 #ya-log .ya-bubble.ya-error {
-    color: #b3261e;
-    background: #fde7e6;
+    color: #f2b8b2;
+    background: #3a1f1d;
+    border-color: #6b3733;
 }
 
 /* 工具调用记录：<div class="ya-tool ya-tool-running|ya-tool-ok|ya-tool-fail" title="全文">
-   刻意跟气泡区分开 —— 没有头像框、没有底色、没有边框、不进 78% 那一列，而是一条铺满
-   宽度的流水账；字比气泡淡，靠行首的 ⚙ 认。宽度写死 100% + box-sizing：AUI 折行
-   量的是最近一层祖先的「已用宽度」，只写 max-width 的话中文会整行冲出容器。 */
+   Claude Code 桌面版那种「一块」：头行是工具名 + 状态（浅一档的底色 + 底边），
+   下面内容区先放这次在干什么（标签），再放结果摘要（深底 + 左边框，像代码块）。
+   按块状排版后不再靠 100% 宽度的流水账折行：块自己 width:100% + border-box，
+   内部各行再按断行规则收，长中文不会冲出边框。 */
 #ya-log .ya-tool {
     flex: 0 0 auto;
     align-self: stretch;
     width: 100%;
     box-sizing: border-box;
-    padding: 0 2px;
-    color: var(--ore-ink-muted);
+    padding: 0;
+    overflow: hidden;
+    color: var(--ya-tool-ink);
+    background: var(--ya-tool-bg);
+    border: 1px solid var(--ya-tool-edge);
+    border-radius: 8px;
     font-size: var(--ya-font);
     line-height: var(--ya-line);
-    white-space: pre-wrap;
+    white-space: normal;
     word-break: break-all;
     overflow-wrap: break-word;
 }
 
-#ya-log .ya-tool .ya-tool-icon {
-    color: var(--ore-gold);
+/* 头行：工具名和状态排在同一行，长了就省略号，全文仍在 title 上。 */
+#ya-log .ya-tool .ya-tool-head {
+    padding: 3px 6px;
+    background: var(--ya-tool-head-bg);
+    border-bottom: 1px solid var(--ya-tool-edge);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-#ya-log .ya-tool .ya-tool-label {
-    color: var(--ore-ink);
+#ya-log .ya-tool .ya-tool-icon {
+    color: var(--ya-gold);
+}
+
+#ya-log .ya-tool .ya-tool-name {
+    color: var(--ya-tool-ink);
 }
 
 #ya-log .ya-tool .ya-tool-state {
-    color: var(--ore-ink-muted);
+    margin-left: 4px;
+    color: var(--ya-bubble-time);
+}
+
+#ya-log .ya-tool .ya-tool-body {
+    padding: 4px 6px 5px;
+}
+
+#ya-log .ya-tool .ya-tool-label {
+    color: var(--ya-tool-ink);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* 结果区：深底 + 左边框，像 Claude Code 里的工具输出块；和「在干什么」分开。 */
+#ya-log .ya-tool .ya-tool-result {
+    margin-top: 3px;
+    padding: 3px 5px;
+    color: var(--ya-tool-result-ink);
+    background: var(--ya-tool-code-bg);
+    border-left: 2px solid var(--ya-tool-edge);
+    white-space: pre-wrap;
+    word-break: break-all;
 }
 
 #ya-log .ya-tool.ya-tool-ok .ya-tool-state {
-    color: var(--ore-green);
+    color: var(--ya-ok);
 }
 
-/* 失败那行整体偏红，扫一眼就知道哪个工具没成。 */
-#ya-log .ya-tool.ya-tool-fail,
-#ya-log .ya-tool.ya-tool-fail .ya-tool-label,
-#ya-log .ya-tool.ya-tool-fail .ya-tool-state {
-    color: #f6c9c5;
+#ya-log .ya-tool.ya-tool-running .ya-tool-state {
+    color: var(--ya-accent);
+}
+
+/* 失败那整块偏红：边框 / 头行状态 / 结果区一起变色，扫一眼就知道哪个工具没成。 */
+#ya-log .ya-tool.ya-tool-fail {
+    border-color: #5a3230;
+}
+
+#ya-log .ya-tool.ya-tool-fail .ya-tool-head {
+    border-bottom-color: #5a3230;
+}
+
+#ya-log .ya-tool.ya-tool-fail .ya-tool-state,
+#ya-log .ya-tool.ya-tool-fail .ya-tool-result {
+    color: var(--ya-fail);
+}
+
+#ya-log .ya-tool.ya-tool-fail .ya-tool-result {
+    border-left-color: #7a3b37;
 }
 
 /* 空历史时的引导语。
@@ -348,8 +425,8 @@ body.ya-screen {
     align-self: stretch;
     box-sizing: border-box;
     width: 100%;
-    /* 消息区是浅灰底了，引导语得用中灰（原来的 --ore-ink-muted 是给深底配的，浅底上发白）。 */
-    color: #8a8a8a;
+    /* 消息区回到暗色了，引导语用中灰（暗底上 --ore-ink-muted 正好）。 */
+    color: var(--ore-ink-muted);
     font-size: var(--ya-font);
     line-height: 13px;
     text-align: center;
@@ -360,11 +437,11 @@ body.ya-screen {
 
 #ya-status {
     flex: 0 0 auto;
-    padding: 1px 10px 2px;
-    /* 状态行跟着消息区走浅底：否则面板中段夹一条深色横杠，把「上浅下浅」切成两截。 */
-    color: #8a8a8a;
+    padding: 1px 8px 2px;
+    /* 状态行跟消息区同一档暗底，只靠一条极细的亮线跟输入区分开。 */
+    color: var(--ya-bubble-time);
     background: var(--ya-chat-bg);
-    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
     font-size: var(--ya-font);
     line-height: var(--ya-line);
     white-space: nowrap;
@@ -372,8 +449,8 @@ body.ya-screen {
     text-overflow: ellipsis;
 }
 
-/* 底部输入条：豆包 / 千问桌面端那种「整条圆角输入框 + 发送键贴右端」。
-   输入框本身去掉边框和底色（外面那层胶囊就是它的边框），发送键做成绿色圆角小块。
+/* 底部输入条：暗色圆角胶囊 + 蓝色发送键（Claude Code 桌面版的输入区就是深底 + 亮色按钮）。
+   输入框本身去掉边框和底色（外面那层胶囊就是它的边框），发送键做成蓝色圆角小块。
    选择器写到 .ya-screen 这一层：主题的 `.input-group { width: 100% }` 权重是 (0,2,0)，
    这里加左右 margin 之后必须把 width 交回 auto（靠 flex 的 stretch 撑满面板内宽），
    否则 100% + 两侧 margin 会顶出面板，发送键右半边被面板裁掉。 */
@@ -382,9 +459,10 @@ body.ya-screen {
     align-items: center;
     gap: 6px;
     width: auto;
-    margin: 0 10px 10px;
+    margin: 0 8px 8px;
     padding: 4px 4px 4px 12px;
-    background: #ffffff;
+    background: #1a1f27;
+    border: 1px solid #2f3742;
     border-radius: 16px;
 }
 
@@ -398,7 +476,7 @@ body.ya-screen {
     font-size: var(--ya-font);
     line-height: 1.35;
     /* 主题给 .form-input 垫了 `inset 0 5px #242425`（深色输入框顶部的凹槽），
-       在这层白胶囊里会变成一条横贯的黑杠，必须一并去掉。 */
+       在这层胶囊里会变成一条横贯的黑杠，必须一并去掉。 */
     box-shadow: none;
 }
 
@@ -409,8 +487,8 @@ body.ya-screen {
     padding: 4px 12px;
     border: 0;
     border-radius: 12px;
-    background: var(--ya-bubble-self);
-    color: #12300a;
+    background: var(--ya-accent);
+    color: #08111d;
     /* 主题按钮底下那圈 Minecraft 立体阴影在扁平的胶囊输入条里太重，去掉。 */
     box-shadow: none;
 }
@@ -754,17 +832,13 @@ body.ya-hud {
    「内容折叠」这一件事；面板尺寸一律由 --ya-ov-w / --ya-ov-h 管，这里不写任何数字宽高。
    形态类只加不改：所有现有 id/class 名字保持原样。 */
 
-/* 中号对话框：工具调用只留一行摘要（省略号截断），计划卡只留摘要行。 */
+/* 中号对话框：工具块只留头行（工具名 + 状态），正文和结果收起；计划卡只留摘要行。 */
 body.form-modal-compact #ya-plan-steps {
     display: none;
 }
 
-body.form-modal-compact #ya-log .ya-tool {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    word-break: normal;
-    overflow-wrap: normal;
+body.form-modal-compact #ya-log .ya-tool .ya-tool-body {
+    display: none;
 }
 
 /* 小号对话框：工具明细整行收起，计划卡压到两行以内（只留摘要 + 状态）。

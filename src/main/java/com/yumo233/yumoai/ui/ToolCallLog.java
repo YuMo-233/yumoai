@@ -66,6 +66,8 @@ public final class ToolCallLog implements ToolObserver {
 
         private String state = STATE_RUNNING;
         private String brief = "";
+        /** 结果摘要（成功也留），画在工具块的结果区；brief 只装失败原因。 */
+        private String detail = "";
 
         Entry(int anchor, String toolName, String label) {
             this.anchor = anchor;
@@ -98,15 +100,32 @@ public final class ToolCallLog implements ToolObserver {
             return brief.isEmpty() ? label : label + " · " + stateText();
         }
 
-        /** 这一行要画的 HTML，类名带状态方便上色。 */
+        /** 结果摘要（成功/失败都有；可能为空）。 */
+        public String detail() {
+            return detail;
+        }
+
+        /** 这一块要画的 HTML，类名带状态方便上色。 */
         public String html() {
             String cls = STATE_FAIL.equals(state) ? "ya-tool ya-tool-fail"
                     : running() ? "ya-tool ya-tool-running" : "ya-tool ya-tool-ok";
-            return "<div class=\"" + cls + "\" title=\"" + esc(title()) + "\">"
-                    + "<span class=\"ya-tool-icon\">" + ICON + "</span>"
-                    + "<span class=\"ya-tool-label\">" + esc(clip(label, LABEL_MAX_CHARS)) + "</span>"
-                    + "<span class=\"ya-tool-state\"> · " + esc(clip(stateText(), STATE_MAX_CHARS)) + "</span>"
-                    + "</div>";
+            String name = toolName.isEmpty() ? "工具" : toolName;
+            StringBuilder sb = new StringBuilder(192);
+            sb.append("<div class=\"").append(cls).append("\" title=\"").append(esc(title())).append("\">")
+                    .append("<div class=\"ya-tool-head\">")
+                    .append("<span class=\"ya-tool-icon\">").append(ICON).append("</span>")
+                    .append("<span class=\"ya-tool-name\">").append(esc(clip(name, 24))).append("</span>")
+                    .append("<span class=\"ya-tool-state\"> · ").append(esc(state)).append("</span>")
+                    .append("</div>")
+                    .append("<div class=\"ya-tool-body\">")
+                    .append("<div class=\"ya-tool-label\">").append(esc(clip(label, LABEL_MAX_CHARS))).append("</div>");
+            if (!detail.isEmpty()) {
+                sb.append("<div class=\"ya-tool-result\">")
+                        .append(esc(clip(detail, BRIEF_MAX_CHARS)))
+                        .append("</div>");
+            }
+            sb.append("</div></div>");
+            return sb.toString();
         }
 
         @Override
@@ -143,6 +162,7 @@ public final class ToolCallLog implements ToolObserver {
                 // 原地改成终态：这就是「只有一行」的保证。
                 e.state = ok ? STATE_OK : STATE_FAIL;
                 e.brief = ok ? "" : why;
+                e.detail = why;
                 revision++;
                 return;
             }
@@ -151,6 +171,7 @@ public final class ToolCallLog implements ToolObserver {
         Entry e = new Entry(currentAnchor(), name, name.isEmpty() ? "工具" : name);
         e.state = ok ? STATE_OK : STATE_FAIL;
         e.brief = ok ? "" : why;
+        e.detail = why;
         entries.add(e);
         trimOldest();
         revision++;

@@ -190,6 +190,44 @@ else
 fi
 say ""
 
+# ---------------------------------------------------------------- 7. 气泡与工具块
+say "---- 断言 6：玩家/AI 双侧气泡与工具块（uibubbles）----"
+BLINE="$(printf '%s' "$BLOCK" | grep -a 'uibubbles doc=yumoai/ai/chat-screen.html' | tail -1)"
+if [ -z "$BLINE" ]; then
+    bad "气泡探针在场" "最后一次 uirects 里没有 uibubbles 行" "uibubbles doc=yumoai/ai/chat-screen.html"
+else
+    say "    探针原文：$BLINE"
+    bnum() {
+        printf '%s' "$BLINE" | grep -oE "[ ]$1=[0-9]+" | head -1 | cut -d= -f2
+    }
+    rows="$(bnum rows)"; self="$(bnum self)"; other="$(bnum other)"
+    bubbles="$(bnum bubbles)"; tools="$(bnum tools)"
+    num "消息行数 rows" "${rows:-0}" 3
+    num "玩家消息行 self" "${self:-0}" 0
+    num "AI 消息行 other" "${other:-0}" 0
+    num "工具块 tools" "${tools:-0}" 0
+    # 示例对话固定两条玩家 + 两条 AI：AI 也必须有气泡，不能再是裸文本。
+    eq "气泡数 = 消息行数（两侧都有气泡）" "${bubbles:-（空）}" "${rows:-（空）}"
+
+    bfield() {
+        printf '%s' "$BLINE" | grep -oE "[ ]$1=[^ ]+" | head -1 | cut -d= -f2-
+    }
+    # 矩形字段是 x,y,w,h；none 表示元素不在场，cut 出来是 none，下面 num 会判红。
+    ai="$(bfield aiBubble)"; pl="$(bfield playerBubble)"; tb="$(bfield toolBlock)"
+    say "    玩家气泡 rect：${pl}（x,y,w,h）"
+    say "    AI 气泡 rect：${ai}（x,y,w,h）"
+    say "    工具块 rect：${tb}（x,y,w,h）"
+    num "玩家气泡宽" "$(printf '%s' "$pl" | cut -d, -f3)" 0
+    num "玩家气泡高" "$(printf '%s' "$pl" | cut -d, -f4)" 0
+    num "AI 气泡宽" "$(printf '%s' "$ai" | cut -d, -f3)" 0
+    num "AI 气泡高" "$(printf '%s' "$ai" | cut -d, -f4)" 0
+    num "工具块宽" "$(printf '%s' "$tb" | cut -d, -f3)" 0
+    num "工具块高" "$(printf '%s' "$tb" | cut -d, -f4)" 0
+    eq "气泡都在日志区内（无横向裁切）" "$(bfield insideLog)" "true"
+    eq "工具块都在日志区内" "$(bfield toolInside)" "true"
+fi
+say ""
+
 # ---------------------------------------------------------------- 软判据（只记录）
 say "---- 软判据（只记录，不改 verdict）----"
 STATS="${VB_OUT_DIR}/png-stats.txt"
