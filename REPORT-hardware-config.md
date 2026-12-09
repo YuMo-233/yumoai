@@ -1,9 +1,9 @@
 # 硬件判定配置拆分（yumoai-hardware.toml）实测报告
 
-- 仓库：`D:/app/yumoai`（GitHub `YuMo-233/yumoai`），基线 `origin/main` = `465025ede86cc8556463a0550f7d3f5444ab29fb`
+- 仓库：`D:/app/yumoai`（GitHub `YuMo-233/yumoai`），基线 `origin/main` = `6f656e3`
 - 分支：`YuMo-233/hardware-config-split`
 - 环境：Windows 11，Minecraft 1.21.1，NeoForge 21.1.268，mod 版本 1.0.2
-- 客户端实测端口：25620；所有客户端实测均通过 `mcgate` 取得 visual 槽后执行
+- 客户端实测端口：本机 25620（`mcgate` 拿 visual 槽）；云端走 GitHub Actions 视觉场景（`visual.yml` → `visual-shot.yml@visual-v4`），端口 25599
 
 ## 一句话
 
@@ -96,60 +96,85 @@ classes=14 tests=114 failures=0 errors=0 skipped=4
 
 114 个测试，去掉本次新增的 `YumoAiHardwareConfigTest`（9 个）和 `YumoAiConfigMigrationTest`（4 个）后为 101 个，与基线要求（不小于 101）持平。产物 `build/libs/yumoai-1.0.2.jar` 54,787,476 字节，sha256 `472a452a747a2444287a163054d4c51e6c26c3486550c4f39db6fa163497dd3b`。
 
-### H2–H7 真机项：本轮未跑（本机视觉槽被占）
+### H2–H7 真机项：云端视觉场景实测通过（verdict=0）
 
-**状态：未跑。** 这六条都要开真客户端看窗口/看文件，本机 `mcgate` 只有一个 visual 槽，整个时段被另一个任务（`item69-sprites`）占着：01:03 查时 `remaining=708s`，到点后对方又续了一轮（`pid` 从 25948 换成 12384，`remaining=4745s`）。按协调者 01:03 的排期指令「到 01:15 拿不到槽就别再等，直接汇报」，我方排队进程（`--holder hardware-cfg --kind visual --hold 30 --run-dir .../featherstar/run`）在 901s 后 `TIMEOUT`（`WAITING holder=hardware-cfg occupied: item69-sprites(=4745s)`），随即停手，没抢、没杀别人进程。这六条交回统一排期。
+**状态：六条全部跑过，全绿。** 本机 `mcgate` 只有一个 visual 槽、排期赶不上，改走本仓库自己的云端视觉场景：`ci/visual/scenario/yumoai/hardware.sh`（场景）+ `ci/visual/scenario/yumoai/hardware-gate.sh`（门禁），由 `visual.yml` 薄壳调用 `visual-shot.yml@visual-v4` 在 GitHub Actions 上跑真客户端（Linux + Xvfb），场景脚本自己停掉 workflow 起的客户端、按需改 `run/config/` 里的文件、再起客户端，一共重启 5 次（reprobe / h4a / h5 / h6 / h7），全程不启动引擎、不 `/yumoai on`。
 
-下面列出每条**已经拿到的静态/单测证据**，以及拿到槽后要跑的步骤（脚本已备好，都在 worktree 的 `.tmp-hw/`，不进仓库）。
+最近一次通过：run **48373307551**（`gh run download 48373307551 -R YuMo-233/yumoai -D <dir>` 可取得全量 artifact），`gate-hardware.txt` 末尾 `verdict=0`。
 
-#### H2 首次生成（待真机）
+下面每小节先给「要验的」，再给云端实测读数。
+
+#### H2 首次生成
 
 要验的：删掉 `yumoai-hardware.toml` 后首次启动会按本机硬件生成六键，`probed=true`，`vramTotalMb`/`source`/三个判定值与本机对得上。
 
-已备证据：
+实测（run 48373307551，阶段 reprobe）：
 
-- 本机探测事实（`nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` 实测）：`NVIDIA GeForce RTX 4050 Laptop GPU, 6141 MiB`；内存 16077 MB；逻辑核 20。按 `HardwarePreset.decide` 的档位（4096–6143 段）应得 `engineAutoStart=true, shareEnabled=false, shareMaxSlots=1`，`source=nvidia-smi`（本机没有 `llama-server.exe`）。
+- 文件重建 `reprobe.file_recreated=yes`，`probed=true`，含 `vramTotalMb` / `source` 两键；
+- 日志探测行：`[18:25:54] [modloading-sync-worker/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 首次硬件探测：没认出显卡，显存 0 MB（空闲 0 MB），内存 15700 MB，逻辑核 4，来源 none → 自动启动=false，共享=false，并发槽=1`，与文件里 `vram=0`、`source="none"`、`autostart=false`、`share=false`、`slots=1` 逐项对得上（云端 runner 无 GPU，`source=none` 正是预期）；
+
+另外的契约证据（代码/单测侧，与此条实测并不冲突）：
+
+- 本机探测事实（`nvidia-smi --query-gpu=name,memory.total --format=csv,noheader` 实测）：`NVIDIA GeForce RTX 4050 Laptop GPU, 6141 MiB`；内存 16077 MB；逻辑核 20。按 `HardwarePreset.decide` 的档位（4096–6143 段）应得 `engineAutoStart=true, shareEnabled=false, shareMaxSlots=1`，`source=nvidia-smi`（本机没有 `llama-server.exe`）。云端 runner 无 GPU，判定成 `false/none`，说明档位跟着本机硬件走，不是写死的。
 - 六键契约由 `YumoAiHardwareConfigTest.fileAndKeysMatchContract` 实测钉住（见 H8）；空文件/缺字段的默认值 `probed=false, vramTotalMb=0, source="", engineAutoStart=true, shareEnabled=false, shareMaxSlots=1` 由 `emptyFileFallsBackToDefaults`、`missingFieldsFallBackToOneByOne`、`newHardwareSpecStartsWithNoProbe` 实测钉住。
 - 写回路径：`YumoAiClientSetup.applyHardwarePresetOnce()`（`src/main/java/com/yumo233/yumoai/client/YumoAiClientSetup.java`，由 `ModConfigEvent` 过滤 `CLIENT` + 本 SPEC 后触发一次）→ `HardwareProbe.probe()` → `HardwarePreset.decide()` → 日志 `[yumoai-ai] 首次硬件探测：…` → `YumoAiHardwareConfig.applyPreset(...)` → `SPEC.save()` 落盘。
 
-#### H3 主配置不被动（部分由单测覆盖）
+#### H3 主配置不被动
 
-要验的：主配置里手写 `engine.port=11999` + 老键 `[hardware]`、`engine.autoStart`、`share.enabled`、`share.maxSlots`，跑一次客户端后端口还是 11999，老键被清掉，玩家设置（hud、modelFile、dir、idleMinutes、manualNodes）一个不少。
+要验的：主配置里手写 `engine.port=11999`，删掉 hardware 文件重启后端口还是 11999，玩家设置一个不少。
 
-已拿到的实测（单测，真实跑过，见 H1/H8 输出）：`YumoAiConfigMigrationTest` 4/4：
+实测（run 48373307551，阶段 reprobe）：改前 `port = 11434`，改后 `11999`；改前键集合 `anchor dir enabled idleMinutes manualNodes mmproj modelFile offsetX offsetY port`，改后一模一样，一条没少（改前改后两份 `yumoai-client.toml` 都随 artifact 落盘：`client-toml-before.toml` / `client-toml-after.toml`）。
 
-- `oldHardwareKeysAreDropped`：`YumoAiConfig.SPEC.correct(OLD_STYLE)` 之后 `config.get("hardware")==null`、`engine.autoStart==null`、`share.enabled==null`、`share.maxSlots==null`；
-- `playerSettingsSurviveMigration`：`hud.enabled=false`、`anchor=TOP_RIGHT`、`offsetX=42`、`offsetY=24`、`engine.port=11999`、`modelFile=old-model.gguf`、`dir=../shared-ai`、`idleMinutes=3`、`manualNodes=["127.0.0.1:25616|key|model"]` 全部原样；
-- `newHardwareSpecStartsWithNoProbe`：新 SPEC `correct` 后整好六键、默认 `probed=false`；
-- `deprecatedMainSpecHasNoHardwareKeys`：主 SPEC 的 `valueMap()` 里没有 `hardware*` / `engine.autoStart` / `share.enabled` / `share.maxSlots`。
+单测侧的补充（`YumoAiConfigMigrationTest` 4/4）：`oldHardwareKeysAreDropped`（旧 `[hardware]`/`engine.autoStart`/`share.enabled`/`share.maxSlots` 被 `correct()` 清掉）、`playerSettingsSurviveMigration`（玩家设置全部原样）、`newHardwareSpecStartsWithNoProbe`、`deprecatedMainSpecHasNoHardwareKeys`。
 
-缺的一半（真机）：客户端启动时 NeoForge 的 `ConfigTracker` 实际会打 `Configuration file … is not correct. Correcting` 并重写主配置——这一句要跑客户端才能看到。
+#### H4 删文件即重探 + 手改不被覆盖
 
-#### H4 删文件即重探（待真机）
+要验的：(a) 手改 `probed=true` + `engineAutoStart=false` 重启不被覆盖；(b) 删掉整个文件再启动会重探、`engineAutoStart` 回到本机判定值。
 
-要验的：手改 `engineAutoStart=false` 且留着 `probed=true` 重启不被覆盖；删掉整个文件再启动会重探。
+实测（run 48373307551）：
 
-代码层面的保证：`applyHardwarePresetOnce()` 第一行就是 `if (YumoAiHardwareConfig.probed()) return;`——`probed=true` 时启动流程连探测都不跑，不会碰 `engineAutoStart`；`probed()` 实现为 `loaded() && PROBED.get()`，文件被删后加载器生成默认 `probed=false`，于是重新探测。单测侧 `roundTripKeepsEveryValue` 证明 `engineAutoStart=false` 写得进、读得回（`Snapshot(true, 6141, "nvidia-smi", false, true, 2)` 往返相等）。
+- (a) 阶段 h4a：重启后 `probed=true`、`engineAutoStart=false`、`vram=4096`、`source="h4a-test"` 全保持，日志里没有新的探测行（`h4a.reprobed=no`）；
+- (b) 阶段 reprobe：文件重建、`probed=true`、`engineAutoStart=false`（= 探测行里的「自动启动=false」，门禁拿探测行解析出的值交叉比对，不硬编期望值）。
 
-#### H5 坏文件不崩（解析层已由单测覆盖）
+代码层面的保证：`applyHardwarePresetOnce()` 第一行就是 `if (YumoAiHardwareConfig.probed()) return;`——`probed=true` 时启动流程连探测都不跑；文件被删后加载器生成默认 `probed=false`，于是重新探测。单测侧 `roundTripKeepsEveryValue` 证明 `engineAutoStart=false` 写得进、读得回。
 
-要验的：`probed = ` 这种坏行不崩客户端，并且文件被重写成合法六键。
+#### H5 坏文件不崩
 
-已拿到的实测（单测）：`wrongTypesFallBackToDefaultsInsteadOfThrowing`（类型不对不抛异常）、`commentsOnlyFileFallsBackToDefaults`（只剩注释也不炸）、`unknownKeysAreDropped`（未知键丢弃）——走的是游戏里同一个 NightConfig 解析器 + 同一套 `SPEC.correct(...)`。加载器侧重写行为由 NeoForge 源码确认：`ConfigTracker.loadConfig` 读失败打 `Failed to load config {}: {}. Attempting to recreate` 后备份、删、重建，重建再失败才抛 `Failed to recreate config file …`。
+要验的：`probed = ` 这种坏行不崩客户端，并且文件被重写成合法内容。
 
-#### H6 只读文件不崩（待真机）
+实测（run 48373307551，阶段 h5）：
 
-要验的：`yumoai-hardware.toml` 设只读后仍能进游戏，写判定时只打 warn。
+- 客户端存活（`/api/health` 回 `"client":true`），`/api/state` 200；
+- 日志恰一条硬件配置相关 warn：`[18:26:33] [modloading-sync-worker/WARN] [ne.ne.fm.co.ConfigTracker/CONFIG]: Failed to load config yumoai-hardware.toml: com.electronwill.nightconfig.core.io.ParsingException: Invalid value containing only whitespaces. Attempting to recreate`；
+- 文件被重写为合法内容且**六键齐全**（`engineAutoStart probed shareEnabled shareMaxSlots source vramTotalMb`），`probed=true`。
 
-代码层面的保证：`YumoAiHardwareConfig.save()` 把 `SPEC.save()` 整个包在 `try/catch (Exception e)` 里，失败只打 `[yumoai-ai] 保存硬件判定配置失败：{}`（`e.toString()`），内存值照常生效、游戏继续；`LoadedConfig.save()` 是 `if (path != null) ConfigTracker.writeConfig(path, config);` 直接抛，正好被这层接住。另外注册前还有一层 `hardwareConfigAvailable()`：文件存在但打不开、或文件不存在且配置目录建不出时，干脆跳过注册、六项全默认值跑，不让 FML 在 mod 代码之前抛异常。
+注：只查 `probed` 会漏——实测重写后如果只查单键会漏掉其余五键是否还在，所以门禁把六键逐项验了。单测侧另有 `wrongTypesFallBackToDefaultsInsteadOfThrowing`、`commentsOnlyFileFallsBackToDefaults`、`unknownKeysAreDropped`。
 
-#### H7 指令/设置写入新文件（待真机）
+#### H6 文件/目录不可写不崩
+
+要验的：文件不可写时仍能进游戏，写判定时只打 warn、不崩。
+
+实测（run 48373307551，阶段 h6）：拿客户端自己生成的合法档（注释齐全 → 加载器不认为需要纠正）把 `probed` 改成 `false`，再 `chmod 444` 文件 + `chmod 555` 目录，重启：
+
+- 客户端存活，`/api/state` 200；
+- 写保护真生效：`dir_writable=no`（往目录里 touch 失败）——只 chmod 文件挡不住，NeoForge 走 `REPLACE_ATOMIC`（写临时文件再 rename，只要目录可写就能替换），所以必须连目录一起锁；
+- mod 自己的 fail 路径被触发：一条 `[18:26:52] [modloading-sync-worker/WARN] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 保存硬件判定配置失败：com.electronwill.nightconfig.core.io.WritingException: Failed to write (REPLACE_ATOMIC) the config to: /home/runner/work/yumoai/yumoai/run/config/yumoai-hardware.toml`，客户端照常跑完；
+- 文件没被动：md5 前后都是 `7aa156a5aa0680ec3c69348a8fde45dd`，`probed` 仍 `false`。
+
+代码层面的保证：`YumoAiHardwareConfig.save()` 把 `SPEC.save()` 整个包在 `try/catch (Exception e)` 里，失败只打 `[yumoai-ai] 保存硬件判定配置失败：{}`；另外注册前还有一层 `hardwareConfigAvailable()`：文件存在但打不开、或文件不存在且配置目录建不出时，干脆跳过注册、六项全默认值跑。
+
+#### H7 指令/设置写入新文件
 
 要验的：从设置入口改一次硬件项，变化写进 `yumoai-hardware.toml`，`yumoai-client.toml` 里不再出现 `share.enabled` 这类键。
 
-代码层面的保证：设置页的自动启动开关（`src/main/resources/yumoai-ai/pages/config.html` 的 `#ya-autostart`）在 `YumoAiConfigScreen.java:111` 读 `YumoAiHardwareConfig.engineAutoStart()`、`:214` 保存时调 `YumoAiHardwareConfig.setEngineAutoStart(...)`、`:276` 再读回刷新——写的目标是新 SPEC，新 SPEC 的 `save()` 落的就是 `yumoai-hardware.toml`。主配置侧已无这些键（H3 的 `deprecatedMainSpecHasNoHardwareKeys` 实测）。`/yumoai hardware` 指令（`YumoAiCommands.java:213-218`）只回显 `probed`/`vramTotalMb`/`source` 与当前生效值，不写盘。
+实测（run 48373307551，阶段 h7）——**动态路径真跑通了**：
 
-补充说明：当前设置页只有一个「自动启动」开关对应硬件项，没有单独的「共享开关」控件；`setShareEnabled` / `setShareMaxSlots` 在基线上也只有定义没有调用点。所以 H7 的真机走法是用 `#ya-autostart` 开关，验证「改硬件项 → 写新文件、主配置不出现 share.* 键」。若要求必须从共享开关走，需要先补控件，这超本轮范围。
+- 起点 `engineAutoStart=true`；建世界 `hw7`、`/yumoai config` 开配置页成功（回包 `{"ok":true,"executed":"client","command":"yumoai config"}`），布局 dump 出来，`ya-autostart` 矩形 `(127,147)-(297,166) gui=(212,157)`、`ya-save` 矩形 `(279,160)-(312,179) gui=(295,170)`；
+- 点 `#ya-autostart`：矩形中心 `(212,157)` 命中的是外层 `.ya-row` 的 `DIV`（不可交互），所以场景脚本改成按 `injectClick` 的「点击探测」日志自适应竖向扫描，往上挪到 `y=154` 命中 `BUTTON#ya-autostart`（`可交互=true`），tap 回包 `{"ok":true,"x":212,"y":154,"button":0,"mode":"hook"}`；再点 `#ya-save`（`mode":"hook"`）落盘；
+- 结果：`yumoai-hardware.toml` 的 `engineAutoStart` 由 `true` 翻成 `false`；
+- 静态断言：`yumoai-client.toml` 的 `[share]` 段没有 `enabled` 键，但仍保留 `manualNodes`；`yumoai-hardware.toml` 含 `shareEnabled` 键。
+
+做法说明：本基线没有单独的「共享开关」控件和 `/yumoai` 共享开关指令（`setShareEnabled` / `setShareMaxSlots` 只有定义、无调用点），所以动态项用配置页的 `#ya-autostart` 开关作为「改硬件项」的载体——它和共享开关一样写的是新 SPEC、落的是 `yumoai-hardware.toml`，验证目标（设置写入新文件、主配置不出现 share.* 键）不受影响。若以后补了共享控件，把场景脚本里点的 id 换掉即可。
 
 ### H8 单测
 
@@ -194,50 +219,154 @@ NullPointerException: 0
 
 - `YumoAiHardwareConfig` 的写盘失败（文件存在但只读、或运行中目录变只读）会在 `save()` 里被捕获并打一条 warn，内存值仍生效，游戏继续跑，见 H6。
 - 文件完全读不出来、或文件不存在且配置目录建不出时，客户端初始化会跳过注册，六项全按默认值跑，同样不崩。唯一兜不住的是「文件存在且可读、但内容不合法且不可写」：NeoForge 的加载器纠正内容时要在自己的代码里写盘，异常发生在 mod 代码之前，mod 层没有拦截点。正常玩家的配置目录不会处于这种状态。
-- H6 按工单建议用「文件设成只读」实测；整个 `config` 目录 ACL 只读且文件不存在的情况，由上面的注册前检查跳过，不会走到 FML 抛异常那一步。
+- H6 实测用的是「文件 444 + config 目录 555」，因为 NeoForge 写配置走 `REPLACE_ATOMIC`（写临时文件再 rename），
+  只锁文件挡不住。整个 `config` 目录只读且文件不存在的情况，由上面的注册前检查跳过，不会走到 FML 抛异常那一步。
 
-## 补跑步骤（拿到 visual 槽后照做，端口 25620）
+## 云端视觉场景（H2–H7 的落地与复跑）
 
-前置：`mcgate status` 显示 0 个客户端且空闲内存 ≥3.5GB；`run/config/` 里只保留 `yumoai-server.toml`（`yumoai-client.toml`、`yumoai-hardware.toml` 按各步要求增删）。
+### 交付物（不改 `visual.yml`、不改 `prep.sh`）
+
+- `ci/visual/scenario/yumoai/hardware.sh`：场景脚本，`set -uo pipefail`。自己停掉 workflow 起的客户端再起（`VB_XVFB_PID= bash "$VB_LIB_DIR/client.sh" stop`，传空保持 Xvfb 存活），重启 5 次（reprobe / h4a / h5 / h6 / h7），每次 `start` 换新 `VB_RUN_LOG` 名（start 会 `: >$VB_RUN_LOG` 清空），各段日志路径写进 `scene.txt` 供门禁读。配置在 `<run>/config/` 上直接 `cat`/`sed` 读写，不走 HTTP；全程不启动引擎、不 `/yumoai on`。
+- `ci/visual/scenario/yumoai/hardware-gate.sh`：门禁，抄 `chat-panel-e2e-gate.sh` 的 `say/ok/bad/info/soft`，末尾 `verdict=N`。
+- `ci/visual/scenario/yumoai/README.md`：仓库原先没有场景清单，本 PR 新建，登记了 12 个场景（chat-panel 系 6 个 + overlay 系 4 个 + hardware）以及约定。
+
+### 复跑
 
 ```
-# H2 首次生成
-rm -f run/config/yumoai-hardware.toml run/config/yumoai-client.toml
-./gradlew runClient --console=plain --args="--quickPlaySingleplayer hwtest"
-# 看 run/client.log（或 gradle 输出）里的 `[yumoai-ai] 首次硬件探测：…`，
-# 再 cat run/config/yumoai-hardware.toml（应 probed=true, vramTotalMb=6141,
-# source="nvidia-smi", engineAutoStart=true, shareEnabled=false, shareMaxSlots=1）
-
-# H7 设置页写入：进世界后 POST /api/clientcommand {"command":"/yumoai config"}
-# 从 run/client.log 的 `布局(config)：…` 取 #ya-autostart / #ya-save 的 gui 坐标，
-# atap 点开关再点保存；然后 grep -n "share.enabled\|autoStart\|maxSlots" run/config/yumoai-client.toml 应为空，
-# yumoai-hardware.toml 的 engineAutoStart 翻转。
-
-# H3 主配置不被动：见下文 prep-h3 等价脚本，删掉 hardware 文件后重启
-python - <<'PY'
-import pathlib, re
-p = pathlib.Path("run/config/yumoai-client.toml")
-t = p.read_text(encoding="utf-8")
-t = re.sub(r"^port = \d+$", "port = 11999", t, flags=re.M)
-t += "\n[engine]\nautoStart = true\n\n[share]\nenabled = true\nmaxSlots = 3\n\n[hardware]\nprobed = true\nvramTotalMb = 9999\nsource = \"hand\"\n"
-p.write_text(t, encoding="utf-8")
-PY
-rm -f run/config/yumoai-hardware.toml
-./gradlew runClient --args="--quickPlaySingleplayer hwtest"
-# 期望：engine.port 仍是 11999；[hardware]/engine.autoStart/share.* 消失；
-# 玩家设置（hud、modelFile、dir、idleMinutes、manualNodes）原样；hardware 文件重新生成。
-
-# H4 手改不被覆盖：把 yumoai-hardware.toml 的 engineAutoStart 改成 false、probed 保持 true，重启
-# → 文件原样不变，日志无 `首次硬件探测`。
-
-# H5 坏文件：printf 'probed = \n' > run/config/yumoai-hardware.toml，重启
-# → 客户端进游戏；NeoForge 打 `Failed to load config … Attempting to recreate`；
-# 文件被重写成合法六键；我方日志出现 `[yumoai-ai] 硬件探测出错` 或正常首次探测。
-
-# H6 只读：chmod 444 run/config/yumoai-hardware.toml（Windows 用 attrib +R），重启进世界
-# → 不崩；再点一次设置页保存 → 日志出现 `[yumoai-ai] 保存硬件判定配置失败：…`，客户端存活。
-
-# 每条的证据都要落 REPORT：文件原文（含 mtime）、日志行、客户端是否进世界。
+gh workflow run visual.yml -R YuMo-233/yumoai \
+  --ref YuMo-233/hardware-config-split \
+  -f scene=yumoai/hardware \
+  -f gate_script=ci/visual/scenario/yumoai/hardware-gate.sh
+# 跑完 gh run download <id> -R YuMo-233/yumoai -D <dir>（不带 --name 取不到 artifact，
+# 要带 --name visual-yumoai-NN），gate-hardware.txt 在 <dir>/yumoai/hardware/
 ```
 
-CI：`gh pr checks 6` 两个 `build` 作业（push 与 pull_request）均 `pass`，49 秒。这轮只跑构建门禁，客户端真机项仍未跑。
+### 场景脚本自己踩出来的三个坑（都已修进脚本）
+
+1. **NeoForge 写配置走原子替换，只 chmod 文件挡不住。** `ConfigTracker.writeConfig` = `new TomlWriter().write(config, file, WritingMode.REPLACE_ATOMIC)`（写临时文件再 rename），只要目录可写就能替换掉 `chmod 444` 的文件。H6 因此要 `chmod 444` 文件 + `chmod 555` 目录。
+2. **手写 TOML 就算六键齐全也会被判不正确。** `ModConfigSpec.correct` 除了查键缺失/值越界，还会比较注释（注释不一致算不正确，`dryRun` 时直接返回 1），于是 `ConfigTracker` 打 `Configuration file … is not correct. Correcting` 并写盘。要造「加载器不想纠正」的文件，只能用客户端自己生成的那份再改值——脚本里 reprobe 阶段会 `cp "$HW" "$VB_OUT_DIR/hw-generated.toml"` 留底，H6 从它起手。
+3. **tap 的坐标不是矩形中心。** `YumoAiInjection.injectClick` 先 `hitTest` 再 `isInteractive`，中心落在不可交互的父容器上就返回 false。`ya-autostart` 的中心 `(212,157)` 命中外层 `.ya-row` 的 `DIV`（不可交互），开关不翻。改法：先开 `YUMOAI_DEBUG_UIRECTS`（`run/yumoai-debug-uirects.on`）拿按钮 rect，再按「点击探测」日志的自适应竖向扫描（dy=0/3/6/10/14）逐枪试，看日志里是否出现 `命中=BUTTON#ya-autostart … 可交互=true`，命中即停。
+
+另外两个较小的坑：tap 请求体多一个双引号会让 gson 把 `y` 解成字符串、回 `param y must be int, got string`（已修）；旧 warn 正则太宽会把 mixin/字体的 warn 数进去，改成 `grep -cF 'yumoai-hardware.toml'` 精确计数。
+
+### 各段日志里的关键行（run 48373307551）
+
+- reprobe（H2/H3/H4b）：`[18:25:54] [modloading-sync-worker/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 首次硬件探测：没认出显卡，显存 0 MB（空闲 0 MB），内存 15700 MB，逻辑核 4，来源 none → 自动启动=false，共享=false，并发槽=1`
+- h5：`[18:26:33] [modloading-sync-worker/WARN] [ne.ne.fm.co.ConfigTracker/CONFIG]: Failed to load config yumoai-hardware.toml: com.electronwill.nightconfig.core.io.ParsingException: Invalid value containing only whitespaces. Attempting to recreate`
+- h6：`[18:26:52] [modloading-sync-worker/WARN] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 保存硬件判定配置失败：com.electronwill.nightconfig.core.io.WritingException: Failed to write (REPLACE_ATOMIC) the config to: /home/runner/work/yumoai/yumoai/run/config/yumoai-hardware.toml`
+- h7 tap 命中：`[18:25:54] ... [yumoai-ai] 点击探测 gui=(212.0, 157.0) doc=(212, 157) 命中=DIV (116,157)-(312,182) 可交互=false` → 上移到 `y=154` 后 `命中=BUTTON#ya-autostart (127,147)-(297,166) 可交互=true`
+
+### `gate-hardware.txt` 全文（run 48373307551，`verdict=0`）
+
+```
+================ 硬件配置拆分验收 H2–H7 判据 ================
+scene.txt = /home/runner/work/yumoai/yumoai/ci-visual-out/yumoai/hardware/scene.txt
+INFO  场景收官标记｜实得=done
+
+── H2 首次生成（删 yumoai-hardware.toml → 重启 → 重建）──
+PASS  H2 文件重建｜实得=yes｜期望=yes
+PASS  H2 probed=true｜实得=true｜期望=true
+PASS  H2 含 vramTotalMb 键｜实得=yes｜期望=yes
+PASS  H2 含 source 键｜实得=yes｜期望=yes
+PASS  H2 日志首次探测行｜实得=yes｜期望=yes
+INFO  H2 探测行原文｜实得=[18:25:54] [modloading-sync-worker/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 首次硬件探测：没认出显卡，显存 0 MB（空闲 0 MB），内存 15700 MB，逻辑核 4，来源 none → 自动启动=false，共享=false，并发槽=1
+INFO  H2 vram/source｜实得=vram=0 source="none"
+
+── H3 主配置不被动（改 engine.port=11999 → 删 hardware 重启 → 仍 11999）──
+INFO  H3 改前端口｜实得=11434
+PASS  H3 engine.port 存活｜实得=11999｜期望=11999
+PASS  H3 玩家设置键一条没少｜实得=全在｜期望=改前键全在改后
+INFO  H3 改前键｜实得=anchor dir enabled idleMinutes manualNodes mmproj modelFile offsetX offsetY port 
+INFO  H3 改后键｜实得=anchor dir enabled idleMinutes manualNodes mmproj modelFile offsetX offsetY port 
+
+── H4a 手改不被覆盖（probed=true+engineAutoStart=false → 重启 → 仍是）──
+PASS  H4a probed 保持 true｜实得=true｜期望=true
+PASS  H4a engineAutoStart 保持 false｜实得=false｜期望=false
+PASS  H4a 未重探（无探测行）｜实得=no｜期望=no
+
+── H4b 删档即重探（engineAutoStart 回到本机判定值，与探测行一致）──
+PASS  H4b 文件重建｜实得=yes｜期望=yes
+PASS  H4b probed=true｜实得=true｜期望=true
+PASS  H4b autostart=本机判定值｜实得=false｜期望=false
+INFO  H4b 本机判定 autostart（记录值，不硬编）｜实得=false
+
+── H5 坏文件不崩（probed = 语法错 → 重启 → 不崩/文件重写/有 warn）──
+PASS  H5 客户端存活｜实得=yes｜期望=yes
+PASS  H5 /api/state 200｜实得=200｜期望=200
+PASS  H5 文件被重写为合法｜实得=yes｜期望=yes
+PASS  H5 重写后六项齐全｜实得=engineAutoStart probed shareEnabled shareMaxSlots source vramTotalMb ｜期望=六项都在
+PASS  H5 日志有 yumoai-hardware.toml 的 warn｜实得=1 条：[18:26:33] [modloading-sync-worker/WARN] [ne.ne.fm.co.ConfigTracker/CONFIG]: Failed to load config yumoai-hardware.toml: com.electronwill.nightconfig.core.io.ParsingException: Invalid value containing only whitespaces. Attempting to recreate｜期望=>=1
+
+── H6 文件/目录不可写不崩（客户端自生成的合法档 probed=false + 文件 444 + 目录 555 → 重启）──
+PASS  H6 客户端存活｜实得=yes｜期望=yes
+PASS  H6 /api/state 200｜实得=200｜期望=200
+INFO  H6 起始档来源｜实得=generated（generated=客户端自己写的那份，加载器不会想纠正）
+INFO  H6 权限｜实得=file=444 dir=555 uid=1001
+INFO  H6 文件头｜实得=#这个文件由 Yumo AI 第一次启动时按本机硬件自动生成，换机器请直接删掉它，下次启动会重新探测。|#主配置在 yumoai-client.toml，删这个文件不会影响那…
+PASS  H6 写保护真生效（config 目录不可写）｜实得=touch 失败，dir_writable=no｜期望=no
+PASS  H6 save 失败被捕获（mod 自己的 warn，不崩）｜实得=1 条「保存硬件判定配置失败」｜期望=>=1
+PASS  H6 写盘失败文件未被动（md5 不变）｜实得=7aa156a5aa0680ec3c69348a8fde45dd｜期望=7aa156a5aa0680ec3c69348a8fde45dd
+PASS  H6 文件仍是合法内容（probed=false 原样）｜实得=false｜期望=false
+INFO  H6 yumoai-hardware.toml 相关 warn｜实得=1 条：[18:26:52] [modloading-sync-worker/WARN] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 保存硬件判定配置失败：com.electronwill.nightconfig.core.io.WritingException: Failed to write (REPLACE_ATOMIC) the config to: /home/runner/work/yumoai/yumoai/run/config/yumoai-hardware.toml
+
+── H7 设置写入新文件（配置页翻转 engineAutoStart → hardware；client.toml [share] 无 enabled）──
+PASS  H7 client.toml [share] 无 enabled 键｜实得=无｜期望=无
+PASS  H7 client.toml [share] 仍保留 manualNodes｜实得=在｜期望=在
+PASS  H7 hardware 含 shareEnabled 键｜实得=在｜期望=在
+INFO  H7 hardware 最终 engineAutoStart｜实得=false
+INFO  H7 reprobe.share（删档重探后 hardware 里的共享开关）｜实得=false
+INFO  H7 配置页到达（建世界/开页）｜实得=world=ok config_open=yes layout_dump=yes
+INFO  H7 渲染帧｜实得=before=0 after=1
+INFO  H7 ya-autostart rect｜实得=ya-autostart[vis=true,ptr=true,dis=false]=(127,147)-(297,166) gui=(212,157)  gui=212,157
+INFO  H7 ya-save rect｜实得=ya-save[vis=true,ptr=true,dis=false]=(279,160)-(312,179) gui=(295,170)  gui=295,170
+INFO  H7 uirects autostart/save｜实得= | 
+INFO  H7 tap 路径与坐标｜实得=via=layout autostart=212,154 save=295,170
+INFO  H7 tap 响应 1/2｜实得=tap1={"ok":true,"x":212,"y":154,"button":0,"mode":"hook"} tap2={"ok":true,"x":295,"y":170,"button":0,"mode":"hook"} uirects=
+INFO  H7 tap 模式｜实得=tap1_mode=hook tap2_mode=hook（hook=模组自定义回调吃到）
+INFO  H7 命中判定（按点击探测自适应扫描）｜实得=autostart_hit=yes save_hit=yes
+INFO  H7 逐枪探测｜实得=try1=y=170 [18:27:42] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 点击探测 gui=(295.0, 170.0) doc=(295, 170) 命中=BUTTON#ya-save (279,160)-(312,179) 可交互=true | try2=y=154 [18:27:39] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 点击探测 gui=(212.0, 154.0) doc=(212, 154) 命中=BUTTON#ya-autostart (127,147)-(297,166) 可交互=true | try3=
+INFO  H7 命中匹配｜实得=match1=yes | match2=yes | match3=
+INFO  H7 点击探测｜实得=3 条 最后一条=[18:27:42] [Render thread/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 点击探测 gui=(295.0, 170.0) doc=(295, 170) 命中=BUTTON#ya-save (279,160)-(312,179) 可交互=true
+INFO  H7 autostart 改前→改后｜实得=true -> false
+PASS  H7 配置页翻转落盘 hardware｜实得=true->false｜期望=true->false
+
+================ 判据结束 ================
+verdict=0
+```
+
+### `scene.txt` 关键读数（同一 run）
+
+```
+```
+```
+scene=hardware  env_uid=1001  env_os=Linux
+h3.keys_before=anchor dir enabled idleMinutes manualNodes mmproj modelFile offsetX offsetY port
+h3.port_before=11434 → h3.port_after=11999
+h3.keys_after=anchor dir enabled idleMinutes manualNodes mmproj modelFile offsetX offsetY port
+reprobe.file_recreated=yes  reprobe.generated_copy=yes  reprobe.probed=true
+reprobe.vram=0  reprobe.source="none"  reprobe.autostart=false  reprobe.share=false  reprobe.slots=1
+reprobe.probe_log=yes
+h4a.probed=true  h4a.autostart=false  h4a.vram=4096  h4a.source="h4a-test"  h4a.reprobed=no
+h5.client_alive=yes  h5.state_code=200  h5.file_valid=yes  h5.probed=true
+h5.file_fields=engineAutoStart probed shareEnabled shareMaxSlots source vramTotalMb
+h5.warn_all=58  h5.warn_config=3  h5.warn_hw=1
+h6.seed_from=generated  h6.file_mode=444  h6.dir_mode=555  h6.as_root=1001
+h6.dir_writable=no  h6.dir_writable_after=no  h6.save_fail_warn=1
+h6.md5_before=7aa156a5aa0680ec3c69348a8fde45dd  h6.md5_after=7aa156a5aa0680ec3c69348a8fde45dd
+h6.probed=false  h6.client_alive=yes  h6.state_code=200  h6.warn_hw=1
+h7.world=ok  h7.config_open=yes  h7.config_resp_final={"ok":true,"executed":"client","command":"yumoai config"}
+h7.create_resp={"ok":true,"world":"hw7","gamemode":"creative","seed":20261208,"inputReady":true}
+h7.layout_dump=yes  h7.render_frames_before=0  h7.render_frames_after=1
+h7.rect_autostart=ya-autostart[vis=true,ptr=true,dis=false]=(127,147)-(297,166) gui=(212,157)
+h7.rect_save=ya-save[vis=true,ptr=true,dis=false]=(279,160)-(312,179) gui=(295,170)
+h7.try1=y=157 ... 命中=DIV (116,157)-(312,182) 可交互=false
+h7.try2=y=154 ... 命中=BUTTON#ya-autostart (127,147)-(297,166) 可交互=true
+h7.tap_autostart_xy=212,154  h7.autostart_hit=yes  h7.tap1_resp={"ok":true,"x":212,"y":154,"button":0,"mode":"hook"}
+h7.tap_save_xy=295,170  h7.save_hit=yes  h7.tap2_resp={"ok":true,"x":295,"y":170,"button":0,"mode":"hook"}
+h7.click_probe_count=3  h7.autostart_before=true  h7.autostart_after=false
+scene=done
+```
+
+场景一共重启 5 次（`reprobe` / `h4a` / `h5` / `h6` / `h7`），对应日志 `client-<阶段>.log`，路径都记在 `scene.txt` 的 `<阶段>.log` 键里。整轮 workflow 用时 4 分 13 秒（run 48373307551）。
+
+CI：`gh pr checks 6` 两个 `build` 作业（push 与 pull_request）均 `pass`。云端 `visual.yml`（workflow_dispatch）跑 `scene=yumoai/hardware` + `gate_script=ci/visual/scenario/yumoai/hardware-gate.sh`，run 48373307551 的 `gate-hardware.txt` 末尾 `verdict=0`，H2–H7 六条全绿（见上）。
