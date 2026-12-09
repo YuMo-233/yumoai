@@ -236,6 +236,13 @@ else
     num "工具块高" "$(printf '%s' "$tb" | cut -d, -f4)" 0
     eq "气泡都在日志区内（无横向裁切）" "$(bfield insideLog)" "true"
     eq "工具块都在日志区内" "$(bfield toolInside)" "true"
+
+    # G-AICORE-65：上面两条只量「元素矩形」没出日志区，量不到「气泡里的字有没有跑出气泡」。
+    # 文字出界时气泡盒子是被 max-width 收住的，矩形照样 insideLog=true，所以必须单独判文字行宽。
+    eq "气泡内文字没出界（文字行宽 ≤ 气泡内容宽）" "$(bfield textInside)" "true"
+    eq "气泡内文字没被高度裁掉（折出来的行都画得下）" "$(bfield noClip)" "true"
+    eq "工具块文字没出界" "$(bfield toolTextInside)" "true"
+    say "    最宽处读数 worstText：$(bfield worstText)"
 fi
 say ""
 

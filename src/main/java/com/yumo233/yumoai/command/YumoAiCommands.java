@@ -337,7 +337,10 @@ public final class YumoAiCommands {
      * 塞一段固定对话再打开聊天面板：玩家两条、AI 两条、中间夹两条工具记录（一成功一失败）。
      *
      * <p>和 {@code plandemo} 一样只给取证用：云端截图要看到「两侧都有气泡」「工具调用是一块」
-     * 「长中文不裁切」，真发消息就得拖一套引擎和模型上云，太重。</p>
+     * 「长中文换行不越界」，真发消息就得拖一套引擎和模型上云，太重。</p>
+     *
+     * <p>句子一律按「超过气泡一行宽」挑：360 面板下玩家气泡上限约 232px≈25 个汉字、AI 约 294px≈32 个，
+     * 四句都远超这个数，才有机会量到折行（G-AICORE-65）。工具块的标签与结果同理。</p>
      */
     private static int chatDemo(CommandContext<CommandSourceStack> ctx) {
         YumoAiMod.LOGGER.info("[yumoai-ai] 指令 /yumoai chatdemo 收到");
@@ -347,16 +350,18 @@ public final class YumoAiCommands {
         tools.clear();
 
         long now = System.currentTimeMillis();
-        history.addUser("帮我把所有城堡的征兵都打开，再统计一下西边林子的木头。", null, now - 4 * 60_000L);
-        tools.onToolStart("set_recruit", "把所有城堡改成征兵");
-        tools.onToolResult("set_recruit", true, "3 座城堡已改成征兵");
-        history.addAssistant("三座城堡的征兵都开好了。西边林子还剩 4 组原木。", now - 3 * 60_000L);
+        history.addUser("帮我把所有城堡的征兵都打开，再统计一下西边林子的木头还剩几组，顺手把北边那条路也修一下。",
+                null, now - 4 * 60_000L);
+        tools.onToolStart("set_recruit", "把所有城堡的征兵开关都改成开启，并回报每座城堡当前的人口占用");
+        tools.onToolResult("set_recruit", true, "三座城堡的征兵都改成开启了，人口还够用，剩下的空位等你回头再看");
+        history.addAssistant("三座城堡的征兵都开好了。西边林子还剩四组原木，北边那条被苦力怕炸坏的路也顺手补平了，等会儿我再派人去砍一轮。",
+                now - 3 * 60_000L);
 
         history.addUser("把这条规矩记一下：以后每次改完城防都要顺手把城门关上，不然晚上刷怪的时候村民会往外面跑，上次就是没关门丢了两个村民。",
                 null, now - 2 * 60_000L);
-        tools.onToolStart("set_gate", "关闭所有城门");
-        tools.onToolResult("set_gate", false, "东门附近有村民挡着，没关上");
-        history.addAssistant("城门的规矩记下了：改完城防立刻关城门。刚才东门没关上，是因为门口有两个村民，等他们走开我再试一次；晚上挂机前也建议把吊桥收起来。",
+        tools.onToolStart("set_gate", "关闭所有城门并把吊桥收起来，再逐个确认没有村民卡在门洞里");
+        tools.onToolResult("set_gate", false, "东门附近有村民挡着没关上，其他三座门都关好了，吊桥已经收起来");
+        history.addAssistant("城门的规矩记下了：改完城防立刻关城门。刚才东门没关上，是因为门口有两个村民卡在门洞里，等他们走开我再试一次；晚上挂机前也建议把吊桥收起来。",
                 now - 60_000L);
 
         YumoAiUi.openChat();

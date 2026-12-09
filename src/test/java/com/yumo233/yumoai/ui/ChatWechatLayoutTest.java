@@ -300,8 +300,9 @@ class ChatWechatLayoutTest {
         assertTrue(bubble.contains("border: 1px solid var(--ya-bubble-other-edge)"), "气泡要有 1px 亮边：" + bubble);
         assertTrue(bubble.contains("line-height: 1.35"), "气泡行高 1.35：" + bubble);
         assertTrue(bubble.contains("font-size: var(--ya-font)"), "字号走 token（AUI 里写死 px 会被小屏适配绕开）：" + bubble);
-        assertTrue(bubble.contains("white-space: pre-wrap"), "长中文要换行：" + bubble);
+        assertTrue(bubble.contains("white-space: normal"), "长中文要换行（normal 才是 AUI 的折行开关）：" + bubble);
         assertTrue(bubble.contains("word-break: break-all"), "长中文要能任意处断开：" + bubble);
+        assertTrue(bubble.contains("overflow-wrap: break-word"), "西文长串兜底：" + bubble);
 
         String selfBubble = blockAfter(css, "#ya-log .ya-row.ya-self .ya-bubble {", CHAT_CSS);
         assertNotNull(selfBubble, "玩家气泡要单独一条规则块");

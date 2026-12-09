@@ -1154,15 +1154,17 @@ public final class YumoAiUi {
         String form = AuiViewportCompensation.appliedForm(doc);
         // 照片的可用空间也在指纹里：它变了照片就该重算尺寸（G-AICORE-57）。
         PhotoSizing photos = photoSizing(log);
-        if (!photos.measured()) {
+        // 气泡宽度同理（G-AICORE-65）：内联 width 是 Java 算的，消息区宽度变了就得重画。
+        BubbleSizing bubbles = bubbleSizing(log);
+        if (!photos.measured() || !bubbles.measured()) {
             // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
             photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
         }
-        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG, photos)
+        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG, photos, bubbles)
                 + "\u0002" + (form == null ? "" : form);
         if (!key.equals(logKey)) {
             logKey = key;
-            rebuildLog(doc, log, snapshot, liveText, photos);
+            rebuildLog(doc, log, snapshot, liveText, photos, bubbles);
         }
 
         // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
@@ -1170,10 +1172,14 @@ public final class YumoAiUi {
         Element live = doc.getElementById("ya-live");
         if (!liveText.isEmpty()) {
             if (live == null) {
-                rebuildLog(doc, log, snapshot, liveText, photos);
+                rebuildLog(doc, log, snapshot, liveText, photos, bubbles);
+                live = doc.getElementById("ya-live");
             } else {
-                live.setInnerHTML(YumoAiInlineHtml.toHtml(liveText));
+                live.setInnerHTML(ChatLogHtml.bubbleText(liveText));
             }
+            // 流式气泡的长度每帧都在变：宽度也得跟着重算，否则它会一直停在
+            // 第一次量到的那个宽度上（短的时候窄，后面挤成一条细长条）。
+            applyLiveWidth(live, bubbles, liveText);
         } else if (live != null) {
             // 说完了：内容已经在历史里重画过了，这条临时气泡收掉。
             doc.removeElement(live);
@@ -1196,12 +1202,66 @@ public final class YumoAiUi {
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
     private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot,
-                                   String liveText, PhotoSizing photos) {
+                                   String liveText, PhotoSizing photos, BubbleSizing bubbles) {
         List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
         // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
         List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
         log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools,
-                EMPTY_HINT, photos));
+                EMPTY_HINT, photos, bubbles));
+    }
+
+    /**
+     * 气泡宽度（GUI px）：按消息区<b>内容</b>宽算出两侧的上限，再配一把文本度量。
+     *
+     * <p>为什么宽度得由 Java 算：AUI 1.3.2 的 {@code Text.resolveWrapWidth} 只认显式
+     * {@code width}，{@code max-width} 完全不参与折行宽 —— 只写 {@code max-width: 68%}
+     * 时文字按整行宽折，全画到气泡圆角外面（Item 187）。百分比也不能直接写进 CSS：
+     * 那边取 {@code CssLength.numberValue()}，{@code width: 68%} 会变成 68px 的窄条，
+     * 所以要在 Java 这侧折成裸 px 再下发。</p>
+     *
+     * <p>度量用 Minecraft 自己的字体宽度，跟 AUI 的 {@code Client.getDefaultFontWidth}
+     * （{@code ceil(font.width(text))}）是同一套，差一两个像素由 {@link BubbleSizing#WIDTH_SLACK} 兜。</p>
+     *
+     * @return 日志区还没排版（量回 0）时返回 {@link BubbleSizing#NONE}
+     */
+    private static BubbleSizing bubbleSizing(Element log) {
+        Box padding = Box.of(log);
+        int content = (int) Math.floor(log.getClientWidth() - padding.getPaddingHorizontal());
+        int selfMax = BubbleSizing.maxWidthFor(ChatLogHtml.BUBBLE_WIDTH_RATIO, content);
+        int otherMax = BubbleSizing.maxWidthFor(ChatLogHtml.OTHER_BUBBLE_WIDTH_RATIO, content);
+        return BubbleSizing.of(selfMax, otherMax, YumoAiUi::measureTextWidth);
+    }
+
+    /**
+     * 一段文字不折行时最宽那一行占多少像素（多行取最长行）。
+     *
+     * <p>取整口径跟 AUI 的 {@code getDefaultFontWidth} 一致：逐行 {@code ceil} 再取最大，
+     * 不是先取最大再 ceil —— 两者会差 1px，而 1px 就够让最后一个字掉到下一行。</p>
+     */
+    private static int measureTextWidth(String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.font == null) {
+            return 0;
+        }
+        int widest = 0;
+        for (String line : text.split("\n", -1)) {
+            widest = Math.max(widest, (int) Math.ceil(mc.font.width(line)));
+        }
+        return widest;
+    }
+
+    /**
+     * 把量出来的宽度写到流式气泡上（每帧都跑：这段文字还在长）。
+     *
+     * <p>量不到可用空间时把内联 width 撤掉，让 CSS 的 {@code max-width} 先兜着，
+     * 别留一个上一帧算出来的旧宽度把文字挤住。</p>
+     */
+    private static void applyLiveWidth(Element live, BubbleSizing bubbles, String text) {
+        int width = bubbles == null ? 0 : bubbles.widthPx(text, false);
+        live.setInlineStyleProperty("width", width > 0 ? width + "px" : "");
     }
 
     /**

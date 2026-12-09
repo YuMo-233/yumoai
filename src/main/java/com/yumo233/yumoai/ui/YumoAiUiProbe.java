@@ -5,7 +5,9 @@ import java.util.Locale;
 
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Box;
 import com.sighs.apricityui.layout.Size;
+import com.sighs.apricityui.style.Text;
 import com.sighs.apricityui.viewport.ApricityViewport;
 import com.yumo233.yumoai.YumoAiMod;
 
@@ -149,11 +151,16 @@ final class YumoAiUiProbe {
     }
 
     /**
-     * 气泡 / 工具块计数与代表性矩形（G-AICORE-61 取证）。
+     * 气泡 / 工具块计数与代表性矩形（G-AICORE-61 取证），外加「文字有没有出框」（G-AICORE-65）。
      *
      * <p>为什么要单独一行：{@link #dumpPage} 每个选择器只取第一个元素，数不出「几条消息几个气泡」，
      * 也看不出 AI 气泡到底有没有。这里一次数全，并挑玩家气泡、AI 气泡、第一个工具块各量一份矩形，
      * 门禁可以判「气泡数 = 消息数」「AI 气泡有正尺寸」「气泡没越出日志区」。</p>
+     *
+     * <p>光量元素矩形不够：Item 187 的毛病是气泡盒子在界内、<b>文字</b>却按整行宽折到盒子外面去了，
+     * 元素矩形永远 insideLog=true。所以这里再按 AUI 自己的折行结果（{@code Text.wrap}）逐行量宽，
+     * 跟气泡内容宽比：{@code textInside} 判「每行文字都没超出气泡内边界」，
+     * {@code noClip} 判「折出来的行数没被气泡高度截掉」（截掉 = 文字写不全）。</p>
      */
     private static void emitChatBubbleCounts(Document doc, String path) {
         List<Element> rows = doc.querySelectorAll("#ya-log .ya-row");
@@ -191,11 +198,86 @@ final class YumoAiUiProbe {
                 }
             }
         }
+
+        // 文字自己有没有出框：照片气泡里的字在 caption 上，别拿 <img> 量。
+        boolean textInside = true;
+        boolean noClip = true;
+        String worst = "none";
+        double worstOverhang = 0;
+        for (Element bubble : bubbles) {
+            TextFit fit = textFit(bubble);
+            if (fit == null) {
+                continue;
+            }
+            if (fit.overhang() > 0.5d) {
+                textInside = false;
+                if (fit.overhang() > worstOverhang) {
+                    worstOverhang = fit.overhang();
+                    worst = "bubble@" + rectText(bubble) + ":" + Math.round(fit.overhang());
+                }
+            }
+            if (fit.clipped()) {
+                noClip = false;
+            }
+        }
+        boolean toolTextInside = true;
+        for (Element block : tools) {
+            for (String sel : List.of(".ya-tool-label", ".ya-tool-result")) {
+                List<Element> parts = block.querySelectorAll(sel);
+                for (Element part : parts) {
+                    TextFit fit = textFit(part);
+                    if (fit != null && fit.overhang() > 0.5d) {
+                        toolTextInside = false;
+                    }
+                }
+            }
+        }
+
         YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
                 "%s uibubbles doc=%s rows=%d self=%d other=%d bubbles=%d tools=%d "
-                        + "playerBubble=%s aiBubble=%s toolBlock=%s insideLog=%b toolInside=%b",
+                        + "playerBubble=%s aiBubble=%s toolBlock=%s insideLog=%b toolInside=%b "
+                        + "textInside=%b noClip=%b toolTextInside=%b worstText=%s",
                 PREFIX, path, rows.size(), selfRows.size(), otherRows.size(), bubbles.size(), tools.size(),
-                rectText(playerBubble), rectText(aiBubble), rectText(toolBlock), insideLog, toolInside));
+                rectText(playerBubble), rectText(aiBubble), rectText(toolBlock), insideLog, toolInside,
+                textInside, noClip, toolTextInside, worst));
+    }
+
+    /** 一个元素里文字折行后的实测结果：最宽一行超出内容框多少、行数有没有被高度截掉。 */
+    private record TextFit(double overhang, boolean clipped, int wrappedLines, int visibleLines) {
+    }
+
+    /**
+     * 按 AUI 自己的折行结果算「文字出没出框」。
+     *
+     * <p>{@code Text.wrap(element)} 跟渲染时走同一个 {@code Text.resolveWrapWidth}，
+     * 所以它折出来的行就是画到屏幕上的行；逐行量宽跟 {@code Box.innerSize().width()} 比即可。
+     * 反过来，如果折行宽取错了（比如只给了 max-width），这里的 overhang 会直接变成正数。</p>
+     *
+     * <p>{@code visibleLines} 来自 {@code resolveRenderedLines}，它按元素内容高截断行数；
+     * 比 {@code wrappedLines} 少就说明有字被裁掉了。</p>
+     */
+    private static TextFit textFit(Element element) {
+        if (element == null) {
+            return null;
+        }
+        Text text = Text.of(element);
+        if (text == null || text.content == null || text.content.isEmpty()) {
+            return null;
+        }
+        Box box = Box.of(element);
+        double contentWidth = box.innerSize().width();
+        double contentHeight = box.innerSize().height();
+        if (contentWidth <= 0) {
+            return null;
+        }
+        Text.WrappedText wrapped = Text.wrap(element, text);
+        double widest = 0;
+        for (String line : wrapped.lines()) {
+            widest = Math.max(widest, Text.measureLine(text, line));
+        }
+        int wrappedLines = wrapped.lines().size();
+        List<String> visible = element.resolveRenderedLines(text, contentWidth, contentHeight);
+        return new TextFit(widest - contentWidth, visible.size() < wrappedLines, wrappedLines, visible.size());
     }
 
     /** 矩形读成 {@code x,y,w,h}；元素不在场就写 {@code none}。 */
