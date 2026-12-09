@@ -541,6 +541,8 @@ anchor_btn=$(probe_line "$PROBE_DIR/a10-config.txt" "btn doc=$DOC_CFG id=ya-anch
 save_btn=$(probe_line "$PROBE_DIR/a10-config.txt" "btn doc=$DOC_CFG id=ya-save ")
 kv a11_anchor_btn_line "$anchor_btn"
 kv a11_save_btn_line "$save_btn"
+# 设置页是滚动列表：把可视滚动区与锚点按钮的位置都记下来，点不动时能一眼看出是「折叠线以下」。
+kv a11_scroll_rect "$(probe_line "$PROBE_DIR/a10-config.txt" "rect doc=$DOC_CFG sel=.ya-config-scroll ")"
 tap_mode=""
 if [ -z "$anchor_btn" ] || [ -z "$save_btn" ]; then
     say "【注意】设置页里没量到锚点/保存按钮的矩形，A11 记 SOFT（不判红）"
@@ -580,7 +582,8 @@ else
         say "A11：点动配置页保存，HUD 回到右上角"
     else
         kv a11_tap_result "failed"
-        say "【注意】A11 点完配置还是 ${anchor_after:-<读不到>}，记 SOFT"
+        kv a11_tap_blocked_reason "设置页是滚动列表，四个贴角按钮默认滚到顶时在折叠线以下（见 a11_scroll_rect）；脚手架没有滚轮注入接口，/api/input/tap 点不到被 .ya-config-scroll 滚出可视区的控件（docs/reports/config-page.md §5）"
+        say "【注意】A11 点完配置还是 ${anchor_after:-<读不到>}，记 SOFT（原因见 a11_tap_blocked_reason）"
     fi
 fi
 mark a11_tap
