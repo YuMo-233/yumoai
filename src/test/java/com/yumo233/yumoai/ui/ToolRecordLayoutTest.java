@@ -95,8 +95,8 @@ class ToolRecordLayoutTest {
         assertNotNull(result, "工具块要有结果区规则");
         assertTrue(result.contains("background: var(--ya-tool-code-bg)"), "结果区要垫深底：" + result);
         assertTrue(result.contains("border-left: 2px solid var(--ya-tool-edge)"), "结果区要有左边框：" + result);
-        assertTrue(result.contains("white-space: normal") && result.contains("word-break: break-all"),
-                "结果区也要能换行（normal 才是 AUI 的折行开关，G-AICORE-65）：" + result);
+        assertTrue(result.contains("white-space: pre-wrap") && result.contains("word-break: break-all"),
+                "结果区也要能换行：" + result);
     }
 
     @Test

@@ -208,8 +208,8 @@ body.ya-screen {
 
 /* 一行一条消息（G-AICORE-53）：行容器吃满消息区宽度，左右分侧全靠它自己的
    justify-content —— ya-self 靠右、ya-other / ya-notice / 流式那条靠左。
-   气泡的宽度不是这里定的：Java 侧按文本量出来算成裸 px 写进内联 width（G-AICORE-65），
-   行容器只管把气泡放到左还是右。 */
+   气泡再在行里按内容收缩；气泡自己写死百分比宽度就会变成通栏色块，
+   正是这次要修的「照片被一大块绿底包着」那个丑。 */
 #ya-log .ya-row {
     flex: 0 0 auto;
     box-sizing: border-box;
@@ -222,18 +222,11 @@ body.ya-screen {
     justify-content: flex-end;
 }
 
-/* 气泡：宽度由 Java 每帧下发的内联 width 给（G-AICORE-65），这条 max-width 是兜底
-   —— Java 还没量到消息区内容宽（面板刚开）时，靠它先收住，量到了就轮到内联 width 管。
-   图片是气泡里的 100%，气泡再被上限收住，所以图片最宽 = 消息区 68%。
-   flex: 0 1 auto 走的是 AUI 的 flex 项收缩路径：项宽先取内容宽，再被 max-width 钳制。
-   1px 边框 + 圆角 + 靠说话人那一角收小（border-bottom-right-radius），就是桌面端气泡的样子。
-
-   中文换行的关键是 white-space: normal（G-AICORE-65）：AUI 1.3.2 的折行开关
-   allowsSoftWrap 认 normal / pre-wrap / pre-line / break-spaces，而折行宽只认
-   显式 width（Text.resolveWrapWidth 不读 max-width）—— 过去只有 max-width 时文字
-   按整行宽折，画到气泡圆角外面。这里不用 pre-wrap：它会把 HTML 里的空白也保留成空格，
-   硬换行则由 ChatLogHtml 换成 <br> 补回来。word-break: break-all 对中文本来多余
-   （CJK 在 normal 下就能断行），留它管西文长串。 */
+/* 气泡：按内容自适应，上限 68%（G-AICORE-54 的 68% 落在这里）。
+   图片是气泡里的 100%，气泡再被这条上限收住，所以图片最宽 = 消息区 68%。
+   flex: 0 1 auto + max-width 走的是 AUI 的 flex 项收缩路径：项宽先取内容宽，
+   再被 max-width 钳制；折行宽度取元素自己的已用宽度，跟着气泡一起收。
+   1px 边框 + 圆角 + 靠说话人那一角收小（border-bottom-right-radius），就是桌面端气泡的样子。 */
 #ya-log .ya-bubble {
     flex: 0 1 auto;
     box-sizing: border-box;
@@ -299,13 +292,9 @@ body.ya-screen {
     object-fit: contain;
 }
 
-/* 气泡说明文字（照片气泡下方的那行小字）：同气泡的 white-space: normal，
-   硬换行由 HTML 里的 <br> 给出（G-AICORE-65）。 */
 #ya-log .ya-photo-caption {
-    /* 和气泡同一套：宽度由 Java 下发裸 px（跟图片同宽），border-box 才让内边距算在里面。 */
-    box-sizing: border-box;
     padding: 6px 10px 8px;
-    white-space: normal;
+    white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
 }
@@ -334,10 +323,11 @@ body.ya-screen {
     border-color: #6b3733;
 }
 
-/* 工具块：<div class="ya-tool ya-tool-running|ya-tool-ok|ya-tool-fail" title="全文">
+/* 工具调用记录：<div class="ya-tool ya-tool-running|ya-tool-ok|ya-tool-fail" title="全文">
    Claude Code 桌面版那种「一块」：头行是工具名 + 状态（浅一档的底色 + 底边），
    下面内容区先放这次在干什么（标签），再放结果摘要（深底 + 左边框，像代码块）。
-   块自己 width:100% + border-box，内部各行再按断行规则收，长中文不会冲出边框。 */
+   按块状排版后不再靠 100% 宽度的流水账折行：块自己 width:100% + border-box，
+   内部各行再按断行规则收，长中文不会冲出边框。 */
 #ya-log .ya-tool {
     flex: 0 0 auto;
     align-self: stretch;
