@@ -6,6 +6,7 @@ import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 
@@ -109,7 +110,7 @@ public final class YumoAiConfigScreen extends ApricityScreen {
         }
 
         // 开关类按钮：点了就翻转显示，真正落盘要按「保存」。
-        bindToggle(doc, "ya-autostart", YumoAiConfig.engineAutoStart());
+        bindToggle(doc, "ya-autostart", YumoAiHardwareConfig.engineAutoStart());
         bindToggle(doc, "ya-hud-enabled", YumoAiConfig.hudEnabled());
 
         // 四个角：选中的那个高亮。
@@ -212,7 +213,7 @@ public final class YumoAiConfigScreen extends ApricityScreen {
         setInput(doc, "ya-offset-x", Integer.toString(YumoAiConfig.hudOffsetX()));
         setInput(doc, "ya-offset-y", Integer.toString(YumoAiConfig.hudOffsetY()));
 
-        setToggle(doc, "ya-autostart", YumoAiConfig.engineAutoStart());
+        setToggle(doc, "ya-autostart", YumoAiHardwareConfig.engineAutoStart());
         setToggle(doc, "ya-hud-enabled", YumoAiConfig.hudEnabled());
         selectAnchor(doc, YumoAiConfig.hudAnchor());
         rebuildModelList(doc);
@@ -274,7 +275,7 @@ public final class YumoAiConfigScreen extends ApricityScreen {
         int oldPort = YumoAiConfig.enginePort();
         String oldModel = YumoAiConfig.engineModelFile();
 
-        YumoAiConfig.setEngineAutoStart(toggleState(doc, "ya-autostart", YumoAiConfig.engineAutoStart()));
+        YumoAiHardwareConfig.setEngineAutoStart(toggleState(doc, "ya-autostart", YumoAiHardwareConfig.engineAutoStart()));
         YumoAiConfig.setEnginePort(parseInt(portText, oldPort));
         YumoAiConfig.setEngineModelFile(modelText);
         YumoAiConfig.setHudEnabled(toggleState(doc, "ya-hud-enabled", YumoAiConfig.hudEnabled()));

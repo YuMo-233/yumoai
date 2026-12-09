@@ -25,6 +25,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 
 import net.minecraft.client.Minecraft;
 
@@ -265,7 +266,7 @@ public final class YumoAiRuntime {
      * <p>开共享等于把端口暴露到局域网，玩家自己的 Windows 防火墙要放行一次。</p>
      */
     public static String shareHost() {
-        return YumoAiConfig.shareEnabled() ? "0.0.0.0" : "127.0.0.1";
+        return YumoAiHardwareConfig.shareEnabled() ? "0.0.0.0" : "127.0.0.1";
     }
 
     /** 共享用的密钥（32 位 hex），没共享时本机自用也走同一个。 */
@@ -406,7 +407,7 @@ public final class YumoAiRuntime {
             port = chosen;
 
             // 共享时同一个进程既服务本机也服务别人：监听 0.0.0.0、带 api-key、开多槽。
-            boolean sharing = YumoAiConfig.shareEnabled();
+            boolean sharing = YumoAiHardwareConfig.shareEnabled();
             String apiKey = nodeKey();
 
             List<String> cmd = new ArrayList<>();
@@ -420,7 +421,7 @@ public final class YumoAiRuntime {
             cmd.add("--api-key");
             cmd.add(apiKey);
             cmd.add("--parallel");
-            cmd.add(Integer.toString(sharing ? YumoAiConfig.shareMaxSlots() : 1));
+            cmd.add(Integer.toString(sharing ? YumoAiHardwareConfig.shareMaxSlots() : 1));
             cmd.add("-c");
             cmd.add(Integer.toString(YumoAiClient.CONTEXT_SIZE));
             cmd.add("-ngl");
@@ -713,7 +714,7 @@ public final class YumoAiRuntime {
             return;
         }
         idleStopped = false;
-        if (!YumoAiConfig.engineAutoStart()) {
+        if (!YumoAiHardwareConfig.engineAutoStart()) {
             return;
         }
         YumoAiMod.LOGGER.info("[yumoai-ai] 引擎空闲停用后被使用，重新启动");
