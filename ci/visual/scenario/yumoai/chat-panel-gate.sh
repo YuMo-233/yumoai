@@ -269,8 +269,11 @@ else
     gtf "胶囊上的焦点圈有宽度（:focus-within 命中）" "$(ffield rowOutlineW)" 0
     eq "焦点圈颜色是我们的强调色" "$(ffield rowOutlineColor)" "#FF5AA9FF"
     eq "焦点圈不偏移（贴着胶囊外缘）" "$(ffield rowOutlineOffset)" "0.0"
-    # 圈画在胶囊上、胶囊 16px 圆角：矩形圆角读出来必须 ≥15，直角（0）说明圈还是方的。
-    gtf "焦点圈跟着胶囊圆角（左上半径 ≥ 15）" "$(ffield rowRadius | cut -d, -f1)" 15
+    # 圈画在胶囊上、胶囊有 16px 圆角：矩形圆角读出来必须明显大于 0，直角（0）说明圈还是方的。
+    # 实测是 14.5 不是 16 —— AUI 按 CSS 的规则对圆角做了等比收缩（Box.calculateRadii 里
+    # 上下两个 16px 垂直半径加起来 32 > 胶囊高 29，缩放系数 29/32，16×0.90625=14.5），
+    # 与浏览器口径一致，所以判据取「> 10」而不是精确 16；胶囊高度一变这个值也会跟着变。
+    gtf "焦点圈跟着胶囊圆角（左上半径 > 10）" "$(ffield rowRadius | cut -d, -f1)" 10
 fi
 say ""
 
