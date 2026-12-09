@@ -16,9 +16,9 @@ import com.yumo233.yumoai.ui.ChatLogHtml;
 /**
  * G-AICORE-45 / 46 / 48：聊天栏显示真实照片、extraContext 不进 UI、空 caption 不留空文字泡。
  *
- * <p>拍照气泡的结构（{@link ChatLogHtml#build}）：<code>&lt;div class="ya-msg ya-user ya-photo-msg"&gt;
- * &lt;img class="ya-photo" src="photos/shot-..." alt="照片加载失败"&gt;
- * [&lt;div class="ya-photo-caption"&gt;玩家的话&lt;/div&gt;]&lt;/div&gt;</code>。caption 为空时 caption 那一节根本不生成。</p>
+ * <p>拍照气泡的结构（{@link ChatLogHtml#build}）：<code>&lt;div class="ya-row ya-self"&gt;
+ * &lt;div class="ya-bubble ya-photo-bubble"&gt;&lt;img class="ya-photo" src="photos/shot-..." alt="照片加载失败"&gt;
+ * [&lt;div class="ya-photo-caption"&gt;玩家的话&lt;/div&gt;]&lt;/div&gt;&lt;/div&gt;</code>。caption 为空时 caption 那一节根本不生成。</p>
  */
 class PhotoBubbleTest {
 
@@ -44,7 +44,7 @@ class PhotoBubbleTest {
         assertEquals(first, second, "同一快照两次渲染结果应一致");
         assertTrue(first.contains("<img class=\"ya-photo\" src=\"photos/shot-1-999.png\" alt=\"照片加载失败\">"),
                 "重建后该有 <img>：" + first);
-        assertTrue(first.contains("ya-photo-msg"), "图片气泡要有独立样式类（CSS 靠它加留白）：" + first);
+        assertTrue(first.contains("ya-photo-bubble"), "图片气泡要有独立样式类（CSS 靠它把内边距归零、让图贴满气泡）：" + first);
     }
 
     @Test
@@ -68,7 +68,7 @@ class PhotoBubbleTest {
         String html = ChatLogHtml.build(photoOnly().snapshot(), null, null, "", List.of(), "");
         assertTrue(html.contains("<img"), html);
         assertFalse(html.contains("ya-photo-caption"), "空 caption 不该生成文字节点：" + html);
-        assertTrue(html.contains("<div class=\"ya-msg ya-user ya-photo-msg\"><img class=\"ya-photo\" src=\"photos/shot-1-999.png\""),
+        assertTrue(html.contains("<div class=\"ya-row ya-self\"><div class=\"ya-bubble ya-photo-bubble\"><img class=\"ya-photo\" src=\"photos/shot-1-999.png\""),
                 "图片气泡里 img 应紧跟在气泡开头，中间没有空文字节点：" + html);
     }
 

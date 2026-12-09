@@ -1193,16 +1193,6 @@ public final class YumoAiUi {
         return new ArrayList<>(snapshot.subList(snapshot.size() - keep, snapshot.size()));
     }
 
-    private static void appendBubble(Document doc, Element log, String classes, String text, String id) {
-        Element div = doc.createElement("div");
-        div.setAttribute("class", "ya-msg " + classes);
-        if (id != null) {
-            div.setAttribute("id", id);
-        }
-        log.appendChild(div);
-        div.setTextContent(text == null ? "" : text);
-    }
-
     /** 把消息区滚到最底（每次现取元素，不缓存）。 */
     private static void scrollLogToBottom() {
         Document doc = chatDoc();

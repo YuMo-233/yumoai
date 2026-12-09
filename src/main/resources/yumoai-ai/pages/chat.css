@@ -60,6 +60,16 @@ body.ya-config-body {
        #ya-status 的白字叠在同一条基线上（3 档 512×288 视口实测，见报告）。
        底必须全不透明，这是唯一不靠视口算数、任何档位都不再糊的修法。 */
     --ya-surface: #0e1013;
+
+    /* 对话区（G-AICORE-51~56）：参照豆包 / 通义千问 / 腾讯元宝的桌面端。
+       浅灰消息区 + 绿色小气泡靠右、AI 靠左不加气泡；颜色与圆角只在这里定义一次。 */
+    --ya-chat-bg: #ededed;          /* 消息区浅灰底 */
+    --ya-bubble-self: #95ec69;      /* 玩家气泡（浅绿） */
+    --ya-bubble-other: #ffffff;     /* AI 气泡底色（不加气泡时透明，留给引用块） */
+    --ya-bubble-ink: #1a1a1a;       /* 气泡里的字（深灰） */
+    --ya-bubble-time: #9a9a9a;      /* 居中时间小字 */
+    --ya-bubble-radius: 6px;
+    --ya-photo-radius: 4px;
 }
 
 html,
@@ -131,6 +141,7 @@ body.ya-screen {
     border: 2px solid var(--ore-edge);
     box-shadow: inset 1px 1px rgba(255, 255, 255, 0.10),
                 inset -1px -1px rgba(0, 0, 0, 0.35);
+    border-radius: var(--ya-bubble-radius);
 }
 
 .ya-header {
@@ -159,7 +170,8 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
-/* 消息区：吃掉面板里除头/状态行/输入行以外的全部高度，内容超出时内部滚动
+/* 消息区：浅灰底（--ya-chat-bg），行距 10px、首尾 10px 内边距（豆包 / 千问桌面端的量级）。
+   高度吃掉面板里除头/状态行/输入行以外的全部，内容超出时内部滚动
    （Java 侧负责把 scrollTop 拉到最底）。不再写死高度 —— 写死的高度在矮视口里
    会把输入行挤出面板。 */
 #ya-log {
@@ -169,85 +181,114 @@ body.ya-screen {
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 4px 6px;
+    gap: 10px;
+    padding: 10px;
+    background: var(--ya-chat-bg);
     scrollbar-width: thin;
-    scrollbar-color: var(--ore-edge-light) rgba(0, 0, 0, 0.35);
+    scrollbar-color: rgba(0, 0, 0, 0.28) transparent;
 }
 
-/* 每条消息：<div class="ya-msg ya-user"> / <div class="ya-msg ya-ai"> / <div class="ya-msg ya-error"> */
-#ya-log .ya-msg {
+/* 一行一条消息（G-AICORE-53）：行容器吃满消息区宽度，左右分侧全靠它自己的
+   justify-content —— ya-self 靠右、ya-other / ya-notice / 流式那条靠左。
+   气泡再在行里按内容收缩；气泡自己写死百分比宽度就会变成通栏色块，
+   正是这次要修的「照片被一大块绿底包着」那个丑。 */
+#ya-log .ya-row {
     flex: 0 0 auto;
-    /* 用 width 而不是 max-width：AUI 1.3.2 算文字折行宽度时取的是「最近一层祖先的已用宽度」，
-       max-width 只把背景框收窄、不参与折行，中文就会整行冲出灰底。写成百分比 width 之后，
-       这个宽度既进布局又当折行上界，文字和灰底一样宽。 */
-    width: 78%;
-    max-width: 78%;
-    padding: 2px 4px;
-    border: 2px solid var(--ore-edge);
-    color: var(--ore-ink);
-    background: var(--ore-surface-deep);
+    box-sizing: border-box;
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+}
+
+#ya-log .ya-row.ya-self {
+    justify-content: flex-end;
+}
+
+/* 气泡：按内容自适应，上限 68%（G-AICORE-54 的 68% 落在这里）。
+   图片是气泡里的 100%，气泡再被这条上限收住，所以图片最宽 = 消息区 68%。
+   flex: 0 1 auto + max-width 走的是 AUI 的 flex 项收缩路径：项宽先取内容宽，
+   再被 max-width 钳制；折行宽度取元素自己的已用宽度，跟着气泡一起收。 */
+#ya-log .ya-bubble {
+    flex: 0 1 auto;
+    box-sizing: border-box;
+    max-width: 68%;
+    padding: 8px 10px;
+    border-radius: var(--ya-bubble-radius);
+    color: var(--ya-bubble-ink);
+    background: var(--ya-bubble-other);
     font-size: var(--ya-font);
-    line-height: var(--ya-line);
+    line-height: 1.35;
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
-    box-shadow: inset 1px 1px rgba(255, 255, 255, 0.08);
+}
+
+/* 玩家气泡：浅绿（#95EC69），深灰字。 */
+#ya-log .ya-row.ya-self .ya-bubble {
+    background: var(--ya-bubble-self);
+}
+
+/* AI 回复：不加气泡（网页版豆包 / 千问的做法）——直接在浅灰底上排版，
+   可用宽度到 88%，长文自然折行。底色 #FFFFFF 那份 token 留给引用块之类的白底块。 */
+#ya-log .ya-row.ya-other .ya-bubble,
+#ya-log .ya-live-row .ya-bubble {
+    max-width: 88%;
+    padding: 0;
+    background: transparent;
 }
 
 /* 行内加粗：AUI 没有 UA 默认样式表，<strong> 得自己给重量。 */
-#ya-log .ya-msg strong {
+#ya-log .ya-bubble strong {
     font-weight: 700;
 }
 
-#ya-log .ya-msg.ya-user {
-    align-self: flex-end;
-    color: #ffffff;
-    background: var(--ore-green);
-    border-color: var(--ore-green-shadow);
-}
-
-/* 带截图的气泡：<div class="ya-msg ya-user ya-photo-msg"><img class="ya-photo" ...> */
-#ya-log .ya-msg.ya-photo-msg {
-    padding: 3px;
-    white-space: normal;
+/* 带截图的气泡：<div class="ya-bubble ya-photo-bubble"><img class="ya-photo">[cap]</div>
+   内边距归零让图片贴满气泡（不在绿底上留大片空白），图与字之间靠 caption 的
+   padding-top: 6px 隔开；只有图没有字时气泡就紧凑贴合图片。 */
+#ya-log .ya-bubble.ya-photo-bubble {
+    padding: 0;
+    overflow: hidden;
 }
 
 #ya-log .ya-photo {
     display: block;
     max-width: 100%;
-    max-height: 160px;
-    object-fit: contain;
-    border-radius: 6px;
-    border: 1px solid var(--ore-green-shadow);
-    background: rgba(0, 0, 0, 0.35);
+    height: auto;
+    border-radius: var(--ya-photo-radius);
+    background: rgba(0, 0, 0, 0.06);
     /* 图片加载失败时也留一块带边框的占位，别塌成 0 高的一片空白。 */
     min-width: 48px;
     min-height: 36px;
 }
 
 #ya-log .ya-photo-caption {
-    padding: 2px 3px 1px;
+    padding: 6px 10px 8px;
     white-space: pre-wrap;
     word-break: break-all;
     overflow-wrap: break-word;
 }
 
-#ya-log .ya-msg.ya-ai {
-    align-self: flex-start;
-    background: var(--ore-surface-deep);
+/* 居中时间行：相邻消息间隔超过 5 分钟才出现（G-AICORE-55），格式 HH:mm。 */
+#ya-log .ya-time {
+    flex: 0 0 auto;
+    align-self: center;
+    box-sizing: border-box;
+    color: var(--ya-bubble-time);
+    font-size: var(--ya-font);
+    line-height: var(--ya-line);
+    text-align: center;
 }
 
 /* 正在流式输出的那条：末尾带一个光标块，出完就摘掉。 */
-#ya-log .ya-msg.ya-live::after {
+#ya-log .ya-bubble.ya-live::after {
     content: "▌";
-    color: var(--ore-gold);
+    color: #4b8b3b;
 }
 
-#ya-log .ya-msg.ya-error {
-    align-self: flex-start;
-    color: #f6c9c5;
-    border-color: var(--ore-danger);
+/* 出错那一行：浅红底 + 深红字（消息区是浅底，原来那套浅粉字在这儿看不清）。 */
+#ya-log .ya-bubble.ya-error {
+    color: #b3261e;
+    background: #fde7e6;
 }
 
 /* 工具调用记录：<div class="ya-tool ya-tool-running|ya-tool-ok|ya-tool-fail" title="全文">
@@ -300,7 +341,8 @@ body.ya-screen {
     align-self: stretch;
     box-sizing: border-box;
     width: 100%;
-    color: var(--ore-ink-muted);
+    /* 消息区是浅灰底了，引导语得用中灰（原来的 --ore-ink-muted 是给深底配的，浅底上发白）。 */
+    color: #8a8a8a;
     font-size: var(--ya-font);
     line-height: 13px;
     text-align: center;
@@ -311,10 +353,11 @@ body.ya-screen {
 
 #ya-status {
     flex: 0 0 auto;
-    padding: 1px 6px 2px;
-    color: var(--ore-ink-muted);
-    background: rgba(0, 0, 0, 0.22);
-    border-top: 1px solid rgba(0, 0, 0, 0.35);
+    padding: 1px 10px 2px;
+    /* 状态行跟着消息区走浅底：否则面板中段夹一条深色横杠，把「上浅下浅」切成两截。 */
+    color: #8a8a8a;
+    background: var(--ya-chat-bg);
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
     font-size: var(--ya-font);
     line-height: var(--ya-line);
     white-space: nowrap;
@@ -322,21 +365,47 @@ body.ya-screen {
     text-overflow: ellipsis;
 }
 
-.ya-input-row {
+/* 底部输入条：豆包 / 千问桌面端那种「整条圆角输入框 + 发送键贴右端」。
+   输入框本身去掉边框和底色（外面那层胶囊就是它的边框），发送键做成绿色圆角小块。
+   选择器写到 .ya-screen 这一层：主题的 `.input-group { width: 100% }` 权重是 (0,2,0)，
+   这里加左右 margin 之后必须把 width 交回 auto（靠 flex 的 stretch 撑满面板内宽），
+   否则 100% + 两侧 margin 会顶出面板，发送键右半边被面板裁掉。 */
+.ya-screen .ya-input-row {
     flex: 0 0 auto;
     align-items: center;
-    gap: 4px;
-    padding: 3px 6px 4px;
+    gap: 6px;
+    width: auto;
+    margin: 0 10px 10px;
+    padding: 4px 4px 4px 12px;
+    background: #ffffff;
+    border-radius: 16px;
 }
 
 #ya-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--ya-bubble-ink);
     font-size: var(--ya-font);
+    line-height: 1.35;
+    /* 主题给 .form-input 垫了 `inset 0 5px #242425`（深色输入框顶部的凹槽），
+       在这层白胶囊里会变成一条横贯的黑杠，必须一并去掉。 */
+    box-shadow: none;
 }
 
 #ya-send {
     width: auto;
     min-width: 0;
     flex: 0 0 auto;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--ya-bubble-self);
+    color: #12300a;
+    /* 主题按钮底下那圈 Minecraft 立体阴影在扁平的胶囊输入条里太重，去掉。 */
+    box-shadow: none;
 }
 
 /* ==================== 计划卡（摘要 + 节点链预览 + 状态） ==================== */
@@ -344,7 +413,7 @@ body.ya-screen {
 /* 默认隐藏，Java 侧收到计划时把 inline display 改成 flex 才出现。
    卡片在 log 和 status 之间，出现时 #ya-log 靠 flex-shrink 自动让出高度。
    宽度用 margin + stretch 跟面板对齐；子元素一律 width:100% + box-sizing，
-   沿用 .ya-msg 那套折行属性，中文才不会冲出边框。
+   沿用气泡那套折行属性，中文才不会冲出边框。
    卡片自己**不滚动**（滚动只留消息区）：高度自适应，最多 96（摘要 + 展开 + 两步预览 + 状态），
    超出的靠 overflow:hidden 裁掉，玩家点开详情面板看全的。
    尺寸按 item 117/119 的契约走：字号 9 / 行高 11、留白跟面板内边距一致（8）。 */

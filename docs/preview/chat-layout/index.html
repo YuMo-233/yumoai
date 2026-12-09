@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <title>Yumo AI 对话 —— 静态预览（G-AICORE-53~56）</title>
+    <!--
+      给浏览器看的静态预览，不是游戏里的页面（真机页面是 chat-screen.html，由 ApricityUI 加载）。
+      这个文件做三件事：
+        1) 直接链接 src/main/resources/yumoai-ai/pages/chat.css —— 预览读的就是真样式，没有第二份副本；
+        2) 先加载 preview-theme.css 顶替 ApricityUI 的 ore.css（浏览器里没有那个路径），
+           再加载 preview-frame.css 把面板钉到左上角（headless 浏览器视口有最小尺寸，居中的面板会被裁）；
+        3) 消息区 HTML 与 ChatLogHtml#build 输出逐字同构：行容器 ya-row ya-self / ya-other、
+           气泡 ya-bubble、图片气泡 ya-photo-bubble + img.ya-photo + ya-photo-caption、
+           居中时间行 ya-time。对话内容是手编的示例。
+      抽屉里那条内联脚本只做一件事：把消息区滚到最底 —— 真机上 YumoAiUi 每帧也是这么做的，
+      不滚的话看到的是最老的消息，跟玩家实际见到的不一样。
+    -->
+    <link rel="stylesheet" href="preview-theme.css">
+    <link rel="stylesheet" href="../../../src/main/resources/yumoai-ai/pages/chat.css">
+    <link rel="stylesheet" href="preview-frame.css">
+</head>
+<body class="ore-theme ya-screen">
+    <div class="ya-panel">
+        <div class="ya-header">
+            <div class="ya-title">Yumo AI</div>
+            <button id="ya-close" class="button button-small button-tertiary">关闭</button>
+        </div>
+        <div id="ya-log" class="ya-log">
+            <div class="ya-time">09:42</div>
+            <div class="ya-row ya-self"><div class="ya-bubble">早上好，河边那片地种点什么好</div></div>
+            <div class="ya-row ya-other"><div class="ya-bubble">光照够，但离水太近，下雨容易积水。建议先沿河岸清一条排水沟，再种<strong>小麦</strong>和胡萝卜；南边那块空地围一圈栅栏，可以放两头牛。</div></div>
+            <div class="ya-row ya-self"><div class="ya-bubble">行，我先去挖沟</div></div>
+            <div class="ya-time">10:15</div>
+            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败"><div class="ya-photo-caption">按你说的挖好了，这样行吗？</div></div></div>
+            <div class="ya-row ya-other"><div class="ya-bubble">可以。沟底再压低一格，水就顺着流到河边，不会倒灌进田里。</div></div>
+            <div class="ya-row ya-self"><div class="ya-bubble ya-photo-bubble"><img class="ya-photo" src="../../evidence-chat-wrap/07-final-reply.png" alt="照片加载失败"></div></div>
+            <div class="ya-row ya-other"><div class="ya-bubble">这张也看到了，牛圈的位置没问题。</div></div>
+        </div>
+        <div id="ya-status" class="ya-status">按 Enter 发送，Esc 关闭</div>
+        <div class="input-group ya-input-row">
+            <input id="ya-input" class="form-input" type="text" placeholder="输入想说的话，按 Enter 发送">
+            <button id="ya-send" class="button">发送</button>
+        </div>
+    </div>
+    <script>
+        // 与真机一致：新消息进来时消息区停在最底。
+        var log = document.getElementById('ya-log');
+        log.scrollTop = log.scrollHeight;
+    </script>
+</body>
+</html>
