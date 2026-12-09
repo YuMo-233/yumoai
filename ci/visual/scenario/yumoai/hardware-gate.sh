@@ -225,6 +225,9 @@ info "H7 uirects autostart/save" "$(scene_kv h7.uirects_autostart) | $(scene_kv 
 info "H7 tap 路径与坐标" "via=$(scene_kv h7.tap_via) autostart=$(scene_kv h7.tap_autostart_xy) save=$(scene_kv h7.tap_save_xy)"
 info "H7 tap 响应 1/2" "tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp) uirects=$(scene_kv h7.uirects_resp)"
 info "H7 tap 模式" "tap1_mode=$(scene_kv h7.tap1_mode) tap2_mode=$(scene_kv h7.tap2_mode)（hook=模组自定义回调吃到）"
+info "H7 命中判定（按点击探测自适应扫描）" "autostart_hit=$(scene_kv h7.autostart_hit) save_hit=$(scene_kv h7.save_hit)"
+info "H7 逐枪探测" "try1=$(scene_kv h7.try1) | try2=$(scene_kv h7.try2) | try3=$(scene_kv h7.try3)"
+info "H7 命中匹配" "match1=$(scene_kv h7.hit_match1) | match2=$(scene_kv h7.hit_match2) | match3=$(scene_kv h7.hit_match3)"
 info "H7 点击探测" "$(scene_kv h7.click_probe_count) 条 最后一条=$(scene_kv h7.click_probe_line)"
 info "H7 autostart 改前→改后" "$before -> $after"
 if [ "$before" = "true" ] && [ "$after" = "false" ]; then
@@ -241,7 +244,11 @@ else
         bad "H7 配置页翻转落盘 hardware" "tap 回包 ok:false（$(scene_kv h7.tap1_resp)/$(scene_kv h7.tap2_resp)）→ 请求没到位，未验"
         ;;
       *)
-        soft "H7 配置页翻转落盘 hardware" "tap 已发（via=$(scene_kv h7.tap_via)，autostart=$(scene_kv h7.tap_autostart_xy)，mode=$(scene_kv h7.tap1_mode)/$(scene_kv h7.tap2_mode)）但值未翻（before=$before after=$after），探测行=$(scene_kv h7.click_probe_line)"
+        if [ "$(scene_kv h7.autostart_hit)" = "yes" ]; then
+          soft "H7 配置页翻转落盘 hardware" "探测确认点中了 ya-autostart（$(scene_kv h7.tap_autostart_xy)）但值未翻（before=$before after=$after）→ 产品侧未验；save_hit=$(scene_kv h7.save_hit) tap1=$(scene_kv h7.tap1_resp) tap2=$(scene_kv h7.tap2_resp)"
+        else
+          soft "H7 配置页翻转落盘 hardware" "扫描 5 个纵向偏移都没命中 ya-autostart（探测行始终非按钮/不可交互），未验；before=$before after=$after 逐枪=$(scene_kv h7.try1)|$(scene_kv h7.try2)|$(scene_kv h7.try3)"
+        fi
         ;;
     esac
   fi

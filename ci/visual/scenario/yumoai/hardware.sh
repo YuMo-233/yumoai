@@ -34,6 +34,8 @@ CONFIG_DIR="$VB_RUN_DIR/config"
 HW="$CONFIG_DIR/yumoai-hardware.toml"
 CLIENT="$CONFIG_DIR/yumoai-client.toml"
 LAYOUT_FLAG="$VB_RUN_DIR/yumoai-debug-layout.on"   # 开 YumoAiLayoutDump（H7 用）
+TAP_RESP_F="$VB_OUT_DIR/.tap-resp"                 # tap_by_probe 的旁路输出（子在 shell 里跑，不能再回写调用方变量）
+TAP_HIT_F="$VB_OUT_DIR/.tap-hit"
 SEED="${VB_WORLD_SEED:-20261208}"
 
 PHASE_NO=0
@@ -136,6 +138,53 @@ wait_log() {
 # /api/state 的 HTTP 状态码（scaffold 对 /api/state 永远回 200，这里只是确认服务活着）
 state_code() {
   curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$VB_BASE/api/state" 2>/dev/null || echo 000
+}
+
+# 某行日志出现的次数（tail 用；grep -c 没命中时只打 0，不要接 || echo 0，否则拿到 "0\n0"）
+line_count() {
+  local n
+  n="$(grep -acF "$1" "$2" 2>/dev/null)"
+  printf '%s' "${n:-0}"
+}
+
+# 按「点击探测」日志找真正能点中按钮的点并 tap 一枪。
+# 为什么要扫：按钮外面套了 .ya-row DIV，tap 打矩形中心会先命中外层 DIV（不可交互），
+# YumoAiInjection 于是不吃这次点击（scaffold 回 mode=screen-event），开关不翻。
+# 实测 ya-autostart 矩形 (127,147)-(297,166)，而 .ya-row DIV 从 y=157 起盖住下半截，
+# 所以从中心往上竖扫几步，每枪后读 injectClick 的探测行，看到「可交互=true」且命中期望元素才算成。
+# 命中那一枪本身已完成点击（mousedown+mouseup），不要再补一枪。
+# $1=guiX $2=guiY $3=期望命中的 id 片段（如 ya-autostart），回显 "x,y"（成功）或空串（全没命中）。
+# 命中即停：再补枪会把开关又翻回去。第三参数只用来标注「命中的是不是期望元素」。
+# 函数在 $(...) 子 shell 里跑，所以回包/探测行写文件（$TAP_RESP_F/$TAP_HIT_F）给调用方取。
+tap_by_probe() {
+  local gx="$1" gy="$2" want="$3" n0 out line dy i=0
+  : >"$TAP_RESP_F"; : >"$TAP_HIT_F"
+  for dy in 0 3 6 10 14; do
+    i=$((i + 1))
+    n0="$(line_count '[yumoai-ai] 点击探测' "$LOG")"
+    out="$(vb_post /api/input/tap '{"x":'"$gx"',"y":'"$((gy - dy))"'}' 2>/dev/null || true)"
+    printf '%s' "$out" >"$TAP_RESP_F"
+    sleep 1
+    if [ "$(line_count '[yumoai-ai] 点击探测' "$LOG")" -gt "$n0" ]; then
+      line="$(grep -aF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null | tail -1)"
+      printf '%s' "$line" >"$TAP_HIT_F"
+      kv "h7.try$i" "y=$((gy - dy)) $(printf '%s' "$line" | head -c 180)"
+      case "$line" in
+        *可交互=true*)
+          # 命中就停：继续补枪会把开关再翻回去，宁可记一次「命中的不是期望元素」让门禁 SOFT
+          case "$line" in
+            *"$want"*) kv "h7.hit_match$i" yes ;;
+            *) kv "h7.hit_match$i" "other:$(printf '%s' "$line" | head -c 120)" ;;
+          esac
+          printf '%s,%s' "$gx" "$((gy - dy))"
+          return 0
+          ;;
+      esac
+    else
+      kv "h7.try$i" "y=$((gy - dy)) 无探测行 out=$(printf '%s' "$out" | head -c 120)"
+    fi
+  done
+  return 1
 }
 
 # =============================================================================
@@ -462,20 +511,35 @@ if start_client; then
     if [ -n "$au_xy" ] && [ -n "$sv_xy" ]; then
       ax="${au_xy%%,*}"; ay="${au_xy##*,}"
       sx="${sv_xy%%,*}"; sy="${sv_xy##*,}"
-      kv h7.tap_autostart_xy "$ax,$ay"
-      kv h7.tap_save_xy "$sx,$sy"
-      say "tap ya-autostart ($ax,$ay)"
-      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'}' 2>/dev/null || echo '')"
-      kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
-      kv h7.tap1_mode "$(printf '%s' "$tap1" | sed -nE 's/.*"mode":"([^"]*)".*/\1/p')"
+      kv h7.tap_via layout
+      # 点 ya-autostart：矩形中心会落到外层 .ya-row DIV 上，用探测行找真正命中按钮的那一点。
+      say "点 ya-autostart（矩形中心 gui=$ax,$ay，按点击探测自适应竖向偏移）"
+      hit="$(tap_by_probe "$ax" "$ay" ya-autostart || true)"
+      if [ -n "$hit" ]; then
+        kv h7.tap_autostart_xy "$hit"
+        kv h7.autostart_hit yes
+      else
+        kv h7.tap_autostart_xy "$ax,$ay"
+        kv h7.autostart_hit no
+      fi
+      kv h7.tap1_resp "$(head -c 200 "$TAP_RESP_F" 2>/dev/null)"
+      kv h7.tap1_mode "$(sed -nE 's/.*"mode":"([^"]*)".*/\1/p' "$TAP_RESP_F" 2>/dev/null)"
       sleep 1
-      say "tap ya-save ($sx,$sy)"
-      tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'}' 2>/dev/null || echo '')"
-      kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
-      kv h7.tap2_mode "$(printf '%s' "$tap2" | sed -nE 's/.*"mode":"([^"]*)".*/\1/p')"
+      # 点 ya-save 落盘（它在 footer 里，中心点直接命中 BUTTON，但也走同一套探测，稳一点）
+      say "点 ya-save（gui=$sx,$sy）"
+      save_hit="$(tap_by_probe "$sx" "$sy" ya-save || true)"
+      if [ -n "$save_hit" ]; then
+        kv h7.tap_save_xy "$save_hit"
+        kv h7.save_hit yes
+      else
+        kv h7.tap_save_xy "$sx,$sy"
+        kv h7.save_hit no
+      fi
+      kv h7.tap2_resp "$(head -c 200 "$TAP_RESP_F" 2>/dev/null)"
+      kv h7.tap2_mode "$(sed -nE 's/.*"mode":"([^"]*)".*/\1/p' "$TAP_RESP_F" 2>/dev/null)"
       sleep 2
       # 诊断：injectClick 命中的元素（LayoutDump 开时才有），看是「没命中按钮」还是「命中了但没落盘」
-      kv h7.click_probe_count "$(grep -acF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null || echo 0)"
+      kv h7.click_probe_count "$(line_count '[yumoai-ai] 点击探测' "$LOG")"
       kv h7.click_probe_line "$(grep -aF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null | tail -1 | head -c 300)"
       kv h7.autostart_after "$(hw_field engineAutoStart)"
     else
@@ -504,9 +568,11 @@ if start_client; then
     uah="$(printf '%s' "$ua" | sed -nE 's/.* h=([0-9.-]+) .*/\1/p')"
     if [ -n "$uax" ] && [ -n "$uaw" ]; then
       ax=$(( ${uax%.*} + ${uaw%.*} / 2 )); ay=$(( ${uay%.*} + ${uah%.*} / 2 ))
-      kv h7.tap_autostart_xy "$ax,$ay"
-      tap1="$(vb_post /api/input/tap '{"x":'"$ax"',"y":'"$ay"'}' 2>/dev/null || echo '')"
-      kv h7.tap1_resp "$(printf '%s' "$tap1" | head -c 200)"
+      hit="$(tap_by_probe "$ax" "$ay" ya-autostart || true)"
+      if [ -n "$hit" ]; then kv h7.tap_autostart_xy "$hit"; kv h7.autostart_hit yes
+      else kv h7.tap_autostart_xy "$ax,$ay"; kv h7.autostart_hit no; fi
+      kv h7.tap1_resp "$(head -c 200 "$TAP_RESP_F" 2>/dev/null)"
+      kv h7.tap1_mode "$(sed -nE 's/.*"mode":"([^"]*)".*/\1/p' "$TAP_RESP_F" 2>/dev/null)"
       sleep 1
       usx="$(printf '%s' "$us" | sed -nE 's/.* x=([0-9.-]+) .*/\1/p')"
       usy="$(printf '%s' "$us" | sed -nE 's/.* y=([0-9.-]+) .*/\1/p')"
@@ -514,11 +580,15 @@ if start_client; then
       ush="$(printf '%s' "$us" | sed -nE 's/.* h=([0-9.-]+) .*/\1/p')"
       if [ -n "$usx" ] && [ -n "$usw" ]; then
         sx=$(( ${usx%.*} + ${usw%.*} / 2 )); sy=$(( ${usy%.*} + ${ush%.*} / 2 ))
-        kv h7.tap_save_xy "$sx,$sy"
-        tap2="$(vb_post /api/input/tap '{"x":'"$sx"',"y":'"$sy"'}' 2>/dev/null || echo '')"
-        kv h7.tap2_resp "$(printf '%s' "$tap2" | head -c 200)"
+        save_hit="$(tap_by_probe "$sx" "$sy" ya-save || true)"
+        if [ -n "$save_hit" ]; then kv h7.tap_save_xy "$save_hit"; kv h7.save_hit yes
+        else kv h7.tap_save_xy "$sx,$sy"; kv h7.save_hit no; fi
+        kv h7.tap2_resp "$(head -c 200 "$TAP_RESP_F" 2>/dev/null)"
+        kv h7.tap2_mode "$(sed -nE 's/.*"mode":"([^"]*)".*/\1/p' "$TAP_RESP_F" 2>/dev/null)"
       fi
       sleep 2
+      kv h7.click_probe_count "$(line_count '[yumoai-ai] 点击探测' "$LOG")"
+      kv h7.click_probe_line "$(grep -aF '[yumoai-ai] 点击探测' "$LOG" 2>/dev/null | tail -1 | head -c 300)"
       kv h7.autostart_after "$(hw_field engineAutoStart)"
       kv h7.tap_via uirects
     else
