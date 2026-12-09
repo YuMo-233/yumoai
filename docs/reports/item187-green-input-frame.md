@@ -7,7 +7,7 @@
 所以框一直亮着。本仓库的样式从来没写过 `outline`，只是过去暗色改造前后的观感把它盖住了，
 Item 186 把输入行改成暗底胶囊 + 蓝色发送键之后，这个绿环反而更扎眼。
 
-按工单要求**没有动它**，等主人点头再改。改法见最后一节。
+主人拍板「走 A」后已改：**只覆盖我们自己的页面样式，主题文件一个字没动**，做法与读数见文末两节。
 
 ## 出处
 
@@ -45,23 +45,62 @@ Item 186 把输入行改成暗底胶囊 + 蓝色发送键之后，这个绿环�
    `box-shadow`（后者是专门为了盖掉主题给 `.form-input` 垫的顶部凹槽），**没覆盖 `outline`**。
    `outline` 不在 `border` 的覆盖范围内，主题的焦点环因此一直画在框外 2px。
 
-## 要不要改，怎么改（等授权）
+## 最终做法（主人拍板「走 A」：只改我们自己的页面，不动主题文件）
 
-改成「不显示这个焦点环」，一行：
+主题里那条规则一个字没动（`ore.css` 属于 ApricityUI jar，改它会把别的页面一起带歪）。
+我们只在 `src/main/resources/yumoai-ai/pages/chat.css` 里覆盖：
 
 ```css
 #ya-input {
     …
-    outline: none;
+    outline: none;            /* id 权重 (1,0,0) 压过主题 .ore-theme .form-input:focus 的 (0,3,0) */
+}
+
+/* 焦点表达改画在有 16px 圆角的胶囊上，而不是无边框无圆角的输入框自己身上 */
+.ya-screen .ya-input-row:focus-within {
+    border-color: var(--ya-accent);
+    outline: 2px solid var(--ya-accent);
+    outline-offset: 0;
 }
 ```
 
-也可以只在拿到焦点的样式里去掉，写成 `#ya-input:focus { outline: none; }`（不依赖 AUI 的伪类支持，
-前一种更稳）。两点提醒：
+为什么这样写才真的生效（AUI 1.3.2 解包源码核过）：
 
-- 去掉之后键盘焦点就没有任何视觉提示了。可接受的理由是：这个面板里**只有一个能打字的控件**，
-  不需要靠焦点环区分「现在在哪」。如果希望留一点提示，可以改成和胶囊同色的
-  `outline: 2px solid var(--ya-accent)`，跟发送键同色。
-- 改这条会动 `src/main/resources/yumoai-ai/pages/chat.css`，按 `AuiPageCssTest.pageVersionFilesAgree`
-  的要求，`src/main/resources/yumoai-ai/version.txt` 与 `.../pages/version.txt` 要一起加一，
-  并且要补一条单测断言（`#ya-input` 块含 `outline`），否则下次改回去没人拦得住。
+- **`outline` 会跟着圆角走**：`render/Rect.java:310 drawOutline` 复用边框那套圆角带绘制，
+  外边缘半径 = 边框盒半径 + `outline-offset` + 线宽。原来那圈是方的，是因为 `#ya-input` 自己
+  没有 `border-radius`（圆角只长在父胶囊 `.ya-input-row` 上），不是 AUI 不会画圆。
+- **`:focus-within` 原生支持**：`parser/Selector.java:58-67` 从 `document.getFocusedElement()`
+  沿 `parentElement` 上溯比对；`init/Element.java:940 setFocus` 改完自己的 `isFocus` 后会给每个
+  祖先派发一次 `focus-within` 重算。所以焦点一进输入框胶囊就亮、一失焦就灭，不需要 Java 再挂类。
+- **没用 `box-shadow` 画圈**：`render/Graph.java:748 addOuterShadowVertices` 开头
+  `if (blur <= 0.001f) return;`，`box-shadow: 0 0 0 1px` 这种零模糊圈在 AUI 里一个像素都不画。
+
+颜色取 `--ya-accent: #5aa9ff`（`chat.css:87`，发送键同色）：它是这面板里唯一的强调色，
+深底 `#1a1f27` 上对比度足够，和主题绿 `#3c8527` 那句「游戏化绿」彻底分开。
+
+## 运行时读数（云端 GitHub Actions，run `48397302394`，artifact `visual-yumoai-94`）
+
+探针 `uifocus` 行（`/yumoai uirects`，GUI 640x360、guiScale=2）：
+
+```
+uifocus doc=yumoai/ai/chat-screen.html focused=ya-input
+  inputOutlineW=0.0 inputOutlineColor=none
+  rowOutlineW=2.0 rowOutlineColor=#FF5AA9FF rowOutlineOffset=0.0
+  rowBorderW=1.0 rowBorderColor=#5AA9FF
+  rowRadius=14.5,14.5,14.5,14.5 rowRect=149,267,342,29
+```
+
+- 输入框自己的 outline 宽度 0：主题的直角绿框已经关掉。
+- 胶囊的 outline 宽 2.0、偏移 0、颜色 `#FF5AA9FF`：圈画在胶囊上并外贴。
+- `rowRadius` 读 14.5 不是 16：AUI 按 CSS 规则等比收缩（上下两个 16px 垂直半径合计 32 大于
+  胶囊高 29，缩放 29/32，16 × 0.90625 = 14.5），与浏览器口径一致，不是画歪了。
+
+判据脚本 `ci/visual/scenario/yumoai/chat-panel-gate.sh` 的断言 7 六条全 PASS，`verdict=0`。
+改前基线用的是 Item 186 的云端图（run `48382844164`，产物 `visual-yumoai-91`），
+输入条上那圈直角绿框就是那条主题规则。
+
+## 防回退
+
+`src/test/java/com/yumo233/yumoai/ui/InputFocusStyleTest.java`（5 条）：输入框永久
+`outline: none`、焦点圈挂在带 16px 圆角的胶囊上、颜色来自 `--ya-accent`、样式表里不再出现
+`3c8527` / `var(--green)`、焦点态不改几何、输入框仍挂着 `form-input` 类。
