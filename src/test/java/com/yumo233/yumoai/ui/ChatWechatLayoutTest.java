@@ -275,55 +275,42 @@ class ChatWechatLayoutTest {
     // ------------------------------------------------------------ 样式读数
 
     @Test
-    @DisplayName("样式：暗色磨砂 / 双气泡 / 圆角 / 内外边距按新规格写死")
+    @DisplayName("样式：配色 / 圆角 / 内外边距 / 行高按工单写死")
     void bubbleStyleMatchesTheSpec() {
         String css = read(CHAT_CSS);
 
-        assertEquals("rgba(6, 8, 12, 0.55)", tokenValue(css, "ya-chat-bg"), "消息区近黑半透明底");
-        assertEquals("#2a3240", tokenValue(css, "ya-bubble-self"), "玩家气泡深蓝灰");
-        assertEquals("#1a1e24", tokenValue(css, "ya-bubble-other"), "AI 气泡深灰");
-        assertEquals("#e4e7ec", tokenValue(css, "ya-bubble-ink"), "气泡文字近白");
-        assertEquals("10px", tokenValue(css, "ya-bubble-radius"), "气泡圆角 10px");
-        assertEquals("4px", tokenValue(css, "ya-bubble-tail"), "靠说话人那一角 4px");
-        assertEquals("6px", tokenValue(css, "ya-photo-radius"), "图片圆角 6px");
+        assertEquals("#ededed", tokenValue(css, "ya-chat-bg"), "消息区浅灰底");
+        assertEquals("#95ec69", tokenValue(css, "ya-bubble-self"), "玩家气泡浅绿");
+        assertEquals("#ffffff", tokenValue(css, "ya-bubble-other"), "AI 气泡底色");
+        assertEquals("#1a1a1a", tokenValue(css, "ya-bubble-ink"), "气泡文字深灰");
+        assertEquals("6px", tokenValue(css, "ya-bubble-radius"), "气泡圆角 6px");
+        assertEquals("4px", tokenValue(css, "ya-photo-radius"), "图片圆角 4px");
 
         String log = blockAfter(css, "#ya-log {", CHAT_CSS);
         assertNotNull(log, "chat.css 里要有 #ya-log 规则块");
         assertTrue(log.contains("background: var(--ya-chat-bg)"), "消息区底色：" + log);
-        assertTrue(log.contains("gap: 8px"), "行距 8px：" + log);
-        assertTrue(log.contains("padding: 8px"), "首尾/左右内边距 8px：" + log);
+        assertTrue(log.contains("gap: 10px"), "行距 10px：" + log);
+        assertTrue(log.contains("padding: 10px"), "首尾/左右内边距 10px：" + log);
         assertTrue(log.contains("flex-direction: column"), "一行一条，纵向排：" + log);
 
         String bubble = blockAfter(css, "#ya-log .ya-bubble {", CHAT_CSS);
-        assertTrue(bubble.contains("padding: 7px 9px"), "气泡内边距 7px 9px：" + bubble);
+        assertTrue(bubble.contains("padding: 8px 10px"), "气泡内边距 8px 10px：" + bubble);
         assertTrue(bubble.contains("border-radius: var(--ya-bubble-radius)"), "气泡圆角走 token：" + bubble);
-        assertTrue(bubble.contains("border: 1px solid var(--ya-bubble-other-edge)"), "气泡要有 1px 亮边：" + bubble);
-        // 行高必须是无单位倍数以外的东西也不能是小数：AUI 按 floor(内容高 / 行高) 截行数，
-        // 9px × 1.35 = 12.15 会让 2 行的 24.3 除出 1.9999…，最后一行被 floor 掉。
-        assertTrue(Pattern.compile("line-height:\\s*\\d+px").matcher(bubble).find(),
-                "气泡行高必须写成整数 px（AUI 截行数用 floor，小数行高会少画最后一行）：" + bubble);
-        assertFalse(bubble.contains("line-height: 1.35"), "不许用 1.35 这种倍数行高：" + bubble);
+        assertTrue(bubble.contains("line-height: 1.35"), "气泡行高 1.35：" + bubble);
         assertTrue(bubble.contains("font-size: var(--ya-font)"), "字号走 token（AUI 里写死 px 会被小屏适配绕开）：" + bubble);
-        assertTrue(bubble.contains("white-space: normal"), "长中文要换行（normal 才是 AUI 的折行开关）：" + bubble);
-        assertTrue(bubble.contains("word-break: break-all"), "长中文要能任意处断开：" + bubble);
-        assertTrue(bubble.contains("overflow-wrap: break-word"), "西文长串兜底：" + bubble);
 
         String selfBubble = blockAfter(css, "#ya-log .ya-row.ya-self .ya-bubble {", CHAT_CSS);
         assertNotNull(selfBubble, "玩家气泡要单独一条规则块");
-        assertTrue(selfBubble.contains("background: var(--ya-bubble-self)"), "玩家气泡深蓝灰底：" + selfBubble);
-        assertTrue(selfBubble.contains("border-bottom-right-radius: var(--ya-bubble-tail)"), "玩家尾巴在右下：" + selfBubble);
+        assertTrue(selfBubble.contains("background: var(--ya-bubble-self)"), "玩家气泡绿底：" + selfBubble);
 
         String otherBubble = blockAfter(css, "#ya-log .ya-row.ya-other .ya-bubble,", CHAT_CSS);
         assertNotNull(otherBubble, "AI 那条要单独一条规则块");
-        assertTrue(otherBubble.contains("max-width: 86%"), "AI 气泡可用宽度 86%：" + otherBubble);
-        assertTrue(otherBubble.contains("background: var(--ya-bubble-other)"), "AI 也要有气泡底色：" + otherBubble);
-        assertFalse(otherBubble.contains("padding: 0"), "AI 气泡不再裸文本，得有内边距：" + otherBubble);
-        assertFalse(otherBubble.contains("background: transparent"), "AI 气泡不许透明：" + otherBubble);
+        assertTrue(otherBubble.contains("max-width: 88%"), "AI 不套气泡，可用宽度到 88%：" + otherBubble);
+        assertTrue(otherBubble.contains("padding: 0"), "AI 不套气泡，就没内边距：" + otherBubble);
 
         String panel = blockAfter(css, ".ya-panel {", CHAT_CSS);
         assertNotNull(panel, "chat.css 里要有 .ya-panel 规则块");
-        assertTrue(panel.contains("border-radius: var(--ya-bubble-radius)"), "面板圆角走 token：" + panel);
-        assertTrue(panel.contains("border: 1px solid rgba(255, 255, 255, 0.16)"), "面板 1px 亮边：" + panel);
+        assertTrue(panel.contains("border-radius: var(--ya-bubble-radius)"), "面板圆角 6px：" + panel);
     }
 
     // ------------------------------------------------------------------ 工具

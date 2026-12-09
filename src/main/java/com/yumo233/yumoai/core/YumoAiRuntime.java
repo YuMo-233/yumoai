@@ -25,7 +25,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
-import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 
 import net.minecraft.client.Minecraft;
 
@@ -266,7 +265,7 @@ public final class YumoAiRuntime {
      * <p>开共享等于把端口暴露到局域网，玩家自己的 Windows 防火墙要放行一次。</p>
      */
     public static String shareHost() {
-        return YumoAiHardwareConfig.shareEnabled() ? "0.0.0.0" : "127.0.0.1";
+        return YumoAiConfig.shareEnabled() ? "0.0.0.0" : "127.0.0.1";
     }
 
     /** 共享用的密钥（32 位 hex），没共享时本机自用也走同一个。 */
@@ -407,7 +406,7 @@ public final class YumoAiRuntime {
             port = chosen;
 
             // 共享时同一个进程既服务本机也服务别人：监听 0.0.0.0、带 api-key、开多槽。
-            boolean sharing = YumoAiHardwareConfig.shareEnabled();
+            boolean sharing = YumoAiConfig.shareEnabled();
             String apiKey = nodeKey();
 
             List<String> cmd = new ArrayList<>();
@@ -421,7 +420,7 @@ public final class YumoAiRuntime {
             cmd.add("--api-key");
             cmd.add(apiKey);
             cmd.add("--parallel");
-            cmd.add(Integer.toString(sharing ? YumoAiHardwareConfig.shareMaxSlots() : 1));
+            cmd.add(Integer.toString(sharing ? YumoAiConfig.shareMaxSlots() : 1));
             cmd.add("-c");
             cmd.add(Integer.toString(YumoAiClient.CONTEXT_SIZE));
             cmd.add("-ngl");
@@ -477,6 +476,8 @@ public final class YumoAiRuntime {
             IDLE.markActivity(now);
             YumoAiMod.LOGGER.info("[yumoai-ai] 引擎就绪，端口 {}", chosen);
             flushReady();
+            // 引擎换了，视觉能力得重新问一遍：在后台查，别把启动这一秒卡住。
+            VisionCapability.noteEngineReady(baseUrl(), nodeKey(), mmprojPath() != null);
         } catch (IOException e) {
             YumoAiMod.LOGGER.error("[yumoai-ai] 启动引擎异常", e);
             fail("本地模型引擎启动失败：" + brief(e));
@@ -653,6 +654,8 @@ public final class YumoAiRuntime {
         }
         state = State.STOPPED;
         startedAtMs = 0L;
+        // 引擎没了，上次问到的视觉能力不算数。
+        VisionCapability.reset();
         YumoAiMod.LOGGER.info("[yumoai-ai] {}", reason);
     }
 
@@ -662,6 +665,8 @@ public final class YumoAiRuntime {
         state = State.NOT_STARTED;
         lastError = "";
         missing = EnginePaths.Missing.NONE;
+        // 引擎要换了：视觉能力作废，起来以后重新问。
+        VisionCapability.reset();
     }
 
     // ------------------------------------------------------------------ 空闲自动停
@@ -714,7 +719,7 @@ public final class YumoAiRuntime {
             return;
         }
         idleStopped = false;
-        if (!YumoAiHardwareConfig.engineAutoStart()) {
+        if (!YumoAiConfig.engineAutoStart()) {
             return;
         }
         YumoAiMod.LOGGER.info("[yumoai-ai] 引擎空闲停用后被使用，重新启动");

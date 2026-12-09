@@ -19,7 +19,6 @@ import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
-import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -28,6 +27,7 @@ import com.yumo233.yumoai.core.PhotoStore;
 import com.yumo233.yumoai.plan.AiPlan;
 import com.yumo233.yumoai.client.NodeSelector;
 import com.yumo233.yumoai.client.NodeStatus;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.tool.ToolObserver;
 
 import net.minecraft.client.Minecraft;
@@ -249,7 +249,7 @@ public final class YumoAiUi {
         // 进世界后按配置自动拉起引擎（只做一次；/yumoai on 可以手动再起）。
         if (!autoStartDone && mc.player != null) {
             autoStartDone = true;
-            if (YumoAiHardwareConfig.engineAutoStart()) {
+            if (YumoAiConfig.engineAutoStart()) {
                 YumoAiRuntime.ensureStarted(
                         () -> { },
                         err -> YumoAiUi.noteStartupFailed(err));
@@ -388,6 +388,22 @@ public final class YumoAiUi {
         busy = false;
         statusText = "出错了，看下面那条红框。";
         logKey = "";
+        renderChatNow();
+    }
+
+    /**
+     * 拍照降级：模型看不了图，但请求照发 —— 只换状态行那句话，别的不动。
+     *
+     * <p>为什么不走 {@link #noteFailed}：那条会把照片气泡从「正在想」里摘掉、再弹一个红框，
+     * 看着像「发送失败」，可这轮其实正常在跑。状态行只改写底部那行小字
+     * （{@code statusText} 只用于界面渲染，不写历史、不进请求体），
+     * 聊天气泡、忙碌态、之后的 {@code onDelta / onDone} 全都不受影响。</p>
+     */
+    public static void notePhotoDegraded(String friendly) {
+        if (!busy) {
+            return;
+        }
+        statusText = friendly == null || friendly.isBlank() ? "当前模型看不了图，这次只发文字。" : friendly;
         renderChatNow();
     }
 
@@ -1033,6 +1049,30 @@ public final class YumoAiUi {
             });
         }
 
+        // 拍照：把输入框里已经打好的字带走，关面板去取景（真正的切屏在下一个 tick 做，
+        // 见 PhotoModeClient.requestPhoto —— 现在还在 AUI 的点击派发里）。
+        // 清空输入框 + 压光标这套和 sendFromInput 一样，理由见那边。
+        Element photo = doc.getElementById("ya-photo");
+        if (photo != null) {
+            photo.addEventListener("click", e -> {
+                e.preventDefault();
+                if (busy) {
+                    setStatus(doc, "上一句还没答完，等它说完。");
+                    return;
+                }
+                Element field = doc.getElementById("ya-input");
+                String typed = field == null ? "" : field.getValue();
+                if (field != null) {
+                    field.setValue("");
+                    if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
+                        editable.setSelectionRange(0, 0, "none");
+                    }
+                }
+                draftInput = "";
+                PhotoModeClient.requestPhoto(typed);
+            });
+        }
+
         // 计划卡：整张卡（摘要、行内「展开」、节点链预览、状态行）都能点开详情面板。
         // 决定按钮只在详情面板里 —— 卡片不塞按钮，省下的高度留给步骤预览。
         Element planCard = doc.getElementById("ya-plan");
@@ -1155,17 +1195,15 @@ public final class YumoAiUi {
         String form = AuiViewportCompensation.appliedForm(doc);
         // 照片的可用空间也在指纹里：它变了照片就该重算尺寸（G-AICORE-57）。
         PhotoSizing photos = photoSizing(log);
-        // 气泡宽度同理（G-AICORE-65）：内联 width 是 Java 算的，消息区宽度变了就得重画。
-        BubbleSizing bubbles = bubbleSizing(log);
-        if (!photos.measured() || !bubbles.measured()) {
+        if (!photos.measured()) {
             // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
             photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
         }
-        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG, photos, bubbles)
+        String key = ChatLogHtml.key(snapshot, pendingUser, pendingImage, errorText, TOOL_LOG, photos)
                 + "\u0002" + (form == null ? "" : form);
         if (!key.equals(logKey)) {
             logKey = key;
-            rebuildLog(doc, log, snapshot, liveText, photos, bubbles);
+            rebuildLog(doc, log, snapshot, liveText, photos);
         }
 
         // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
@@ -1173,14 +1211,10 @@ public final class YumoAiUi {
         Element live = doc.getElementById("ya-live");
         if (!liveText.isEmpty()) {
             if (live == null) {
-                rebuildLog(doc, log, snapshot, liveText, photos, bubbles);
-                live = doc.getElementById("ya-live");
+                rebuildLog(doc, log, snapshot, liveText, photos);
             } else {
-                live.setInnerHTML(ChatLogHtml.bubbleText(liveText));
+                live.setInnerHTML(YumoAiInlineHtml.toHtml(liveText));
             }
-            // 流式气泡的长度每帧都在变：宽度也得跟着重算，否则它会一直停在
-            // 第一次量到的那个宽度上（短的时候窄，后面挤成一条细长条）。
-            applyLiveWidth(live, bubbles, liveText);
         } else if (live != null) {
             // 说完了：内容已经在历史里重画过了，这条临时气泡收掉。
             doc.removeElement(live);
@@ -1203,66 +1237,12 @@ public final class YumoAiUi {
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
     private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot,
-                                   String liveText, PhotoSizing photos, BubbleSizing bubbles) {
+                                   String liveText, PhotoSizing photos) {
         List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
         // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
         List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
         log.setInnerHTML(ChatLogHtml.build(shown, pendingUser, pendingImage, errorText, liveText, tools,
-                EMPTY_HINT, photos, bubbles));
-    }
-
-    /**
-     * 气泡宽度（GUI px）：按消息区<b>内容</b>宽算出两侧的上限，再配一把文本度量。
-     *
-     * <p>为什么宽度得由 Java 算：AUI 1.3.2 的 {@code Text.resolveWrapWidth} 只认显式
-     * {@code width}，{@code max-width} 完全不参与折行宽 —— 只写 {@code max-width: 68%}
-     * 时文字按整行宽折，全画到气泡圆角外面（Item 187）。百分比也不能直接写进 CSS：
-     * 那边取 {@code CssLength.numberValue()}，{@code width: 68%} 会变成 68px 的窄条，
-     * 所以要在 Java 这侧折成裸 px 再下发。</p>
-     *
-     * <p>度量用 Minecraft 自己的字体宽度，跟 AUI 的 {@code Client.getDefaultFontWidth}
-     * （{@code ceil(font.width(text))}）是同一套，差一两个像素由 {@link BubbleSizing#WIDTH_SLACK} 兜。</p>
-     *
-     * @return 日志区还没排版（量回 0）时返回 {@link BubbleSizing#NONE}
-     */
-    private static BubbleSizing bubbleSizing(Element log) {
-        Box padding = Box.of(log);
-        int content = (int) Math.floor(log.getClientWidth() - padding.getPaddingHorizontal());
-        int selfMax = BubbleSizing.maxWidthFor(ChatLogHtml.BUBBLE_WIDTH_RATIO, content);
-        int otherMax = BubbleSizing.maxWidthFor(ChatLogHtml.OTHER_BUBBLE_WIDTH_RATIO, content);
-        return BubbleSizing.of(selfMax, otherMax, YumoAiUi::measureTextWidth);
-    }
-
-    /**
-     * 一段文字不折行时最宽那一行占多少像素（多行取最长行）。
-     *
-     * <p>取整口径跟 AUI 的 {@code getDefaultFontWidth} 一致：逐行 {@code ceil} 再取最大，
-     * 不是先取最大再 ceil —— 两者会差 1px，而 1px 就够让最后一个字掉到下一行。</p>
-     */
-    private static int measureTextWidth(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.font == null) {
-            return 0;
-        }
-        int widest = 0;
-        for (String line : text.split("\n", -1)) {
-            widest = Math.max(widest, (int) Math.ceil(mc.font.width(line)));
-        }
-        return widest;
-    }
-
-    /**
-     * 把量出来的宽度写到流式气泡上（每帧都跑：这段文字还在长）。
-     *
-     * <p>量不到可用空间时把内联 width 撤掉，让 CSS 的 {@code max-width} 先兜着，
-     * 别留一个上一帧算出来的旧宽度把文字挤住。</p>
-     */
-    private static void applyLiveWidth(Element live, BubbleSizing bubbles, String text) {
-        int width = bubbles == null ? 0 : bubbles.widthPx(text, false);
-        live.setInlineStyleProperty("width", width > 0 ? width + "px" : "");
+                EMPTY_HINT, photos));
     }
 
     /**
@@ -1402,16 +1382,6 @@ public final class YumoAiUi {
      * <p>入口是 {@code /yumoai uirects}，给界面缩放门禁（item 117 / G16、G17）取证用；
      * 不写屏幕、不改 DOM，截图和探针可以随便穿插跑。</p>
      */
-    /** 按当前历史 / 工具记录重画一次消息区（取证命令塞完数据后调用）。 */
-    public static void refreshChat() {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null) {
-            return;
-        }
-        // 指令在服务端线程执行，碰 AUI 文档必须回渲染线程，否则整块半初始化。
-        runOnClientThread(mc, YumoAiUi::renderChatNow);
-    }
-
     public static void dumpUiRects() {
         YumoAiUiProbe.dump();
     }

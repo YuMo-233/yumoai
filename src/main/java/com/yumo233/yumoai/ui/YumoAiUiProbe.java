@@ -5,9 +5,7 @@ import java.util.Locale;
 
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
-import com.sighs.apricityui.layout.Box;
 import com.sighs.apricityui.layout.Size;
-import com.sighs.apricityui.style.Text;
 import com.sighs.apricityui.viewport.ApricityViewport;
 import com.yumo233.yumoai.YumoAiMod;
 
@@ -41,9 +39,11 @@ final class YumoAiUiProbe {
     private static int autoCheckTicker;
     private static boolean autoEnabled;
 
-    /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、发送按钮、关闭按钮。 */
+    /** 聊天页要量的东西：面板、日志、状态行、输入行、输入框、拍照键、发送按钮、关闭按钮。 */
     private static final List<String> CHAT_SELECTORS = List.of(
             ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
+            // 拍照键：云端场景要点它的矩形中心，也顺带验证它没被压成两行。
+            "#ya-photo",
             // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
             "#ya-log .ya-tool",
             // 空历史引导语：G-TINY-06 要量它有没有被日志区的 overflow-x 裁掉（w ≤ 面板 w - 12）。
@@ -145,207 +145,8 @@ final class YumoAiUiProbe {
         for (Document doc : Document.get(YumoAiUi.SCREEN_PATH)) {
             if (doc != null && !doc.isDisposed()) {
                 emitChatStack(doc, YumoAiUi.SCREEN_PATH);
-                emitChatBubbleCounts(doc, YumoAiUi.SCREEN_PATH);
-                emitChatFocus(doc, YumoAiUi.SCREEN_PATH);
             }
         }
-    }
-
-    /**
-     * 输入条焦点态的实测读数（Item 187 绿框取证，G-AICORE-67）。
-     *
-     * <p>为什么要在探针里读：主题 {@code .ore-theme .form-input:focus}（ore.css:462-467）会给
-     * 输入框自己画一圈 2px 直角 outline；我们在 chat.css 里改成「输入框 outline:none + 焦点圈画在
-     * 胶囊 .ya-input-row:focus-within 上」。改完到底生不生效、圈是不是真的跟着 16px 圆角走，
-     * 只有读运行时算出来的样式才算数——CSS 文本断言证明不了伪类命中，也证明不了 outline 的半径。</p>
-     *
-     * <p>数值全部取自 AUI 自己的绘制口径：{@code Box.outline}（Rect.drawOutline 就是按它画的）、
-     * {@code Box.getBorderTopSide()}（边框色）与 {@code Box.getCalculatedRadii}（圆角，[左上H,左上V,
-     * 右上H,右上V,右下H,右下V,左下H,左下V]）。{@code focused} 是文档当前焦点元素 id，
-     * 门禁靠它确认「这次读数是在输入框真的获得焦点时取的」，没焦点时红得有道理。</p>
-     */
-    private static void emitChatFocus(Document doc, String path) {
-        Element input = doc.querySelector("#ya-input");
-        Element row = doc.querySelector(".ya-input-row");
-        if (input == null || row == null) {
-            YumoAiMod.LOGGER.info(PREFIX + " uifocus doc=" + path + " state=incomplete");
-            return;
-        }
-        Element focused = doc.getFocusedElement();
-        String focusedId = focused == null ? "none"
-                : (focused.id == null || focused.id.isEmpty() ? focused.tagName : focused.id);
-        Box.Outline inputOutline = Box.of(input).outline;
-        Box rowBox = Box.of(row);
-        Box.Outline rowOutline = rowBox.outline;
-        Box.SideBorder rowBorder = rowBox.getBorderTopSide();
-        Element.DOMRect rowRect = row.getBoundingClientRect();
-        float[] radii = rowRect == null ? new float[8]
-                : rowBox.getCalculatedRadii((float) rowRect.width, (float) rowRect.height);
-
-        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
-                "%s uifocus doc=%s focused=%s "
-                        + "inputOutlineW=%.1f inputOutlineColor=%s "
-                        + "rowOutlineW=%.1f rowOutlineColor=%s rowOutlineOffset=%.1f "
-                        + "rowBorderW=%.1f rowBorderColor=%s "
-                        + "rowRadius=%.1f,%.1f,%.1f,%.1f rowRect=%s",
-                PREFIX, path, focusedId,
-                inputOutline.width(), inputOutline.isVisible() ? hex(inputOutline.color()) : "none",
-                rowOutline.width(), rowOutline.isVisible() ? hex(rowOutline.color()) : "none",
-                rowOutline.offset(),
-                rowBorder.size(), rowBorder.color().toHexString(),
-                radii[0], radii[2], radii[4], radii[6],
-                rectText(row)));
-    }
-
-    /**
-     * 气泡 / 工具块计数与代表性矩形（G-AICORE-61 取证），外加「文字有没有出框」（G-AICORE-65）。
-     *
-     * <p>为什么要单独一行：{@link #dumpPage} 每个选择器只取第一个元素，数不出「几条消息几个气泡」，
-     * 也看不出 AI 气泡到底有没有。这里一次数全，并挑玩家气泡、AI 气泡、第一个工具块各量一份矩形，
-     * 门禁可以判「气泡数 = 消息数」「AI 气泡有正尺寸」「气泡没越出日志区」。</p>
-     *
-     * <p>光量元素矩形不够：Item 187 的毛病是气泡盒子在界内、<b>文字</b>却按整行宽折到盒子外面去了，
-     * 元素矩形永远 insideLog=true。所以这里再按 AUI 自己的折行结果（{@code Text.wrap}）逐行量宽，
-     * 跟气泡内容宽比：{@code textInside} 判「每行文字都没超出气泡内边界」，
-     * {@code noClip} 判「折出来的行数没被气泡高度截掉」（截掉 = 文字写不全）。</p>
-     */
-    private static void emitChatBubbleCounts(Document doc, String path) {
-        List<Element> rows = doc.querySelectorAll("#ya-log .ya-row");
-        List<Element> selfRows = doc.querySelectorAll("#ya-log .ya-self");
-        List<Element> otherRows = doc.querySelectorAll("#ya-log .ya-other");
-        List<Element> bubbles = doc.querySelectorAll("#ya-log .ya-bubble");
-        List<Element> tools = doc.querySelectorAll("#ya-log .ya-tool");
-        Element log = doc.querySelector("#ya-log");
-        Element logRectOwner = log;
-        Element.DOMRect logRect = logRectOwner == null ? null : logRectOwner.getBoundingClientRect();
-        Element aiBubble = doc.querySelector("#ya-log .ya-row.ya-other .ya-bubble");
-        Element playerBubble = doc.querySelector("#ya-log .ya-row.ya-self .ya-bubble");
-        Element toolBlock = doc.querySelector("#ya-log .ya-tool");
-
-        boolean insideLog = true;
-        if (logRect != null) {
-            for (Element bubble : bubbles) {
-                Element.DOMRect r = bubble.getBoundingClientRect();
-                if (r == null) {
-                    continue;
-                }
-                if (r.x < logRect.x - 0.5d || r.right > logRect.right + 0.5d) {
-                    insideLog = false;
-                    break;
-                }
-            }
-        }
-        boolean toolInside = true;
-        if (logRect != null) {
-            for (Element block : tools) {
-                Element.DOMRect r = block.getBoundingClientRect();
-                if (r != null && (r.x < logRect.x - 0.5d || r.right > logRect.right + 0.5d)) {
-                    toolInside = false;
-                    break;
-                }
-            }
-        }
-
-        // 文字自己有没有出框：照片气泡里的字在 caption 上，别拿 <img> 量。
-        boolean textInside = true;
-        boolean noClip = true;
-        String worst = "none";
-        double worstOverhang = 0;
-        for (Element bubble : bubbles) {
-            TextFit fit = textFit(bubble);
-            if (fit == null) {
-                continue;
-            }
-            if (fit.overhang() > 0.5d) {
-                textInside = false;
-                if (fit.overhang() > worstOverhang) {
-                    worstOverhang = fit.overhang();
-                    worst = "bubble@" + rectText(bubble) + ":" + Math.round(fit.overhang());
-                }
-            }
-            if (fit.clipped()) {
-                noClip = false;
-            }
-        }
-        boolean toolTextInside = true;
-        boolean toolNoClip = true;
-        for (Element block : tools) {
-            for (String sel : List.of(".ya-tool-label", ".ya-tool-result")) {
-                List<Element> parts = block.querySelectorAll(sel);
-                for (Element part : parts) {
-                    TextFit fit = textFit(part);
-                    if (fit != null && fit.overhang() > 0.5d) {
-                        toolTextInside = false;
-                    }
-                    if (fit != null && fit.clipped()) {
-                        toolNoClip = false;
-                    }
-                }
-            }
-        }
-
-        YumoAiMod.LOGGER.info(String.format(Locale.ROOT,
-                "%s uibubbles doc=%s rows=%d self=%d other=%d bubbles=%d tools=%d "
-                        + "playerBubble=%s aiBubble=%s toolBlock=%s insideLog=%b toolInside=%b "
-                        + "textInside=%b noClip=%b toolTextInside=%b toolNoClip=%b worstText=%s",
-                PREFIX, path, rows.size(), selfRows.size(), otherRows.size(), bubbles.size(), tools.size(),
-                rectText(playerBubble), rectText(aiBubble), rectText(toolBlock), insideLog, toolInside,
-                textInside, noClip, toolTextInside, toolNoClip, worst));
-    }
-
-    /** 一个元素里文字折行后的实测结果：最宽一行超出内容框多少、行数有没有被高度截掉。 */
-    private record TextFit(double overhang, boolean clipped, int wrappedLines, int visibleLines) {
-    }
-
-    /** ARGB 整数读成 {@code #AARRGGBB}（{@code Box.Outline.color()} / {@code SideBorder.color()} 的原始值）。 */
-    private static String hex(int argb) {
-        return String.format(Locale.ROOT, "#%08X", argb);
-    }
-
-    /**
-     * 按 AUI 自己的折行结果算「文字出没出框」。
-     *
-     * <p>{@code Text.wrap(element)} 跟渲染时走同一个 {@code Text.resolveWrapWidth}，
-     * 所以它折出来的行就是画到屏幕上的行；逐行量宽跟 {@code Box.innerSize().width()} 比即可。
-     * 反过来，如果折行宽取错了（比如只给了 max-width），这里的 overhang 会直接变成正数。</p>
-     *
-     * <p>{@code visibleLines} 来自 {@code resolveRenderedLines}，它按元素内容高截断行数；
-     * 比 {@code wrappedLines} 少就说明有字被裁掉了。</p>
-     */
-    private static TextFit textFit(Element element) {
-        if (element == null) {
-            return null;
-        }
-        Text text = Text.of(element);
-        if (text == null || text.content == null || text.content.isEmpty()) {
-            return null;
-        }
-        Box box = Box.of(element);
-        double contentWidth = box.innerSize().width();
-        double contentHeight = box.innerSize().height();
-        if (contentWidth <= 0) {
-            return null;
-        }
-        Text.WrappedText wrapped = Text.wrap(element, text);
-        double widest = 0;
-        for (String line : wrapped.lines()) {
-            widest = Math.max(widest, Text.measureLine(text, line));
-        }
-        int wrappedLines = wrapped.lines().size();
-        List<String> visible = element.resolveRenderedLines(text, contentWidth, contentHeight);
-        return new TextFit(widest - contentWidth, visible.size() < wrappedLines, wrappedLines, visible.size());
-    }
-
-    /** 矩形读成 {@code x,y,w,h}；元素不在场就写 {@code none}。 */
-    private static String rectText(Element element) {
-        if (element == null) {
-            return "none";
-        }
-        Element.DOMRect r = element.getBoundingClientRect();
-        if (r == null) {
-            return "none";
-        }
-        return Math.round(r.x) + "," + Math.round(r.y) + "," + Math.round(r.width) + "," + Math.round(r.height);
     }
 
     /**

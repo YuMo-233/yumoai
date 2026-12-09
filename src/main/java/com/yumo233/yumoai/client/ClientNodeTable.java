@@ -1,5 +1,6 @@
 package com.yumo233.yumoai.client;
 
+import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.ModelIdentity;
 import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -11,7 +12,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.jetbrains.annotations.Nullable;
-import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 
 /**
  * 客户端侧的节点表缓存 + 上报。
@@ -81,7 +81,7 @@ public final class ClientNodeTable {
         Minecraft mc = Minecraft.getInstance();
         UUID id = mc.player == null ? new UUID(0L, 0L) : mc.player.getUUID();
         String name = mc.player == null ? "" : mc.player.getGameProfile().getName();
-        boolean sharing = YumoAiHardwareConfig.shareEnabled() && YumoAiRuntime.state() == YumoAiRuntime.State.READY;
+        boolean sharing = YumoAiConfig.shareEnabled() && YumoAiRuntime.state() == YumoAiRuntime.State.READY;
         String host = sharing ? YumoAiRuntime.shareHost() : "";
         int port = sharing ? YumoAiRuntime.port() : 0;
         String apiKey = sharing ? YumoAiRuntime.nodeKey() : "";
@@ -92,7 +92,7 @@ public final class ClientNodeTable {
             port = 0;
             apiKey = "";
         }
-        int slots = YumoAiHardwareConfig.shareMaxSlots();
+        int slots = YumoAiConfig.shareMaxSlots();
         return new NodeEntry(id, name, host, port, apiKey, modelId, slots, sharing);
     }
 

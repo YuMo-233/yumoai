@@ -240,14 +240,6 @@ fi
 
 kv panel_v 1
 
-echo "== 2b. 塞一段示例对话（玩家/AI 气泡 + 两条工具记录）=="
-# 面板空着拍不出「AI 有没有气泡」「工具调用长什么样」，真发消息又得拖引擎和模型上云。
-# /yumoai chatdemo 只是往历史和工具记录里塞固定内容再重画，本场景的结构判据才有东西可量。
-resp=$(vb_cmd '/yumoai chatdemo')
-echo "> /yumoai chatdemo => $resp"
-kv chatdemo "$resp"
-sleep 0.5
-
 echo "== 3. 探针：把三个页面的视口与元素矩形写进客户端日志 =="
 # 探针读到的是「当下这一帧」的布局。AUI 打开面板要经历 首帧(无样式) → 样式结算 → 字体结算 →
 # 重排 三次 layout commit，早读会把 427x97 这种中间态写进日志，判据于是假红（Item 151）。
