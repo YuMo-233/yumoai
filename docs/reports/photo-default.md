@@ -62,12 +62,18 @@
 ## 5. 门禁原始读数（G189-01 ~ G189-09）
 
 > 云端 run 的日志是用 `gh api .../runs/<id>/logs` 落盘后本地翻的（`gh run view --log | grep` 在 Windows 上会卡死）。
+>
+> 本节读数的最终版取自**rebase 后的 head `4d34c9c`**：分支已 rebase 到 `88fa456`（main 的「节点卡死 10 秒内换掉」），
+> `YumoAiClient.java` 的冲突按「两边都要」解 —— main 的 `NODE_STALL_MS` / `NODE_STALL_REASON` / `openStream` /
+> `RoundResult.dead` 一行未删，本分支的 `ChatTurn` / `systemPromptOf` / `PHOTO_TURN_SINK` / `photoGuardMessage` 全留；
+> main 新加的 `NodeStallFailoverTest` 用的是旧记录字段（第二段是 String），4 处构造改成 `ChatTurn.chat("在吗")`，
+> 测试断言没动。合完 `gh pr view 31 --json mergeable,mergeStateStatus,headRefOid` → `MERGEABLE / UNSTABLE / 4d34c9c7656695f93758ba8840b4e2a5ab274db9`。
 
 ### G189-01 构建通过
 
 ```text
-$ ./gradlew build --console=plain          # run 48427866854 / step「Build jar」
-BUILD SUCCESSFUL in 2s
+$ ./gradlew build --console=plain          # run 48441758072 / step「Build jar」（rebase 后 head 4d34c9c）
+BUILD SUCCESSFUL in 3s
 8 actionable tasks: 3 executed, 5 up-to-date
 ```
 
@@ -76,8 +82,8 @@ BUILD SUCCESSFUL in 2s
 ### G189-02 全量单测、用例数与文件数
 
 ```text
-$ ./gradlew test --no-build-cache --console=plain   # run 48427866854 / step「Unit tests」
-BUILD SUCCESSFUL in 26s
+$ ./gradlew test --no-build-cache --console=plain   # run 48441758072 / step「Unit tests」（rebase 后 head 4d34c9c）
+BUILD SUCCESSFUL in 1m 15s
 6 actionable tasks: 6 executed
 ```
 
@@ -85,12 +91,12 @@ BUILD SUCCESSFUL in 26s
 
 | 项 | 读数 |
 | --- | --- |
-| 通过 | **331** |
+| 通过 | **336** |
 | 失败 | **0** |
 | 错误 | **0** |
 | 跳过 | **4**（`ManualNodeE2ETest` 的 N8/N9/N10/N11，需 `YUMOAI_E2E_MODEL`，本地/云端都没有模型） |
-| 用例总数 | **335** |
-| 测试类 / 对应 `build/test-results/test/*.xml` 文件数 | **39**（基线 34；gradle 每个测试类一份 XML，按日志里的类数算，CI 未上传 XML 无法直接数文件） |
+| 用例总数 | **340** |
+| 测试类 / 对应 `build/test-results/test/*.xml` 文件数 | **40**（基线 34，`src/test/java` 里 `*Test.java` 也是 40 个；gradle 每个测试类一份 XML，按日志里的类数算，CI 未上传 XML 无法直接数文件） |
 
 ### G189-03 上下文来源单测 ≥6
 
@@ -205,7 +211,7 @@ verdict=0
 unzip -l build/libs/yumoai-1.1.9.jar | grep -c "META-INF/jarjar/"   # 期望 26
 ```
 
-静态依据：本轮 `build.gradle` 与 `gradle.properties` 的依赖段一字未改（`aiLibs "com.anthropic:anthropic-java:3.16.0"` → `jarJar files(configurations.aiLibs)` 原样），历史报告里这条基线连续多轮都是 26（`docs/reports/chat-wrap.md`、`config-page.md`、`hud-fix.md`、`node-sharing.md`）。即「不该变」，但**没有本轮的实测读数**。
+静态依据：`build.gradle` 相对 `origin/main` **零改动**（`git diff origin/main -- build.gradle` 空），而 jarjar 条目数只由这份构建脚本的依赖段决定（`aiLibs "com.anthropic:anthropic-java:3.16.0"` → `jarJar files(configurations.aiLibs)`），依赖不变则条目数不变。即「不该变」，但**没有本轮的实测读数**。
 
 ### G189-09 本报告
 

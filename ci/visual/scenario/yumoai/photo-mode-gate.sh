@@ -250,9 +250,9 @@ VIEW_EV="${SHOT_DIR}/photo-mode-viewfinder.png"
 if [ -z "$PY_BIN" ]; then
     bad "照片像素判定" "本机没有 python3/python" "能跑 ${BAND_PY##*/}"
 elif [ ! -f "$PHOTO_COPY" ]; then
-    bad "照片副本存在" "${PHOTO_COPY:-（场景没记）}" "$SHOT_DIR/photo-mode-taken.png"
+    bad "照片副本存在" "没找到 ${PHOTO_COPY:-$SHOT_DIR/photo-mode-taken.png}" "文件在"
 elif [ ! -f "$VIEW_EV" ]; then
-    bad "取景证据帧存在" "$VIEW_EV" "取景框在场时落盘的那一帧"
+    bad "取景证据帧存在" "没找到 $VIEW_EV" "取景框在场时落盘的那一帧"
 else
     say "    照片副本：$PHOTO_COPY（$(wc -c <"$PHOTO_COPY" | tr -d ' ') 字节）"
     say "    对照帧：$VIEW_EV"

@@ -247,21 +247,36 @@ else
     say "【注意】10 秒内没等到 AUI 的 ready 信号；仍去读按钮矩形，读不到会判红"
     kv aui_ready 0
 fi
-# 等矩形落地
+# 等矩形**布局落地**：ApricityUI 会先报一个没算好布局的占位矩形（x=0 w=32），布局结算后才给真实位置，
+# 所以「读得到一行」不等于「可以点」—— 只在 x>0 时认。云端偶发就是在这个时序上竞争出来的
+#（面板刚开、AUI 还没 settle 探针就 dump 了）。轮询完仍是 x=0 就明确判失败，不去点没就位的位置：
+# 点了也不进拍照模式，只会让后面断言 3 更难过，且看不出真正的坏在哪。
 photo_rect=""
+ph_x=0
 for i in $(seq 1 50); do
-    photo_rect=$(last_rect_line '#ya-photo')
-    if [ -n "$photo_rect" ]; then
-        say "第 $i 次轮询读到 #ya-photo："
-        printf '    %s\n' "$photo_rect"
-        break
+    cur=$(last_rect_line '#ya-photo')
+    if [ -n "$cur" ]; then
+        photo_rect="$cur"
+        rx=$(printf '%s' "$cur" | grep -oE 'x=[0-9-]+' | head -1 | cut -d= -f2)
+        if [ -n "$rx" ] && [ "$rx" -gt 0 ]; then
+            say "第 $i 次轮询读到 #ya-photo（布局已结算）："
+            printf '    %s\n' "$photo_rect"
+            break
+        fi
     fi
     sleep 0.2
 done
+rx=$(printf '%s' "$photo_rect" | grep -oE 'x=[0-9-]+' | head -1 | cut -d= -f2)
+ph_x=${rx:-0}
 kv photo_rect "$photo_rect"
 if [ -z "$photo_rect" ]; then
     say "【失败】探针里没有 #ya-photo 的矩形——按钮没加进页面，或探针没跑到那一行"
     kv scene fail_no_button
+    exit 1
+fi
+if [ "$ph_x" -le 0 ]; then
+    say "【失败】读到的还是没结算布局的占位矩形：$photo_rect"
+    kv scene fail_collapsed_rect
     exit 1
 fi
 ph_wh=$(printf '%s' "$photo_rect" | rect_wh)
