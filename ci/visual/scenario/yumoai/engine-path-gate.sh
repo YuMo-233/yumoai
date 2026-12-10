@@ -9,7 +9,9 @@
 #       -m 是 <run>/ai-home/models/qwen2.5-0.5b-instruct-q4_k_m.gguf（证明纯文件名也拼对）；其余同 E1a。
 #   E2  不存在的目录：日志里一条「启动引擎：」都没有；有中文原因且含配置里那个目录名；
 #       /api/health 仍 ok、/api/state 200、面板还能开、拍完图后客户端还活着、没有崩溃标记。
-#       HUD 上的「未找到引擎」日志里没有（探针不打印文本），截图留给人眼复核，门禁只给硬判据。
+#       「未找到引擎」这段中文只进日志（探针不打印文本）：日志判据看完整原因行，
+#       上屏效果交给截图人眼复核。云端 854x480 / guiScale=2 时 HUD 落 micro 形态，
+#       提示行 #ya-hud-hint 按设计不画（chat.css:920），文字落在面板状态行 #ya-status 上。
 #
 # 退出码：0 = 全绿；1 = 至少一条硬判据挂。`conclusion=success` 不算绿，看这里的 verdict。
 # 软判据（截图非黑比例）只打印，不参与 verdict。
@@ -302,7 +304,10 @@ else
         bad "E2 面板打开后有矩形" "无 rect 行" "state=present"
     fi
     eq "E2 面板在视口内" "$(field "$PANEL_C" insideViewport)" "true"
-    info "E2 HUD 提示元素矩形（「未找到引擎」的落点，文本不进程日志）" "$(scene_kv e2.hud_rect)"
+    info "E2 HUD 面板矩形（chat-hud.html 页面在）" "$(scene_kv e2.hud_rect)"
+    info "E2 HUD 提示行矩形（微形态按设计不画，0x0 属正常）" "$(scene_kv e2.hud_hint_rect)"
+    info "E2 面板状态行矩形（这个尺寸下「未找到引擎」的落点）" "$(scene_kv e2.panel_status_rect)"
+    info "E2 中文原因（截图人眼复核这段文字是否上屏）" "$(scene_kv e2.missing_line)"
 fi
 
 # ============================================================ 软判据：截图

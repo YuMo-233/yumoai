@@ -572,8 +572,12 @@ if ! open_panel e2; then
 fi
 mark e2_panel_open
 # 面板开着再探一次：HUD 与面板的矩形都进日志（HUD 那行证明 hud 页面在）。
+# 注意 HUD 页面路径是 chat-hud.html（不是 hud.html）；提示行 #ya-hud-hint 在微形态下按设计不画，
+# 面板状态行 #ya-status 才是「未找到引擎」在这种小视口下的落点，三个矩形都记下来给人眼复核。
 run_uirects e2 || say "【注意】E2 没等到 uirects 的矩形行"
-kv e2.hud_rect "$(grep -aF 'doc=yumoai/ai/hud.html sel=.ya-hud-panel ' "$LOG" 2>/dev/null | tail -1)"
+kv e2.hud_rect "$(grep -aF 'doc=yumoai/ai/chat-hud.html sel=.ya-hud-panel ' "$LOG" 2>/dev/null | tail -1)"
+kv e2.hud_hint_rect "$(grep -aF 'doc=yumoai/ai/chat-hud.html sel=#ya-hud-hint ' "$LOG" 2>/dev/null | tail -1)"
+kv e2.panel_status_rect "$(grep -aF 'doc=yumoai/ai/chat-screen.html sel=#ya-status ' "$LOG" 2>/dev/null | tail -1)"
 kv e2.screen_after "$(vb_get /api/screen/state)"
 kv e2.health_after "$(vb_get /api/health)"
 kv e2.state_code "$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${VB_BASE}/api/state")"
