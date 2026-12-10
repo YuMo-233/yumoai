@@ -1,6 +1,6 @@
 # 拍照快门藏掉原版 HUD（Item 198）交付报告
 
-**分支**：`YuMo-233/burrfish`（起点 `e0ea3bd`）
+**分支**：`YuMo-233/item198-hidegui`（工作分支 `YuMo-233/burrfish`；[PR #37](https://github.com/YuMo-233/yumoai/pull/37)，起点 `e0ea3bd`）
 **实现提交**：`10b509a`「快门藏原版界面」
 **云端构建**：build run [`48563931549`](https://github.com/YuMo-233/yumoai/actions/runs/48563931549)，success，2m8s
 **云端实拍**：visual run [`48563983129`](https://github.com/YuMo-233/yumoai/actions/runs/48563983129)，`verdict=0`，artifact `visual-yumoai-116`（id `16414716398`）
@@ -82,4 +82,4 @@ verdict=0
 - 手臂没有单独像素判据，靠原版开关语义覆盖。字节码核对（Minecraft 1.21.1 / NeoForge 21.1.228 合并 jar，`javap -c -p net.minecraft.client.renderer.GameRenderer`）显示 `renderItemInHand` 内 `getfield Options.hideGui; ifne 248` 会跳过整个 `ItemInHandRenderer` 绘制块；快捷栏则由上面的像素实测直接证明。
 - 仓库没有 GameTest 用例：`git grep '@GameTest' -- src` 零命中；`build.gradle` 有 `runGameTestServer` 任务，但云端 build.yml 没跑它。状态恢复由 JUnit 夹具 + 云端真实 HUD 读数覆盖。
 - 当前 HEAD 与 `origin/main` 都没有 `GATES.md`（`git ls-files | grep -i GATES.md` 零命中），门禁只能追加在场景脚本 `photo-mode-gate.sh` 末尾；如果主分支后来出现 `GATES.md`，需要把断言 8 同步过去。
-- 复跑一条：`gh workflow run visual.yml -R YuMo-233/yumoai --ref YuMo-233/burrfish -f scene=yumoai/photo-mode -f gate_script=ci/visual/scenario/yumoai/photo-mode-gate.sh -f scaffold_ref=visual-v4`。门禁只认判据脚本打印的 `verdict=`。
+- 复跑一条：`gh workflow run visual.yml -R YuMo-233/yumoai --ref YuMo-233/item198-hidegui -f scene=yumoai/photo-mode -f gate_script=ci/visual/scenario/yumoai/photo-mode-gate.sh -f scaffold_ref=visual-v4`。门禁只认判据脚本打印的 `verdict=`。
