@@ -38,6 +38,7 @@ gh run download <run-id> -R YuMo-233/yumoai -D /tmp/out
 | `yumoai/chat-panel` | `chat-panel.sh` | `chat-panel-gate.sh` | 对话面板结构（V 键开面板、布局/锚点） |
 | `yumoai/chat-panel-e2e` | `chat-panel-e2e.sh` | `chat-panel-e2e-gate.sh` | 对话面板 + 真 LLM 引擎端到端（建世界、起引擎、发消息、看回复） |
 | `yumoai/hardware` | `hardware.sh` | `hardware-gate.sh` | 硬件判定配置拆分 `yumoai-hardware.toml` 的 H2–H7 真机验收（多次重启、直接读写 config，不碰引擎） |
+| `yumoai/engine-path` | `engine-path.sh` | `engine-path-gate.sh` | `[engine] dir` / `modelFile` 可配置：相对路径（目录联接）、绝对路径 + 纯文件名各起一次真引擎并拿到非空回复，外加上不存在的目录必须报中文原因且不崩（一个场景三段、两次重启） |
 | `yumoai/overlay-<宽>x<高>-<档>` | `overlay-wire.sh` | `overlay-wire-gate.sh` | 覆盖层尺寸预算接线（按 `overlay-wire-spec.sh` 的档位组合） |
 
 ### 已固化的覆盖层档位（`overlay-wire-spec.sh` 映射）
@@ -62,3 +63,16 @@ gh run download <run-id> -R YuMo-233/yumoai -D /tmp/out
   被判 `is not correct`（注释不一致也算），只能用客户端自己生成的那份改值。
 
 拿不到按钮或点不动时记 SOFT 并在判据里写明原因，不当 PASS。
+## engine-path 场景要点
+
+验 `[engine] dir` / `modelFile` 可配置（Item 73）：引擎与模型只下载一次，摆在 `run/ai-home`，
+再造 `run/ai-link` 目录联接供相对路径那段用。三段（E1a 相对路径 / E1b 绝对路径 + 纯文件名 /
+E2 不存在的目录）挤在一个场景里，主要是为了只下载一次引擎与模型。
+
+- **`YUMOAI_AI_HOME` 优先级高于配置**，场景开头必须 `unset`，否则改 `[engine] dir` 看不出效果。
+- 段间重启与 `hardware.sh` 同法：`VB_XVFB_PID= client.sh stop` 保 Xvfb，每段 `begin_phase` 换一个
+  日志名（`client.sh start` 会清空 `VB_RUN_LOG`）。**停之前把当段日志快照一份**，否则收尾杀进程的
+  行会混进「无崩溃 / 无启动失败」判据。
+- E2 的中文原因有两行：`doStart` 那行带完整原因和「当前解析到 <目录>」，回调用那行只有短原因，
+  目录名只在前面那行。HUD 上的「未找到引擎」不进程日志（探针只打矩形不打文本），只能靠截图人眼复核。
+- 配置改法同 `hardware`：先让客户端自己生成 `config/yumoai-client.toml`，再按行精确改值。
