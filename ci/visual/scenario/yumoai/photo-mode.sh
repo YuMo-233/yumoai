@@ -5,8 +5,8 @@
 #       左键拍 → 等面板回来 + 日志报「照片已发送」→ 把实拍照片落盘的位置和尺寸记下来。
 #
 # 和 chat-panel.sh 一样，本脚本只负责「把状态做出来、把证据留下来」，判红全在
-# photo-mode-gate.sh 里读日志 / 探针断言。**不读任何 PNG 的像素**：判据只认日志、探针矩形、
-# 文件是否存在与 PNG 头里的尺寸。
+# photo-mode-gate.sh 里读日志 / 探针断言。**本脚本不读像素**；照片本体的像素在门禁那边数
+# （断言 7），这里只干一件事：把照片复制成 `photo-mode-taken.png`，让门禁不用翻游戏存档目录。
 #
 # 三处刻意的安排：
 #   1) 不起真 LLM 引擎。云端没有引擎二进制也没有模型；这场景验的是「拍照这条链路」而不是模型回答。
@@ -358,6 +358,17 @@ kv photo_file "$PHOTO_FILE"
 kv photo_dims "$PHOTO_DIMS"
 kv photo_bytes "$PHOTO_BYTES"
 say "实拍照片：${PHOTO_FILE:-（没找到）} ${PHOTO_DIMS:-尺寸未知} ${PHOTO_BYTES} 字节"
+
+# 照片是这个功能的唯一产物，门禁要读它的像素（断言 7：取景框带有没有被拍进去）。
+# 统一复制到截图目录里存一个固定名字，门禁和人都能直接用，不用翻游戏存档。
+PHOTO_COPY="${SHOT_DIR%/}/photo-mode-taken.png"
+PHOTO_COPY_DONE=0
+if [ -n "$PHOTO_FILE" ] && [ -f "$PHOTO_FILE" ] && cp "$PHOTO_FILE" "$PHOTO_COPY" 2>/dev/null; then
+    PHOTO_COPY_DONE=1
+fi
+kv photo_copy "$PHOTO_COPY"
+kv photo_copy_done "$PHOTO_COPY_DONE"
+say "照片副本：${PHOTO_COPY}（$PHOTO_COPY_DONE）"
 
 echo "== 9. 场景自检 =="
 scene=ok

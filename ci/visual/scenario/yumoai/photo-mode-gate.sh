@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # 判据：拍照模式（gate_script = ci/visual/scenario/yumoai/photo-mode-gate.sh）
 #
-# 判据来源只有三类，**不做任何像素级断言**：
+# 判据来源四类：
 #   1) 客户端日志里的拍照流程日志（进入模式 / 取景框画出 / 照片已发送 / 拍照失败）；
 #   2) `/yumoai uirects` 写进日志的「拍照」按钮矩形（按钮在不在、有没有尺寸、和发送按钮同排同高）；
 #   3) 场景留下的现场读数（scene.txt 里点完按钮那一刻的界面名、截完后的界面名）与实拍 PNG 的
-#      **文件头宽高**（只读 IHDR，不打开图看）。
+#      **文件头宽高**（只读 IHDR，不打开图看）；
+#   4) **照片本体的像素**（断言 7）：照片是这功能的唯一产物，光看文件头不算数。数法与阈值在
+#      photo_frame_bands.py 顶部写清（四角折线带 + 中心十字；证据帧当对照，证明判据抓得到框）。
 #
 # 退出码：0 = 全绿；1 = 至少一条硬判据挂（`conclusion=success` 不能当门禁绿，看这里的 verdict）。
 set -uo pipefail
@@ -41,7 +43,7 @@ num() {
     fi
 }
 
-say "== 拍照模式门禁（读日志 / 探针 / PNG 头，不读像素）=="
+say "== 拍照模式门禁（读日志 / 探针 / PNG 头 / 照片像素）=="
 say "日志：$LOG"
 say "场景读数：$SCENE_TXT"
 
@@ -229,7 +231,66 @@ fi
 num "854x480 的落盘帧张数" "$shot_ok" 0
 say ""
 
-# ---------------------------------------------------------------- 软判据
+# ---------------------------------------------------------------- 7. 照片本体的像素
+say "---- 断言 7：照片本身读像素 —— 四角折线带与中心十字都没进照片（对照=取景证据帧有）----"
+# 断言 5/6 只看文件头和证据帧，照片本身从没被当成像素看过，而它是这功能的唯一产物。
+# 判据在 photo_frame_bands.py 顶部写清：8 条 60x6 设备像素的折线带（MARGIN=16/CORNER=30/THICK=3，
+# guiScale=2）里「接近纯白」占比 < 0.5，中心 ±10 设备像素内 < 0.05；证据帧同几条带要 > 0.9。
+BAND_PY="${HERE}/photo_frame_bands.py"
+# python3/python 都试，但**必须是真能跑起来的那种**：Windows 上 `python3` 常是应用商店的桩，
+# `command -v` 找得到、真跑就静默退出 49 —— 不试跑一遍，断言 7 会因为找不到解释器假红。
+PY_BIN=""
+for c in python3 python; do
+    command -v "$c" >/dev/null 2>&1 || continue
+    if "$c" -c 'import zlib' >/dev/null 2>&1; then PY_BIN="$c"; break; fi
+done
+PHOTO_COPY="$(scene_get photo_copy)"
+[ -n "$PHOTO_COPY" ] && [ -f "$PHOTO_COPY" ] || PHOTO_COPY="${SHOT_DIR}/photo-mode-taken.png"
+VIEW_EV="${SHOT_DIR}/photo-mode-viewfinder.png"
+if [ -z "$PY_BIN" ]; then
+    bad "照片像素判定" "本机没有 python3/python" "能跑 ${BAND_PY##*/}"
+elif [ ! -f "$PHOTO_COPY" ]; then
+    bad "照片副本存在" "${PHOTO_COPY:-（场景没记）}" "$SHOT_DIR/photo-mode-taken.png"
+elif [ ! -f "$VIEW_EV" ]; then
+    bad "取景证据帧存在" "$VIEW_EV" "取景框在场时落盘的那一帧"
+else
+    say "    照片副本：$PHOTO_COPY（$(wc -c <"$PHOTO_COPY" | tr -d ' ') 字节）"
+    say "    对照帧：$VIEW_EV"
+    # Windows 上 git-bash 的 /c/... 路径 Python 不认，过一道 cygpath（与场景里 frame_nonblack 同法）。
+    band_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+    BAND_PY_P="$(band_path "$BAND_PY")"
+    P_SIZE="$(scene_get photo_dims)"
+    [ -n "$P_SIZE" ] || P_SIZE="854x480"
+    P_OUT="$("$PY_BIN" "$BAND_PY_P" "$(band_path "$PHOTO_COPY")" --size "$P_SIZE" --scale "$SCALE" --expect absent 2>&1)"
+    P_RC=$?
+    printf '%s\n' "$P_OUT" | sed 's/^/    /' | tee -a "$RESULT"
+    V_OUT="$("$PY_BIN" "$BAND_PY_P" "$(band_path "$VIEW_EV")" --size "$WIN" --scale "$SCALE" --expect present 2>&1)"
+    V_RC=$?
+    printf '%s\n' "$V_OUT" | sed 's/^/    /' | tee -a "$RESULT"
+    P_SUM="$(printf '%s\n' "$P_OUT" | grep -a '^photo_bands max240=' | tail -1)"
+    V_SUM="$(printf '%s\n' "$V_OUT" | grep -a '^photo_bands max240=' | tail -1)"
+    P_MAX="$(field "$P_SUM" max240)"
+    P_CEN="$(field "$P_SUM" center240)"
+    P_WORST="$(field "$P_SUM" worst240)"
+    V_MIN="$(field "$V_SUM" min230)"
+    V_R240="$(field "$V_SUM" max240)"
+    say "    照片：最白的一条带 ${P_WORST:-?}=${P_MAX:-?}（判据 < 0.5），中心 ${P_CEN:-?}（判据 < 0.05）"
+    say "    对照：证据帧四条边 r230 最低 ${V_MIN:-?}（r240 最高 ${V_R240:-?}，见脚本顶部说明）"
+    if [ "$P_RC" -eq 0 ] && [ -n "$P_MAX" ] && [ -n "$P_CEN" ]; then
+        ok "照片里没有取景框带" "最白带=${P_MAX}" "< 0.5"
+        ok "照片中心没有十字" "中心=${P_CEN}" "< 0.05"
+    else
+        bad "照片里没有取景框带" "最白带=${P_MAX:-（rc=$P_RC）}" "8 条带都 < 0.5"
+        bad "照片中心没有十字" "中心=${P_CEN:-（rc=$P_RC）}" "< 0.05"
+    fi
+    if [ "$V_RC" -eq 0 ]; then
+        ok "对照：证据帧四条边确实有框" "每带 r230 最低=${V_MIN}" "每带 r230 > 0.9"
+    else
+        bad "对照：证据帧四条边确实有框" "rc=$V_RC，每带 r230 最低=${V_MIN:-?}" "每带 r230 > 0.9（判据抓不到框就没法判照片）"
+    fi
+fi
+say ""
+
 say "---- 软判据（只记录，不改 verdict）----"
 CNT_VUL="$(printf '%s' "$LOG_TEXT" | grep -acE '\[yumoai-ai\] 进入拍照模式。')"
 say "    进入模式日志次数=$CNT_VUL"
