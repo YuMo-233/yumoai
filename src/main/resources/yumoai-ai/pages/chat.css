@@ -545,7 +545,7 @@ body.ya-screen {
     border: 0;
     border-radius: 12px;
     background: #ffffff;
-    color: var(--ya-bubble-ink);
+    color: #08111d;
     white-space: nowrap;
     box-shadow: none;
 }
