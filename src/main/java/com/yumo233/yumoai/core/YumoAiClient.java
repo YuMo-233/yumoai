@@ -85,6 +85,15 @@ public final class YumoAiClient {
     static final String NODE_STALL_REASON = "节点进程无响应";
 
     /**
+     * 本机流式调用的兜底总期限：30 分钟。
+     *
+     * <p>它只防「线程永远不回来」，<b>不是</b>判死依据：本机慢（预填几分钟、吐字慢）时
+     * 只要还在出字就不能被总期限掐断，真正的判死交给 {@link #firstByteWatch} 的
+     * 空闲探活。以前这里是 30 秒，一次预填 2–3k 上下文的正常请求会被它拦腰砍掉。</p>
+     */
+    static final int LOCAL_STREAM_FALLBACK_SECONDS = 30 * 60;
+
+    /**
      * 单测钩子：拍照「发送」时把这轮要发的东西交给它，不碰引擎。
      *
      * <p>正式运行永远是 {@code null}，走真正的 {@link #submit}。留着是因为降级路径必须
@@ -144,8 +153,8 @@ public final class YumoAiClient {
     private static volatile String clientBase;
 
     private static final AtomicLong SEQ = new AtomicLong();
-    /** 当前有效的请求号，换请求时把它顶掉即视为取消。 */
-    private static volatile long activeId = -1L;
+    /** 当前有效的请求号，换请求时把它顶掉即视为取消（包可见：单测直接模拟「这一轮已在跑」）。 */
+    static volatile long activeId = -1L;
 
     private YumoAiClient() {
     }
@@ -683,7 +692,8 @@ public final class YumoAiClient {
             // HttpClient.send 立即打断，所有候选都拿 -1，活着的节点也会被误判成下线。
             Thread.interrupted();
             if (current.source() == NodeStatus.Source.LOCAL) {
-                // 本机的 30 秒档保持存量行为：不换节点、不改文案。
+                // 本机判死（看门狗探活不通 / 读响应头超时）：不换节点、不改文案，
+                // 直接把原因交回界面，等玩家重开引擎。
                 onClient(() -> listener.onError(dead.reason()));
                 return;
             }
@@ -850,7 +860,8 @@ public final class YumoAiClient {
         } catch (Throwable t) {
             YumoAiMod.LOGGER.error("[yumoai-ai] 未预期的错误", t);
             String killed = FIRST_BYTE_REASON.get();
-            if (killed != null && node.source() != NodeStatus.Source.LOCAL) {
+            if (killed != null) {
+                // 本机也要走判死：看门狗已经关流 + interrupt，别把它降级成「AI 出了点问题」。
                 return new Dead(killed);
             }
             String msg = "AI 出了点问题：" + brief(t);
@@ -962,7 +973,7 @@ public final class YumoAiClient {
         Map<Long, BlockBuilder> blocks = new LinkedHashMap<>();
         java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
                 new java.util.concurrent.atomic.AtomicReference<>();
-        // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了。
+        // 首字看门狗：NODE_DEAD_MS 内一个事件都没回来、且探活也不通，就判节点死了（本机同样适用）。
         // 读流仍然是本线程在跑（不另起线程读流），看门狗只负责 close + interrupt。
         // 开流本身走 openStream：那一步卡在读响应头上，本线程只等到 NODE_STALL_MS 为止。
         firstByteWatch(id, node, streamRef);
@@ -979,6 +990,7 @@ public final class YumoAiClient {
                     // 看门狗已经判死并 close 了流，别再往下读。
                     return RoundResult.dead(killed);
                 }
+                // 每个 SSE 事件（含心跳）都续时：只要还在出字，看门狗就不判死。
                 FIRST_BYTE_AT.set(System.nanoTime());
 
                 if (event.isContentBlockStart()) {
@@ -1026,6 +1038,13 @@ public final class YumoAiClient {
         } finally {
             stopWatcher(queueWatch);
             purgeWatchers(id);
+        }
+
+        // 看门狗判死会 close 流：有的实现让迭代「正常收尾」而不是抛异常，这里补一刀，
+        // 免得「节点进程无响应」被吞成一条空回复。
+        String killedAfter = FIRST_BYTE_REASON.get();
+        if (killedAfter != null) {
+            return RoundResult.dead(killedAfter);
         }
 
         List<ToolCall> calls = new ArrayList<>();
@@ -1157,8 +1176,9 @@ public final class YumoAiClient {
      * daemon 线程，本线程只有界地等 {@link #NODE_STALL_MS}；到点就把它丢下、判节点死了
      * 去换下一个。首字看门狗的 interrupt 现在打在 {@code Future.get} 上，能立刻醒。</p>
      *
-     * <p>被丢下的线程不会泄漏：SDK 自己的读超时（{@link #timeoutSeconds}，远端 60 秒）到了
-     * 它会结束；它要是晚一步才把流开出来，也由它自己就地关掉，绝不留一条没人消费的流。</p>
+     * <p>被丢下的线程不会泄漏：SDK 自己的读超时（{@link #timeoutSeconds}，本机 30 分钟兜底 /
+     * 远端 60 秒）到了它会结束；它要是晚一步才把流开出来，也由它自己就地关掉，绝不留一条
+     * 没人消费的流。</p>
      *
      * <p>排队不受影响：槽满时服务端已经回了响应头和 SSE 帧头，{@code createStreaming} 早就
      * 返回了，20 秒、60 秒的排队照旧由 {@link #timeoutSeconds} 那档兜。</p>
@@ -1266,17 +1286,22 @@ public final class YumoAiClient {
             new java.util.concurrent.atomic.AtomicReference<>();
 
     /**
-     * 远端节点的首字看门狗：{@link NodeSelector#NODE_DEAD_MS} 内一个 SSE 事件都没回来时，
-     * 先探一次活——
+     * 首字看门狗（本机和借来的节点都盯）：{@link NodeSelector#NODE_DEAD_MS} 内一个 SSE 事件
+     * 都没回来时，先探一次活——
      *
      * <ul>
      *   <li>探不通（进程没了）→ 判死，{@code stream.close()} + interrupt 读线程，立刻换节点；</li>
-     *   <li>探得通（槽满排队）→ 不杀，继续等 60 秒的排队上限。</li>
+     *   <li>探得通（本机在预填 / 远端槽满排队）→ 不杀，继续等（远端仍受 60 秒排队上限约束）。</li>
      * </ul>
      *
-     * <p>本机节点没有这一档（30 秒档不动）。读流始终在当前线程，这里只负责 close 和 interrupt；
+     * <p>本机也必须盯：本机慢是常态（预填几分钟），判死依据只能是「没事件且进程真的没了」，
+     * 不能是「总时长超了」。反过来，本机进程被挂起 / 退出时也该在几秒内报错，而不是干等
+     * 30 分钟的兜底期限。读流始终在当前线程，这里只负责 close 和 interrupt；
      * 如果这会儿流还没开出来（{@link #openStream} 正卡在读响应头），interrupt 打在
-     * {@code Future.get} 上，同样能立刻醒过来去换节点。</p>
+     * {@code Future.get} 上，同样能立刻醒过来。</p>
+     *
+     * <p>每个 SSE 事件都会刷新 {@link #FIRST_BYTE_AT}（见 {@link #streamRound}），
+     * 所以「连续吐字超过 60 秒」不会被误杀。</p>
      */
     private static java.util.concurrent.ScheduledExecutorService firstByteWatch(
             long id, NodeStatus node,
@@ -1284,8 +1309,8 @@ public final class YumoAiClient {
         // 每一轮都要清干净，否则上一轮留下的判死原因会误伤这一轮。
         FIRST_BYTE_REASON.set(null);
         FIRST_BYTE_AT.set(System.nanoTime());
-        if (node == null || node.source() == NodeStatus.Source.LOCAL
-                || node.source() == NodeStatus.Source.NONE) {
+        // 本机和借来的节点都盯；只有「没有节点」才不需要看门狗。
+        if (node == null || node.source() == NodeStatus.Source.NONE) {
             return null;
         }
         final Thread reader = Thread.currentThread();
@@ -1351,9 +1376,16 @@ public final class YumoAiClient {
     }
 
 
-    /** 超时档：本机 30 秒（存量行为），远端按工单 60 秒（槽满排队的上限）。 */
+    /**
+     * 超时档：本机只留 30 分钟的兜底（判死靠首字看门狗），远端按工单 60 秒（槽满排队的上限）。
+     *
+     * <p>这个值同时被 SDK 映射成 OkHttp 的 callTimeout / readTimeout，所以对本机来说
+     * 它<b>不能</b>是「整轮请求的总期限」那样的量级——一次慢而正常的生成会被直接掐断。</p>
+     */
     static int timeoutSeconds(NodeStatus node) {
-        return node.source() == NodeStatus.Source.LOCAL ? 30 : (int) (NodeSelector.QUEUE_TIMEOUT_MS / 1000L);
+        return node.source() == NodeStatus.Source.LOCAL
+                ? LOCAL_STREAM_FALLBACK_SECONDS
+                : (int) (NodeSelector.QUEUE_TIMEOUT_MS / 1000L);
     }
 
     private static boolean isTimeout(Throwable e) {
