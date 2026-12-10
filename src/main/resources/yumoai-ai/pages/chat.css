@@ -279,6 +279,11 @@ body.ya-screen {
     font-weight: 700;
 }
 
+/* 工具块同理：标签/结果里模型塞进来的 **粗体** 也走同一套（见 ToolCallLog）。 */
+#ya-log .ya-tool strong {
+    font-weight: 700;
+}
+
 /* 带截图的气泡：<div class="ya-bubble ya-photo-bubble"><img class="ya-photo">[cap]</div>
    内边距归零让图片贴满气泡（不在绿底上留大片空白），图与字之间靠 caption 的
    padding-top: 6px 隔开；只有图没有字时气泡就紧凑贴合图片。 */

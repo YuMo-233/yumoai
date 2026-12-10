@@ -5,6 +5,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
+import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.tool.ToolObserver;
 
 /**
@@ -24,6 +25,10 @@ import com.yumo233.yumoai.tool.ToolObserver;
  *   <li><b>顺序靠 anchor。</b>每条记录记下开始那一刻「历史里已经有多少条 ++ 有没有待发的用户消息」，
  *       重画时按这个数把记录插回历史两条之间，AI 回答进场后也不会把记录挤到最前面或最末尾。</li>
  * </ol>
+ *
+ * <p>行内标记跟气泡走同一套（{@link YumoAiInlineHtml}）：模型参数里塞进来的 {@code **粗体**}
+ * 在工具块里也渲染成 {@code <strong>}（粗体靠页面 CSS），HTML 注入照样只留文本；
+ * {@code title} 属性只存原文、不掺标签，所以那边仍然只做转义。</p>
  */
 public final class ToolCallLog implements ToolObserver {
 
@@ -114,14 +119,14 @@ public final class ToolCallLog implements ToolObserver {
             sb.append("<div class=\"").append(cls).append("\" title=\"").append(esc(title())).append("\">")
                     .append("<div class=\"ya-tool-head\">")
                     .append("<span class=\"ya-tool-icon\">").append(ICON).append("</span>")
-                    .append("<span class=\"ya-tool-name\">").append(esc(clip(name, 24))).append("</span>")
+                    .append("<span class=\"ya-tool-name\">").append(YumoAiInlineHtml.toHtml(clip(name, 24))).append("</span>")
                     .append("<span class=\"ya-tool-state\"> · ").append(esc(state)).append("</span>")
                     .append("</div>")
                     .append("<div class=\"ya-tool-body\">")
-                    .append("<div class=\"ya-tool-label\">").append(esc(clip(label, LABEL_MAX_CHARS))).append("</div>");
+                    .append("<div class=\"ya-tool-label\">").append(YumoAiInlineHtml.toHtml(clip(label, LABEL_MAX_CHARS))).append("</div>");
             if (!detail.isEmpty()) {
                 sb.append("<div class=\"ya-tool-result\">")
-                        .append(esc(clip(detail, BRIEF_MAX_CHARS)))
+                        .append(YumoAiInlineHtml.toHtml(clip(detail, BRIEF_MAX_CHARS)))
                         .append("</div>");
             }
             sb.append("</div></div>");

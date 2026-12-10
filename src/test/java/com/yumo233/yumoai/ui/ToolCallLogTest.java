@@ -129,6 +129,31 @@ class ToolCallLogTest {
     }
 
     @Test
+    @DisplayName("G69：工具块里的 **粗体** 跟气泡走同一套，不露裸星号也不放过标签")
+    void boldMarkersAreRenderedNotLeaked() {
+        log.onToolStart("set_recruit", "把**城东三座**改成征兵，**其余的**先不动");
+        log.onToolResult("set_recruit", true, "**3 座城**已改，<img src=x onerror=alert(1)> 这条结果是假的");
+        String html = log.entries().get(0).html();
+
+        assertTrue(html.contains("<strong>城东三座</strong>"), "标签里的成对 ** 要变粗体：" + html);
+        assertTrue(html.contains("<strong>3 座城</strong>"), "结果里的成对 ** 要变粗体：" + html);
+        assertFalse(html.replaceAll("title=\"[^\"]*\"", "").contains("**"),
+                "可见文字里不该再露裸 **（title 工具提示保留原文）：" + html);
+        assertFalse(html.contains("<img"), "结果里的 HTML 必须还是文本：" + html);
+
+        String title = log.entries().get(0).title();
+        assertTrue(title.startsWith("把**城东三座**"), "title 存原文，不掺 HTML：" + title);
+        assertTrue(html.contains("title=\"把**城东三座**改成征兵"), "属性里存原文：" + html);
+        assertFalse(html.contains("title=\"把<strong>"), "属性里不许塞 <strong>：" + html);
+
+        // 落单的 ** 原样保留，不吞后面的字。
+        log.onToolStart("half", "半句**就没了");
+        String half = log.entries().get(1).html();
+        assertTrue(half.contains("半句**就没了"), "落单的 ** 要原样留字：" + half);
+        assertFalse(half.contains("<strong>"), half);
+    }
+
+    @Test
     @DisplayName("G35：没见到开始就收到结果，也要补一行（不能吞掉）")
     void resultWithoutStartStillLeavesARow() {
         log.onToolResult("orphan_tool", false, "没人认领");
