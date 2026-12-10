@@ -261,12 +261,17 @@ class LocalStreamKeepAliveTest {
 
     private static String textDelta(int index, String text) {
         return "{\"type\":\"content_block_delta\",\"index\":" + index
-                + ",\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}";
+                + ",\"delta\":{\"type\":\"text_delta\",\"text\":\"" + jsonEsc(text) + "\"}}";
     }
 
     private static String inputJsonDelta(int index, String partialJson) {
         return "{\"type\":\"content_block_delta\",\"index\":" + index
-                + ",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" + partialJson + "\"}}";
+                + ",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" + jsonEsc(partialJson) + "\"}}";
+    }
+
+    /** SSE 的 data 得是合法 JSON：片段里的引号/反斜杠必须转义，否则 SDK 连事件都解不开。 */
+    private static String jsonEsc(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     @FunctionalInterface
