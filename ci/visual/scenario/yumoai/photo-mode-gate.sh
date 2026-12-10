@@ -291,6 +291,49 @@ else
 fi
 say ""
 
+# ---------------------------------------------------------------- 8. 快门帧藏原版 HUD
+say "---- 断言 8：快门帧没有原版快捷栏，拍完 HUD 恢复（取景证据帧不受影响）----"
+HUD_BAND_PY="${HERE}/photo_hud_bands.py"
+HUD_AFTER_PNG="${SHOT_DIR}/photo-mode-after.png"
+HUD_DURING="$(printf '%s\n' "$LOG_TEXT" | grep -ac '\[yumoai-ai\] 快门 HUD：.*during=true' || true)"
+HUD_BEFORE_LINE="$(printf '%s\n' "$LOG_TEXT" | grep -a '\[yumoai-ai\] 快门 HUD：.*during=true' | tail -1)"
+HUD_AFTER_LINE="$(printf '%s\n' "$LOG_TEXT" | grep -a '\[yumoai-ai\] 快门 HUD：.*after=' | tail -1)"
+HUD_BEFORE="$(printf '%s' "$HUD_BEFORE_LINE" | sed -n 's/.*before=\([^ ]*\).*/\1/p')"
+HUD_AFTER="$(printf '%s' "$HUD_AFTER_LINE" | sed -n 's/.* after=\([^ ]*\).*/\1/p')"
+eq "快门日志记录一次隐藏" "$HUD_DURING" "1"
+eq "快门前 HUD 原本显示" "${HUD_BEFORE:-（空）}" "false"
+eq "拍完 HUD 恢复原值" "${HUD_AFTER:-（空）}" "${HUD_BEFORE:-（空，同一行读不到）}"
+if [ -z "$PY_BIN" ]; then
+    bad "快捷栏像素判定" "本机没有 python3/python" "能跑 ${HUD_BAND_PY##*/}"
+elif [ ! -f "$PHOTO_COPY" ] || [ ! -f "$HUD_AFTER_PNG" ]; then
+    bad "快捷栏像素判定取图" "photo=${PHOTO_COPY:-缺} after=${HUD_AFTER_PNG:-缺}" "两张 PNG 都在"
+else
+    HUD_OUT="$("$PY_BIN" "$(band_path "$HUD_BAND_PY")" "$(band_path "$PHOTO_COPY")" \
+        --scale "$SCALE" --expect absent 2>&1)"
+    HUD_RC=$?
+    printf '%s\n' "$HUD_OUT" | sed 's/^/    /' | tee -a "$RESULT"
+    HUD_SUM="$(printf '%s\n' "$HUD_OUT" | grep -a '^photo_hud hotbar_neutral=' | tail -1)"
+    HUD_RATIO="$(field "$HUD_SUM" hotbar_neutral)"
+    HUD_AFTER_OUT="$("$PY_BIN" "$(band_path "$HUD_BAND_PY")" "$(band_path "$HUD_AFTER_PNG")" \
+        --scale "$SCALE" --expect present 2>&1)"
+    HUD_AFTER_RC=$?
+    printf '%s\n' "$HUD_AFTER_OUT" | sed 's/^/    /' | tee -a "$RESULT"
+    HUD_AFTER_SUM="$(printf '%s\n' "$HUD_AFTER_OUT" | grep -a '^photo_hud hotbar_neutral=' | tail -1)"
+    HUD_AFTER_RATIO="$(field "$HUD_AFTER_SUM" hotbar_neutral)"
+    say "    照片快捷栏中性色占比 ${HUD_RATIO:-?}（判据 < 0.12），拍完帧 ${HUD_AFTER_RATIO:-?}（对照 >= 0.15）"
+    if [ "$HUD_RC" -eq 0 ] && [ -n "$HUD_RATIO" ]; then
+        ok "照片底部没有快捷栏色带" "$HUD_RATIO" "< 0.12"
+    else
+        bad "照片底部没有快捷栏色带" "${HUD_RATIO:-（rc=$HUD_RC）}" "< 0.12"
+    fi
+    if [ "$HUD_AFTER_RC" -eq 0 ] && [ -n "$HUD_AFTER_RATIO" ]; then
+        ok "对照：拍完帧快捷栏已恢复" "$HUD_AFTER_RATIO" ">= 0.15"
+    else
+        bad "对照：拍完帧快捷栏已恢复" "${HUD_AFTER_RATIO:-（rc=$HUD_AFTER_RC）}" ">= 0.15（判据抓不到快捷栏就没法判照片）"
+    fi
+fi
+say ""
+
 say "---- 软判据（只记录，不改 verdict）----"
 CNT_VUL="$(printf '%s' "$LOG_TEXT" | grep -acE '\[yumoai-ai\] 进入拍照模式。')"
 say "    进入模式日志次数=$CNT_VUL"

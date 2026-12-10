@@ -32,12 +32,14 @@ import org.lwjgl.glfw.GLFW;
  * <p>一帧的时序（这是本类最容易踩的地方）：</p>
  * <ol>
  *   <li>{@link #onClientTick}：处理「该进模式了」「该回面板了」，以及玩家自己开了别的界面时的兜底退出；</li>
- *   <li>{@link #onMouseButton}：左键＝拍、右键＝退，按下和松开全部吃掉，免得原版把左键当攻击；</li>
+ *   <li>{@link #onMouseButton}：左键＝拍、右键＝退，按下和松开全部吃掉，免得原版把左键当攻击；
+ *       左键这一下同时置 {@code hideGui}，让**这一帧**就不画原版快捷栏和手臂（截图读的是已画好的帧，
+ *       等截图函数里再改就晚了一帧，照片里仍然带着 HUD）；</li>
  *   <li>{@link #onGuiLayer}：画取景框；<b>只在 HUD 最后一层 {@code saving_indicator} 之后画一次</b>
  *       ——{@code RenderGuiLayerEvent.Post} 是每个命名层各发一次，不挑层一帧会画好几遍；</li>
  *   <li>{@link #onRenderFrame}：这一帧画完了才真截图。左键那一下先把 {@link #hidingOverlay} 置真，
  *       本帧的取景框就不画，所以照片里不会有框和自己；</li>
- *   <li>截完立刻恢复 HUD、退出模式、把聊天面板重新叫出来，再 {@code YumoAi.sendPhoto}。</li>
+ *   <li>截完立刻把原版 HUD 恢复成快门前的值、退出模式、把聊天面板重新叫出来，再 {@code YumoAi.sendPhoto}。</li>
  * </ol>
  *
  * <p>Esc 的处理分两半：原版在没界面时按 Esc 会 {@code pauseGame} 弹暂停菜单，而
@@ -52,6 +54,9 @@ public final class PhotoModeClient {
 
     /** 本帧要拍照片：取景框让路，{@link #onRenderFrame} 里真截。 */
     private static boolean hidingOverlay;
+    /** 快门这一帧隐藏原版 HUD；截图读完马上恢复，玩家原来是什么态就还原什么态。 */
+    private static final ShutterHud SHUTTER_HUD =
+            new ShutterHud(hidden -> Minecraft.getInstance().options.hideGui = hidden);
     /** 本段拍照模式里取景框还没记过日志（记一次，云端场景靠这行判断框真的画出来了）。 */
     private static boolean overlayLogged;
     /** 进模式前 HUD 是开着的，退出时得还原。 */
@@ -107,6 +112,7 @@ public final class PhotoModeClient {
         pendingCaption = "";
         pendingAim = null;
         MODES.exit();
+        SHUTTER_HUD.restore();
         restoreHud();
         hidingOverlay = false;
         overlayLogged = false;
@@ -249,14 +255,23 @@ public final class PhotoModeClient {
             return;
         }
         hidingOverlay = false;
-        PhotoCapture.Result result = new PhotoCapture(YumoAi::captureScreenshotPng).shoot();
+        PhotoCapture.Result result;
+        try {
+            result = new PhotoCapture(YumoAi::captureScreenshotPng).shoot();
+        } finally {
+            // 读取画面失败（包括运行时异常）也必须把原版 HUD 和界面状态还回去。
+            if (SHUTTER_HUD.restore()) {
+                YumoAiMod.LOGGER.info("[yumoai-ai] 快门 HUD：hideGui after={}",
+                        Minecraft.getInstance().options.hideGui);
+            }
+            restoreHud();
+            MODES.exit();
+            reopenChat = true;
+        }
         String caption = pendingCaption == null ? "" : pendingCaption;
         PhotoAim aim = pendingAim == null ? PhotoAim.none() : pendingAim;
         pendingCaption = "";
         pendingAim = null;
-        restoreHud();
-        MODES.exit();
-        reopenChat = true;
         if (!result.ok()) {
             YumoAiMod.LOGGER.info("[yumoai-ai] 拍照失败：{}", result.problem());
             YumoAiUi.noteFailed(result.problem());
@@ -271,9 +286,13 @@ public final class PhotoModeClient {
 
     // ================================================================== 内部
 
-    /** 左键按下：定坐标、藏取景框、藏 HUD，等这一帧画完再截。 */
+    /** 左键按下：定坐标、藏取景框和原版 HUD，等这一帧画完再截。 */
     private static void beginShot() {
-        pendingAim = resolveAim(Minecraft.getInstance());
+        Minecraft minecraft = Minecraft.getInstance();
+        pendingAim = resolveAim(minecraft);
+        boolean hideGuiBefore = minecraft.options.hideGui;
+        YumoAiMod.LOGGER.info("[yumoai-ai] 快门 HUD：hideGui before={} during=true", hideGuiBefore);
+        SHUTTER_HUD.hideForShutter(hideGuiBefore);
         hidingOverlay = true;
         hudWasVisible = YumoAi.isHudVisible();
         if (hudWasVisible) {
@@ -306,6 +325,7 @@ public final class PhotoModeClient {
         pendingAim = null;
         hidingOverlay = false;
         overlayLogged = false;
+        SHUTTER_HUD.restore();
         restoreHud();
         if (MODES.exit()) {
             YumoAiMod.LOGGER.info("[yumoai-ai] 退出拍照模式（{}）。", why);
