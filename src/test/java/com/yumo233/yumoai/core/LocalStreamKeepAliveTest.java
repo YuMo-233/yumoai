@@ -1,0 +1,401 @@
+package com.yumo233.yumoai.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import com.yumo233.yumoai.client.NodeSelector;
+import com.yumo233.yumoai.client.NodeStatus;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 本机节点流式「首字就续命」：慢节点不许被总期限掐断，死节点仍要几秒内报「节点进程无响应」，
+ * 工具参数拼接和取消路径不回归。
+ *
+ * <p>全部用 JDK 自带的 {@link HttpServer} 当假引擎，探活走真的 {@code /health} 请求
+ * （{@link NodeSelector} 用默认探活实现），不碰真节点、不需要装模型。</p>
+ */
+class LocalStreamKeepAliveTest {
+
+    private static final String KEY = "testkey";
+
+    private static final String MESSAGE_START = "{\"type\":\"message_start\",\"message\":{"
+            + "\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"local-model\","
+            + "\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,"
+            + "\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}";
+    private static final String TEXT_BLOCK_START = "{\"type\":\"content_block_start\",\"index\":0,"
+            + "\"content_block\":{\"type\":\"text\",\"text\":\"\"}}";
+    private static final String TOOL_BLOCK_START = "{\"type\":\"content_block_start\",\"index\":0,"
+            + "\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"no_such_tool\",\"input\":{}}}";
+    private static final String MESSAGE_STOP = "{\"type\":\"message_stop\"}";
+
+    private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "fake-local-engine");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private HttpServer server;
+    private CountDownLatch release;
+    private final AtomicInteger healthHits = new AtomicInteger();
+    private final AtomicInteger messageRequests = new AtomicInteger();
+    private boolean inlineWas;
+
+    @BeforeEach
+    void setUp() {
+        release = new CountDownLatch(1);
+        healthHits.set(0);
+        messageRequests.set(0);
+        NodeSelector selector = NodeSelector.get();
+        selector.clearCurrent();
+        selector.setClock(null);
+        selector.setHealth(null);
+        inlineWas = YumoAiClient.INLINE_CALLBACKS;
+        YumoAiClient.INLINE_CALLBACKS = true;
+    }
+
+    @AfterEach
+    void tearDown() {
+        release.countDown();
+        if (server != null) {
+            server.stop(0);
+            server = null;
+        }
+        pool.shutdownNow();
+        YumoAiClient.activeId = -1L;
+        YumoAiClient.INLINE_CALLBACKS = inlineWas;
+        Thread.interrupted();
+        NodeSelector selector = NodeSelector.get();
+        selector.clearCurrent();
+        selector.setHealth(null);
+    }
+
+    // ------------------------------------------------------------------ 慢节点
+
+    @Test
+    @DisplayName("慢本机节点：8 秒不出字但 /health 活着，不许判死，续命后要把全文收完")
+    void slowLocalNodeKeepsStreaming() throws Exception {
+        server = start(messages -> {
+            drain(messages.getRequestBody());
+            OutputStream out = openSse(messages);
+            // 模拟预填：响应头已经回了，但 8 秒内一个事件都没有（超过 NODE_DEAD_MS）。
+            Thread.sleep(8_000L);
+            writeSse(out, "message_start", MESSAGE_START);
+            writeSse(out, "content_block_start", TEXT_BLOCK_START);
+            // 之后按 1.5 秒一个事件慢慢吐，证明沉默期过后仍在正常续命。
+            for (String chunk : new String[] { "慢", "但", "活着" }) {
+                Thread.sleep(1_500L);
+                writeSse(out, "content_block_delta", textDelta(0, chunk));
+                out.flush();
+            }
+            writeSse(out, "message_stop", MESSAGE_STOP);
+            out.flush();
+            messages.close();
+        }, healthOk());
+
+        Recorder rec = new Recorder();
+        NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
+
+        long t0 = System.nanoTime();
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+        long elapsed = millisSince(t0);
+
+        assertNull(dead, "慢但活着的本机节点不许判死");
+        assertNull(rec.error.get(), "不该报错：" + rec.error.get());
+        assertEquals("慢但活着", rec.done.get(), "像素级原文必须一字不差地收完");
+        assertTrue(healthHits.get() >= 1,
+                "8 秒沉默期里看门狗必须探过 /health；一次都没探说明本机没被看门狗覆盖");
+        assertTrue(elapsed >= 11_000L, "这轮本来就该跑 11 秒以上，实测 " + elapsed + " ms");
+        assertTrue(rec.deltas.get() >= 3, "每个 text_delta 都要回调，实测 " + rec.deltas.get() + " 次");
+        say("[慢节点] 耗时 " + elapsed + " ms，探活 " + healthHits.get() + " 次，正文=" + rec.done.get());
+    }
+
+    // ------------------------------------------------------------------ 死节点
+
+    @Test
+    @DisplayName("死本机节点：/health 探不通 + 没有事件，约 6 秒判死并给「节点进程无响应」")
+    void deadLocalNodeIsKilledInSeconds() throws Exception {
+        server = start(messages -> {
+            drain(messages.getRequestBody());
+            // 响应头正常回，正文一个事件都不发：进程像被挂起了。
+            openSse(messages);
+            awaitQuietly(release);
+        }, healthDown());
+
+        Recorder rec = new Recorder();
+        NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
+
+        long t0 = System.nanoTime();
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+        long elapsed = millisSince(t0);
+
+        assertNotNull(dead, "进程都没了的本机节点必须判死");
+        assertEquals(YumoAiClient.NODE_STALL_REASON, dead.reason());
+        assertTrue(healthHits.get() >= 1, "判死前必须探过 /health");
+        assertTrue(elapsed >= 5_500L, "不许比 NODE_DEAD_MS 更早误杀，实测 " + elapsed + " ms");
+        assertTrue(elapsed < 10_000L, "探活不通后必须几秒内判死，实测 " + elapsed + " ms");
+        assertNull(rec.done.get(), "判死这一轮不该有完成回调");
+        say("[死节点] 判死耗时 " + elapsed + " ms，原因=" + dead.reason() + "，探活 " + healthHits.get() + " 次");
+    }
+
+    // ------------------------------------------------------------------ 工具参数拼接
+
+    @Test
+    @DisplayName("工具 input_json_delta 分三段拼成完整 JSON，工具回合结束后第二轮照常收文")
+    void toolInputJsonDeltasAreConcatenated() throws Exception {
+        server = start(messages -> {
+            drain(messages.getRequestBody());
+            OutputStream out = openSse(messages);
+            if (messageRequests.incrementAndGet() == 1) {
+                writeSse(out, "message_start", MESSAGE_START);
+                writeSse(out, "content_block_start", TOOL_BLOCK_START);
+                writeSse(out, "content_block_delta", inputJsonDelta(0, "{\"te"));
+                writeSse(out, "content_block_delta", inputJsonDelta(0, "xt\":\"你"));
+                writeSse(out, "content_block_delta", inputJsonDelta(0, "好\"}"));
+                writeSse(out, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}");
+                writeSse(out, "message_delta", "{\"type\":\"message_delta\","
+                        + "\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},"
+                        + "\"usage\":{\"output_tokens\":3}}");
+            } else {
+                writeSse(out, "message_start", MESSAGE_START);
+                writeSse(out, "content_block_start", TEXT_BLOCK_START);
+                writeSse(out, "content_block_delta", textDelta(0, "收到"));
+                writeSse(out, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}");
+                writeSse(out, "message_delta", "{\"type\":\"message_delta\","
+                        + "\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},"
+                        + "\"usage\":{\"output_tokens\":2}}");
+            }
+            writeSse(out, "message_stop", MESSAGE_STOP);
+            out.flush();
+            messages.close();
+        }, healthOk());
+
+        Recorder rec = new Recorder();
+        NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
+
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+
+        assertNull(dead);
+        assertNull(rec.error.get(), "不该报错：" + rec.error.get());
+        assertEquals("no_such_tool", rec.toolName.get());
+        assertEquals("{\"text\":\"你好\"}", rec.toolJson.get(), "三段 input_json_delta 必须原样拼起来");
+        assertEquals("收到", rec.done.get(), "工具回合结束后第二轮照常收文");
+        assertEquals(2, messageRequests.get(), "一次工具往返应该正好两个请求");
+        say("[工具拼接] tool=" + rec.toolName.get() + " json=" + rec.toolJson.get() + " 正文=" + rec.done.get());
+    }
+
+    // ------------------------------------------------------------------ 取消
+
+    @Test
+    @DisplayName("取消路径：流到一半 cancel 掉，attempt 返回 null，不再有 delta / done / error")
+    void cancelStopsStreamWithoutCallbacks() throws Exception {
+        CountDownLatch firstDelta = new CountDownLatch(1);
+        server = start(messages -> {
+            drain(messages.getRequestBody());
+            OutputStream out = openSse(messages);
+            writeSse(out, "message_start", MESSAGE_START);
+            writeSse(out, "content_block_start", TEXT_BLOCK_START);
+            writeSse(out, "content_block_delta", textDelta(0, "一"));
+            out.flush();
+            firstDelta.countDown();
+            // 之后一直慢慢吐，直到客户端取消把流关掉。
+            for (int i = 0; i < 40; i++) {
+                Thread.sleep(250L);
+                writeSse(out, "content_block_delta", textDelta(0, "二"));
+                out.flush();
+            }
+            writeSse(out, "message_stop", MESSAGE_STOP);
+            messages.close();
+        }, healthOk());
+
+        Recorder rec = new Recorder();
+        NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
+        YumoAiClient.activeId = 42L;
+        AtomicReference<YumoAiClient.Dead> result = new AtomicReference<>();
+        try {
+            Thread reader = new Thread(() -> result.set(YumoAiClient.attempt(42L, turn(), node, rec)),
+                    "yumoai-ai-chat-test");
+            reader.setDaemon(true);
+            reader.start();
+
+            assertTrue(firstDelta.await(5, TimeUnit.SECONDS), "第一个增量必须先到，才谈得上中途取消");
+            long t0 = System.nanoTime();
+            YumoAiClient.cancel(42L);
+            reader.join(5_000L);
+            long elapsed = millisSince(t0);
+
+            assertTrue(!reader.isAlive(), "取消后读线程必须自己收尾，实测还活着");
+            assertNull(result.get(), "取消不是判死，attempt 要返回 null");
+            assertNull(rec.done.get(), "取消后不许再回调完成");
+            assertNull(rec.error.get(), "取消后不许再回调报错");
+            assertTrue(elapsed < 3_000L, "取消必须立刻生效，实测 " + elapsed + " ms");
+            say("[取消] 取消到线程收尾 " + elapsed + " ms，增量 " + rec.deltas.get() + " 次");
+        } finally {
+            YumoAiClient.activeId = -1L;
+        }
+    }
+
+    // ------------------------------------------------------------------ 辅助
+
+    private static YumoAiClient.UserTurn turn() {
+        return new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null);
+    }
+
+    private static String textDelta(int index, String text) {
+        return "{\"type\":\"content_block_delta\",\"index\":" + index
+                + ",\"delta\":{\"type\":\"text_delta\",\"text\":\"" + jsonEsc(text) + "\"}}";
+    }
+
+    private static String inputJsonDelta(int index, String partialJson) {
+        return "{\"type\":\"content_block_delta\",\"index\":" + index
+                + ",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" + jsonEsc(partialJson) + "\"}}";
+    }
+
+    /** SSE 的 data 得是合法 JSON：片段里的引号/反斜杠必须转义，否则 SDK 连事件都解不开。 */
+    private static String jsonEsc(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    @FunctionalInterface
+    private interface MessagesHandler {
+        void handle(HttpExchange exchange) throws Exception;
+    }
+
+    private HttpServer start(MessagesHandler messages, HttpHandler health) throws IOException {
+        HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        s.setExecutor(pool);
+        s.createContext("/v1/messages", exchange -> {
+            try {
+                messages.handle(exchange);
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+        s.createContext("/health", health);
+        s.start();
+        return s;
+    }
+
+    private HttpHandler healthOk() {
+        return exchange -> {
+            healthHits.incrementAndGet();
+            respond(exchange, 200, "{\"status\":\"ok\"}");
+        };
+    }
+
+    private HttpHandler healthDown() {
+        return exchange -> {
+            healthHits.incrementAndGet();
+            respond(exchange, 503, "");
+        };
+    }
+
+    private static void respond(HttpExchange exchange, int code, String body) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(code, bytes.length == 0 ? -1 : bytes.length);
+        if (bytes.length > 0) {
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        } else {
+            exchange.close();
+        }
+    }
+
+    private static OutputStream openSse(HttpExchange exchange) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+        exchange.getResponseHeaders().add("Cache-Control", "no-cache");
+        exchange.sendResponseHeaders(200, 0);
+        OutputStream out = exchange.getResponseBody();
+        out.flush();
+        return out;
+    }
+
+    private static String baseUrl(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    private static void drain(InputStream in) throws IOException {
+        byte[] buf = new byte[4096];
+        while (in.read(buf) >= 0) {
+            // 读干净：服务端确实收到了完整请求。
+        }
+    }
+
+    private static void writeSse(OutputStream out, String event, String data) throws IOException {
+        out.write(("event: " + event + "\ndata: " + data + "\n\n").getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await(60, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static long millisSince(long t0) {
+        return (System.nanoTime() - t0) / 1_000_000L;
+    }
+
+    private static void say(String line) {
+        OUT.println(line);
+        OUT.flush();
+    }
+
+    private static final java.io.PrintStream OUT =
+            new java.io.PrintStream(System.out, true, StandardCharsets.UTF_8);
+
+    /** 记录回调，断言只看这里（回调在单测里同步执行）。 */
+    private static final class Recorder implements YumoAiClient.Listener {
+        final AtomicReference<String> lastDelta = new AtomicReference<>();
+        final AtomicReference<String> done = new AtomicReference<>();
+        final AtomicReference<String> error = new AtomicReference<>();
+        final AtomicReference<String> toolName = new AtomicReference<>();
+        final AtomicReference<String> toolJson = new AtomicReference<>();
+        final AtomicInteger deltas = new AtomicInteger();
+
+        @Override
+        public void onDelta(String accumulated) {
+            lastDelta.set(accumulated);
+            deltas.incrementAndGet();
+        }
+
+        @Override
+        public void onDone(String full, boolean truncated) {
+            done.set(full);
+        }
+
+        @Override
+        public void onError(String friendly) {
+            error.set(friendly);
+        }
+
+        @Override
+        public void onToolCall(String name, String inputJson) {
+            toolName.set(name);
+            toolJson.set(inputJson);
+        }
+    }
+}
