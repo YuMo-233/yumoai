@@ -477,6 +477,8 @@ public final class YumoAiRuntime {
             IDLE.markActivity(now);
             YumoAiMod.LOGGER.info("[yumoai-ai] 引擎就绪，端口 {}", chosen);
             flushReady();
+            // 引擎换了，视觉能力得重新问一遍：在后台查，别把启动这一秒卡住。
+            VisionCapability.noteEngineReady(baseUrl(), nodeKey(), mmprojPath() != null);
         } catch (IOException e) {
             YumoAiMod.LOGGER.error("[yumoai-ai] 启动引擎异常", e);
             fail("本地模型引擎启动失败：" + brief(e));
@@ -653,6 +655,8 @@ public final class YumoAiRuntime {
         }
         state = State.STOPPED;
         startedAtMs = 0L;
+        // 引擎没了，上次问到的视觉能力不算数。
+        VisionCapability.reset();
         YumoAiMod.LOGGER.info("[yumoai-ai] {}", reason);
     }
 
@@ -662,6 +666,8 @@ public final class YumoAiRuntime {
         state = State.NOT_STARTED;
         lastError = "";
         missing = EnginePaths.Missing.NONE;
+        // 引擎要换了：视觉能力作废，起来以后重新问。
+        VisionCapability.reset();
     }
 
     // ------------------------------------------------------------------ 空闲自动停

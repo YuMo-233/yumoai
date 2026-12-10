@@ -110,7 +110,7 @@ class NodeStallFailoverTest {
         NodeSelector.get().setHealth(baseUrl -> -1L);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", "在吗", null, null, null), node, NOOP);
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null), node, NOOP);
         long stalledMs = millisSince(t0);
         assertTrue(received.await(5, TimeUnit.SECONDS), "服务端必须真的收到请求，否则测的不是卡死");
 
@@ -148,7 +148,7 @@ class NodeStallFailoverTest {
         NodeSelector.get().setHealth(baseUrl -> 5L);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", "在吗", null, null, null), node, NOOP);
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null), node, NOOP);
         long elapsed = millisSince(t0);
 
         assertNotNull(dead, "读不到响应头就是不可用");
@@ -174,7 +174,7 @@ class NodeStallFailoverTest {
         NodeSelector.get().setHealth(baseUrl -> -1L);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", "在吗", null, null, null), node, NOOP);
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null), node, NOOP);
         long elapsed = millisSince(t0);
 
         assertNotNull(dead, "连接断了就是不可用");
@@ -218,7 +218,7 @@ class NodeStallFailoverTest {
         NodeSelector.get().setHealth(baseUrl -> 8L);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", "在吗", null, null, null), node, NOOP);
+        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null), node, NOOP);
         long elapsed = millisSince(t0);
 
         assertTrue(received.await(1, TimeUnit.SECONDS));

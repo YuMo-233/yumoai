@@ -6,6 +6,7 @@ import java.lang.reflect.Proxy;
 import java.util.function.BooleanSupplier;
 
 import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.ui.YumoAiInjection;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
@@ -231,9 +232,18 @@ public final class ScaffoldInputBridge {
             return probe.getAsBoolean();
         }
         try {
-            return YumoAiUi.isChatOpen();
+            if (YumoAiUi.isChatOpen()) {
+                return true;
+            }
         } catch (Throwable t) {
             // 界面层还没起来（加载阶段）：当它不在前台。
+            return false;
+        }
+        // 拍照模式下没有界面，但合成点击还得经我们这个钩子（见 HookHandler 的 click 分支），
+        // 所以这时候也算「前台」，自愈照样要把槽位抢回来。
+        try {
+            return PhotoModeClient.active();
+        } catch (Throwable t) {
             return false;
         }
     }
@@ -365,6 +375,13 @@ public final class ScaffoldInputBridge {
                         if (isTakeoverCapsule(guiX, guiY)) {
                             // 吞掉：既不派发给页面，也不让脚手架回落到真实鼠标路线。
                             logDebug("[yumoai] 合成点击落在接管胶囊上，已拦截（{}, {}）。", guiX, guiY);
+                            return Boolean.TRUE;
+                        }
+                        if (PhotoModeClient.active()) {
+                            // 拍照模式没有界面：脚手架那条路此时直接调原版 worldClick（无界面点击 =
+                            // 攻击/破坏方块），压根不发 InputEvent.MouseButton.Pre，左键拍就没人接。
+                            // 在这个钩子里吃下来，直接驱动拍照模式机。
+                            PhotoModeClient.onSyntheticButton(button);
                             return Boolean.TRUE;
                         }
                         return YumoAiInjection.injectClick(guiX, guiY, button);
