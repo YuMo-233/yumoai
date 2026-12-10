@@ -228,6 +228,22 @@ class AuiPageCssTest {
                 "chat-screen.html 里状态行必须排在计划卡片之后（plan@" + planAt + " status@" + statusAt + "）");
     }
 
+    @Test
+    @DisplayName("Item 201：拍照按钮白底深字，发送按钮配色不变")
+    void photoButtonUsesDarkTextOnWhiteBackground() throws IOException {
+        String css = read(CHAT_CSS);
+        String photo = blockAfter(css, "#ya-photo {", CHAT_CSS);
+        assertNotNull(photo, "chat.css 里要有 #ya-photo");
+        assertEquals("#ffffff", backgroundOf(photo, "#ya-photo"), "拍照按钮保留白底");
+        assertEquals("#08111d", declarationOf(photo, "color", "#ya-photo"),
+                "白底上的拍照按钮文字必须使用与发送按钮相同的深色");
+
+        String send = blockAfter(css, "#ya-send {", CHAT_CSS);
+        assertNotNull(send, "chat.css 里要有 #ya-send");
+        assertEquals("var(--ya-accent)", backgroundOf(send, "#ya-send"), "发送按钮底色不变");
+        assertEquals("#08111d", declarationOf(send, "color", "#ya-send"), "发送按钮字色不变");
+    }
+
     // ------------------------------------------------------------------ 工具
 
     private static String read(String resource) throws IOException {
@@ -289,6 +305,16 @@ class AuiPageCssTest {
         Matcher matcher = Pattern.compile("(?m)^[ \\t]*background[ \\t]*:[ \\t]*([^;]+);").matcher(block);
         if (!matcher.find()) {
             throw new AssertionError(name + " 里没有 background 声明");
+        }
+        return matcher.group(1).trim();
+    }
+
+    /** 某个规则块里的普通声明（属性名完整匹配，不吃 background-color 这类后缀）。 */
+    private static String declarationOf(String block, String property, String name) {
+        Matcher matcher = Pattern.compile("(?m)^[ \\t]*" + Pattern.quote(property) + "[ \\t]*:[ \\t]*([^;]+);")
+                .matcher(block);
+        if (!matcher.find()) {
+            throw new AssertionError(name + " 里没有 " + property + " 声明");
         }
         return matcher.group(1).trim();
     }
