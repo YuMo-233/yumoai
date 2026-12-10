@@ -86,7 +86,7 @@ grep 自查过全仓库：`YUMOAI_AI_HOME` 只剩 `EnginePaths` 一处读、`lla
 | P1 | ✅ `./gradlew build --console=plain` `BUILD SUCCESSFUL in 10s`；jar **54,768,583 B** / sha256 `f63a2654fd405b8cf27ee859bb0201e8cdb1892e56b17e094bdda6eac53e5ca1` |
 | P2 | ✅ `./gradlew test --rerun-tasks`：整套 **68 tests / 0 failed / 4 skipped**（4 条 E2E 要 `YUMOAI_E2E_MODEL`）；`EnginePathsTest` **12 条全 PASSED**（覆盖相对目录、绝对目录、`..` 跨出游戏目录、env 最高优先、纯文件名大小写兜底、相对模型路径、绝对模型路径、留空取第一个、模型缺失返回 null、目录不存在只报原因不抛、缺 exe、完整 Layout `ok()`） |
 | P3 | ✅ `./gradlew runData --console=plain` `BUILD SUCCESSFUL in 21s` |
-| P4 | ⏳ **待窗口**（见第 6 节） |
+| P4 | ✅ 两个半段：本机目录联接起引擎（本机）；真发消息拿非空回复 + 缺目录给中文原因（云端，见 `docs/reports/engine-path-cloud.md`，两轮 `verdict=0`） |
 | P5 | ⏳ **部分**：自动项 G1–G6、G13 全绿（`build` / `publishToMavenLocal` / jar 内 `neoforge.mods.toml` modId 正确 / G5 页面资源在 / jarjar 26 / `runData`）；人工项 G7–G12 待窗口 |
 | P6 | ✅ `unzip -l build/libs/yumoai-1.0.2.jar \| grep -c "META-INF/jarjar/"` = **26**（改动前基线同为 26） |
 
@@ -94,12 +94,11 @@ grep 自查过全仓库：`YUMOAI_AI_HOME` 只剩 `EnginePaths` 一处读、`lla
 「开发性能模组档（P1–P5）」同名不同节，已在节内注明。顺手把 G7 那节里过时的
 「默认目录 `gameDir/llama/`」改成了「引擎目录下的 `models/`，目录可用 `[engine] dir` 改」。
 
-## 5. 没做 / 待窗口
+## 5. 没做 / 后来补上
 
-- **P4 真机没跑**。协调者要求实机部分延后：本机空闲内存只有约 1.3 GB，跑不动客户端，本 worker
-  未抢 mcgate visual 槽。要补的就是两件：①把 `[engine] dir` 指到目录联接（或别的盘），能起引擎并
-  正常对话；②指到一个不存在的目录，看 HUD / 聊天提示 / 日志是否只打一次 / 客户端是否活着。
-  步骤已写在 `GATES.md` 该节末尾（含 `mklink /J` 那一条命令）。
+- **P4 当时没跑**（本机空闲内存只有约 1.3 GB，跑不动客户端）。两件真机事已在 2026-12-10 全部补完，
+  但走的是云端而非本机（主人定「本机连 JVM 都不许起」）：场景 `ci/visual/scenario/yumoai/engine-path.sh`，
+  结果与图在 `docs/reports/engine-path-cloud.md`。
 - G7–G12 的人工项同理待窗口。
 
 ## 6. 并发
