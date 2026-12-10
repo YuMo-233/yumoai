@@ -334,6 +334,12 @@ tasks.withType(JavaCompile).configureEach {
 // 单测跑 JUnit 5；顺手把每个用例的结果打出来，排查档位断言时不用翻 HTML 报告。
 tasks.named('test', Test).configure {
     useJUnitPlatform()
+    // 单测要直接驱动 YumoAiClient.attempt(...)，得看得到 NeoForge 的 ModConfigSpec：
+    // 上面 dependencies 里的 testImplementation files(sourceSets.main.compileClasspath) 已经给了。
+    // 中文断言信息/实测输出统一按 UTF-8 出，免得 Windows 控制台按 GBK 解成乱码。
+    systemProperty 'file.encoding', 'UTF-8'
+    systemProperty 'stdout.encoding', 'UTF-8'
+    systemProperty 'stderr.encoding', 'UTF-8'
     testLogging {
         events 'passed', 'failed', 'skipped'
         showStandardStreams = true
