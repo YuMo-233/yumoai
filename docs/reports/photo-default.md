@@ -1,10 +1,11 @@
 # 拍照默认能力（item 189）交付报告
 
-**分支**：`YuMo-233/photo-default` → [`PR #31`](https://github.com/YuMo-233/yumoai/pull/31)（base `main`）
-**实现提交**：`e6ef0d6`「拍照默认能力」；本轮只追加本报告（不动实现）
-**云端实拍**：visual run [`48433022718`](https://github.com/YuMo-233/yumoai/actions/runs/48433022718)（`scene=yumoai/photo-mode`，headSha `e6ef0d6`）→ `verdict=0`
-**CI 构建**：build run [`48427866854`](https://github.com/YuMo-233/yumoai/actions/runs/48427866854)（`pull_request`，`e6ef0d6`）build job success；同一提交的 push run [`48427515366`](https://github.com/YuMo-233/yumoai/actions/runs/48427515366) 同样 success
-**本机说明**：本轮按规定**不在本机起任何 JVM、不跑 gradle**，所以 §5 的 build / test 读数全部取自上面两个云端 run，命令与其原始输出照抄。需要在真机上补的只剩 §8 的两件（`publishToMavenLocal` 与 jar 内条目计数）。
+**分支**：`YuMo-233/photo-default` → [`PR #31`](https://github.com/YuMo-233/yumoai/pull/31)（base `main`），已 rebase 到 `88fa456`
+**实现提交**：`527d233`「拍照默认能力」；之后 `4d34c9c` 适配 main 新加的 `NodeStallFailoverTest`（记录字段类型变了）、`a3eb546` 门禁加照片像素断言 7、`2354dd0` 补本报告、`94ff078` / `56d3525` 场景等 ApricityUI 布局结算再点
+**云端实拍（含断言 7）**：visual run [`48445043231`](https://github.com/YuMo-233/yumoai/actions/runs/48445043231)（`scene=yumoai/photo-mode`，headSha `56d3525`）→ `verdict=0`、7 条断言全过
+**CI 构建**：build run [`48444994702`](https://github.com/YuMo-233/yumoai/actions/runs/48444994702) / [`48445001239`](https://github.com/YuMo-233/yumoai/actions/runs/48445001239)（`56d3525`）均 success；用例/构建读数取自 head `4d34c9c` 的 run [`48441758072`](https://github.com/YuMo-233/yumoai/actions/runs/48441758072)（`4d34c9c` 之后再没动过 Java，只动场景脚本与本报告）
+**合入状态**：`gh pr view 31 --json mergeable,mergeStateStatus` → `MERGEABLE / CLEAN / 56d3525d0bdceec1ef83702d292dbf08e1968cae`
+**本机说明**：本轮按规定**不在本机起任何 JVM、不跑 gradle**，所以 §5 的 build / test 读数全部取自上面两个云端 run，命令与其原始输出照抄。需要在真机上补的只剩 §6 的两件（`publishToMavenLocal` 与 jar 内条目计数）。
 
 ---
 
@@ -12,7 +13,7 @@
 
 | 要求 | 结果 | 证据 |
 | --- | --- | --- |
-| 拍照是 **yumoai 的默认能力**，玩法模组不用自己写界面 | 过 | 输入行内置「拍照」按钮（`chat-screen.html:33`），关面板→取景框→左键→回面板→发图全在 `client/photo/`；云端实拍按钮在场、同排、流程日志齐全 |
+| 拍照是 **yumoai 的默认能力**，玩法模组不用自己写界面 | 过 | 输入行内置「拍照」按钮（`chat-screen.html:33`），关面板→取景框→左键→回面板→发图全在 `client/photo/`；云端实拍按钮在场、同排、流程日志齐全；**照片本体像素已验**（断言 7：四角框带白占比 0.0778 < 0.5、中心 0.0000 < 0.05，对照帧同带 r230=1.0000） |
 | 看不了图时**降级为纯文本**，不是死路 | 过 | `PhotoRequestTest` 6 条（降级仍发、无 image 块、历史留照片条目、落盘仍在）；云端这一轮没有引擎，走的正是降级分支 |
 | **多来源**上下文注入（不再只能有一个 provider） | 过 | `ContextSourceTest` 15 条：注册顺序、同 id 覆盖保位、空白跳过、单来源异常不拖累、拍照轮小节 |
 | 能不能看图**问引擎**，不看配置文件 | 过 | `GET /props` 的 `modalities.vision`；`VisionCapabilityTest` 12 条：true/false/缺字段/非布尔/HTTP 失败/异常/重查节流/换节点重置 |
@@ -123,82 +124,110 @@ src/main/resources/yumoai-ai/pages/chat-screen.html:33:            <button id="y
 
 `git diff --stat origin/main` 的 29 个文件里没有任何 `com/yumo233/worldbox` 路径。
 
-### G189-07 云端真机拍照场景
+### G189-07 云端真机拍照场景 + 照片像素断言
 
 ```text
-$ gh workflow run visual.yml --repo YuMo-233/yumoai --ref YuMo-233/photo-default \
-    -f scene=yumoai/photo-mode \
-    -f gate_script=ci/visual/scenario/yumoai/photo-mode-gate.sh
-→ run 48433022718，conclusion=success，artifact visual-yumoai-97
+$ gh workflow run visual.yml --repo YuMo-233/yumoai --ref YuMo-233/photo-default     -f scene=yumoai/photo-mode     -f gate_script=ci/visual/scenario/yumoai/photo-mode-gate.sh
+→ run 48445043231，headSha 56d3525，artifact visual-yumoai-107，verdict=0
 ```
 
-`gate_script` 必须显式给，默认是 `chat-panel-gate.sh`。判据脚本原文（`gate-photo-mode.txt`，探针转储部分略去未断言的行）：
+`gate_script` 必须显式给，默认是 `chat-panel-gate.sh`（少给这一个参数就会拿聊天面板的判据去判拍照场景，必红 —— 本轮真踩过，见下面「两个跑飞的 run」）。
+
+**照片本体第一次被当像素看**（断言 7）。取景框 `PHOTO_FRAME=0xE6FFFFFF`、`MARGIN=16`、`CORNER=30`、`THICK=3`（GUI px）；窗口 854x480、`guiScale=2`，所以物理角上每条框带是 60x6 物理像素、从 32 物理像素处开始。判据 = 照片里这些带「接近纯白（`min(R,G,B) ≥ 240`）」的占比都 < 0.5，且中心 ±10 物理像素内白占比 < 0.05；同时用取景证据帧做正对照（框在场时这条带必须白）。
+
+```text
+---- 断言 7：照片本身读像素 —— 四角折线带与中心十字都没进照片（对照=取景证据帧有）----
+    照片副本：…/shots/photo-mode-taken.png（429063 字节）
+    对照帧：…/shots/photo-mode-viewfinder.png
+    photo_bands band=tl_h r240=0.0000 r230=0.0000 mean=82.3 n=360      ← 照片·左上横带
+    photo_bands band=tl_v r240=0.0000 r230=0.0000 mean=67.3 n=360
+    photo_bands band=tr_h r240=0.0000 r230=0.0000 mean=108.2 n=360
+    photo_bands band=tr_v r240=0.0000 r230=0.0000 mean=112.0 n=360
+    photo_bands band=br_h r240=0.0000 r230=0.0000 mean=123.1 n=360
+    photo_bands band=br_v r240=0.0000 r230=0.0000 mean=135.3 n=360
+    photo_bands band=bl_h r240=0.0000 r230=0.0000 mean=153.1 n=360
+    photo_bands band=bl_v r240=0.0778 r230=0.0778 mean=150.6 n=360
+    photo_bands max240=0.0778 worst240=bl_v min240=0.0000 max230=0.0778 min230=0.0000@tl_h
+                center240=0.0000 center230=0.0000 meanmin=116.5 size=854x480 scale=2
+                samples=2880 samples_center=400 file=…/shots/photo-mode-taken.png
+    photo_bands band=tl_h r240=0.1917 r230=1.0000 mean=238.4 n=360      ← 对照帧·同一条带
+    photo_bands band=tl_v r240=0.2500 r230=1.0000 mean=237.1 n=360
+    photo_bands band=tr_h r240=0.4361 r230=1.0000 mean=240.7 n=360
+    photo_bands band=tr_v r240=0.7611 r230=1.0000 mean=241.1 n=360
+    photo_bands band=br_h r240=0.9333 r230=1.0000 mean=241.7 n=360
+    photo_bands band=br_v r240=1.0000 r230=1.0000 mean=243.0 n=360
+    photo_bands band=bl_h r240=1.0000 r230=1.0000 mean=244.2 n=360
+    photo_bands band=bl_v r240=0.8778 r230=1.0000 mean=244.4 n=360
+    photo_bands max240=1.0000 worst240=br_v min240=0.1917 max230=1.0000 min230=1.0000@tl_h
+                center240=0.0000 center230=0.0000 meanmin=241.3 size=854x480 scale=2
+                samples=2880 samples_center=400 file=…/shots/photo-mode-viewfinder.png
+    照片：最白的一条带 bl_v=0.0778（判据 < 0.5），中心 0.0000（判据 < 0.05）
+    对照：证据帧四条边 r230 最低 1.0000@tl_h（r240 最高 1.0000，见脚本顶部说明）
+PASS  照片里没有取景框带｜实得=最白带=0.0778｜期望=< 0.5
+PASS  照片中心没有十字｜实得=中心=0.0000｜期望=< 0.05
+PASS  对照：证据帧四条边确实有框｜实得=每带 r230 最低=1.0000@tl_h｜期望=每带 r230 > 0.9
+```
+
+读数怎么读：
+
+- **照片**：8 条框带上最白的一条只有 7.78%（`bl_v`，是左下角附近的白噪声/雪），其余 7 条全是 0，中心白 0%。框要是画进照片了，这条带会是 100%。
+- **对照帧**：同样 8 条带，`r230` 全是 **1.0000** —— 框确实画在了这几个像素位置上，判据抓得到框，不是「怎么量都是 0」的假绿。
+- **两个阈值为什么不同**：取景框色是 `0xE6FFFFFF`（alpha 230），压到背景上合成后 `min(R,G,B) ≈ 230 + 0.098×背景min`，对着天空（背景 min≈95）大约 239，**刚好擦着 240 的线下**，所以对照帧按 `r230` 判（`r240` 在天空处会掉到 0.19，虽然框真在）；照片那边按工单的 240 判，够严。
+
+其余断言（1~6）与本轮读数：
 
 ```text
 ---- 环境（探针头实测）----
 PASS  窗口尺寸｜实得=854x480｜期望=854x480
 PASS  界面缩放｜实得=2｜期望=2
 PASS  GUI 视口｜实得=427x240｜期望=427x240
-
-    #ya-photo rect：… sel=#ya-photo x=213 y=151 w=38 h=19 right=251 bottom=170 insideViewport=true insidePanel=true
 PASS  按钮 #ya-photo｜实得=present｜期望=state=present
 
----- 断言 1：#ya-photo 有尺寸、在视口与面板内 ----
-PASS  尺寸 #ya-photo（w）｜实得=38｜期望=> 0
-PASS  尺寸 #ya-photo（h）｜实得=19｜期望=> 0
-PASS  insideViewport #ya-photo｜实得=true｜期望=true
-PASS  insidePanel #ya-photo｜实得=true｜期望=true
-
----- 断言 2：#ya-photo 与 #ya-send 同排同高，且在它左边（不折行、不被压成两行）----
-    #ya-photo rect：x=213 y=151 w=38 h=19
-    #ya-send rect：x=257 y=151 w=42 h=19
+---- 断言 1~2：按钮位置 ----
+#ya-photo x=213 y=151 w=38 h=19 right=251 bottom=170 insideViewport=true insidePanel=true
+#ya-send  x=257 y=151 w=42 h=19 right=300 bottom=170
+PASS  尺寸 #ya-photo（w / h）｜实得=38 / 19
+PASS  insideViewport / insidePanel｜实得=true / true
 PASS  同排（y 一致）｜实得=151｜期望=151
-PASS  同高（h 一致，折行会分高）｜实得=19｜期望=19
-PASS  在发送左边且不重叠｜实得=photo.right=251 ≤ send.x=257｜期望=photo 完整落在 send 左侧
+PASS  同高｜实得=19｜期望=19
+PASS  在发送左边且不重叠｜实得=photo.right=251 ≤ send.x=257
 
----- 断言 3：拍照流程日志（进入模式 / 取景框画出 / 照片已发送 / 无失败）----
-PASS  日志「进入拍照模式」次数｜实得=1｜期望=> 0
-PASS  日志「取景框已画出」｜实得=[yumoai-ai] 取景框已画出：gui=427x240。｜期望=至少一条，且 gui 尺寸=427x240
-PASS  取景框日志的 gui 尺寸｜实得=427x240｜期望=427x240
-PASS  日志「照片已发送」次数｜实得=1｜期望=> 0
-PASS  日志「拍照失败」次数｜实得=0｜期望=0
+---- 断言 3~4：流程 ----
+PASS  日志「进入拍照模式」次数｜实得=1
+PASS  日志「取景框已画出」｜实得=取景框已画出：gui=427x240。
+PASS  日志「照片已发送」次数｜实得=1
+PASS  日志「拍照失败」次数｜实得=0
+PASS  点完按钮面板关闭｜name=null（05:12）
+PASS  截完后面板回来｜name=com.yumo233.yumoai.ui.YumoAiUi$ChatScreen
 
----- 断言 4：点完按钮界面清空、截完后界面回来（读场景现场读数）----
-    点完「拍照」：{"ok":true,"result":{"name":null,…,"mouseGrabbed":true,…}}
-    左键拍完：{"ok":true,"result":{"name":"com.yumo233.yumoai.ui.YumoAiUi$ChatScreen",…,"mouseGrabbed":false,"inputReady":false,…}}
-PASS  点完按钮面板关闭｜实得=界面名不含 ChatScreen｜期望=面板已经关了
-PASS  截完后面板回来｜实得=界面名含 ChatScreen｜期望=ChatScreen
-
----- 断言 5：实拍照片落盘（路径存在、尺寸 854x480、字节 > 0）----
-PASS  照片文件存在｜实得=run/apricity/yumoai/ai/photos/shot-1-217856977713.png｜期望=场景报的路径
-PASS  照片尺寸（读 PNG 头）｜实得=854x480｜期望=854x480
-PASS  照片字节数｜实得=440018｜期望=> 1024
-PASS  场景记的尺寸与文件头一致｜实得=854x480｜期望=854x480
-
----- 断言 6：场景落盘的帧证据（至少一张 854x480）----
-    photo-mode-after.png：854x480 303113 字节
-    photo-mode-viewfinder.png：854x480 424228 字节
-PASS  854x480 的落盘帧张数｜实得=2｜期望=> 0
-
----- 软判据（只记录，不改 verdict）----
-    进入模式日志次数=1
-INFO  场景自检 scene｜实得=ok
-INFO  按钮宽高｜实得=w=38 h=19
+---- 断言 5~6：产物 ----
+PASS  照片文件存在｜实得=run/apricity/yumoai/ai/photos/shot-1-160153059287.png
+PASS  照片尺寸（PNG 头）｜实得=854x480
+PASS  照片字节数｜实得=429063
+photo-mode-after.png 854x480 359328 字节 / photo-mode-taken.png 854x480 429063 字节 /
+photo-mode-viewfinder.png 854x480 448507 字节
 
 verdict=0
 ```
 
-与判据配套的两组补充读数：
+补充读数：
 
 - **客户端日志原文**（`client.log`）：
   ```text
-  [23:44:38] [Render thread/INFO] [yumoai-ai] 进入拍照模式。
-  [23:44:38] [Render thread/INFO] [yumoai-ai] 取景框已画出：gui=427x240。
-  [23:44:41] [Render thread/INFO] [yumoai-ai] 照片已发送：PNG 440018 字节，取景 方块坐标 (8, 88, 13)。
+  [01:05:12] [yumoai-ai] 进入拍照模式。
+  [01:05:12] [yumoai-ai] 取景框已画出：gui=427x240。
+  [01:05:14] [yumoai-ai] 照片已发送：PNG 429063 字节，取景 方块坐标 (-10, 89, 4)。
   ```
   取景是「方块坐标」，说明 `PhotoAim` 的第②层（准星 `BlockHitResult`）真的取到了位。
-- **帧统计**（只存盘、未回看）：`photo-mode-after.png` nonblack=0.9901 / brightness=117.95 / unique=16172；`photo-mode-viewfinder.png` nonblack=0.9964 / brightness=130.80 / unique=20158；两张都在第 1 次采样即达标（`resample.tsv` 第 1 列全为 1）。
-- **一轮耗时**：环境准备 45.6s、构建 32.3s、客户端启动 16.4s、拍图 21.6s、收尾 20.7s，合计 136.7s。
+- **照片与证据帧的字节不同**（429063 vs 448507）本身就说明两张不是同一张图；`photo-mode-taken.png` 是 `PhotoStore` 落盘那张原样复制，进 artifact 是为了让门禁和人可以直接看同一份文件。
+- **一轮耗时**：环境准备 27.3s、构建 67.5s、客户端启动 20.6s、拍图 39.4s、收尾 31.0s，合计 185.8s（比无断言 7 时慢 49s：多一次 AUI 就绪等待与重 dump，以及多落一张 854x480 的 PNG）。
+
+#### 两个跑飞的 run（踩过的坑，别再踩）
+
+| run | 现象 | 真因 | 处置 |
+| --- | --- | --- | --- |
+| [`48441790095`](https://github.com/YuMo-233/yumoai/actions/runs/48441790095) | `verdict=1`，一堆「消息行数 rows=0」 | 触发时漏了 `-f gate_script=…photo-mode-gate.sh`，默认拿聊天面板的判据判拍照场景 | 重触发时显式带 `gate_script` |
+| [`48443183032`](https://github.com/YuMo-233/yumoai/actions/runs/48443183032) | 场景 `scene=fail_no_frame`，`进入拍照模式` 0 条 | 探针 `/yumoai uirects` 发在 AUI 就绪之前，dump 到的是**没算布局的占位矩形**（`#ya-photo x=0 y=77 w=32 h=19`，正常是 `x=213 w=38`），点到了但被界面吞掉 | 场景改成：等 AUI `stage=SUMMARY status=ready` → 若矩形还是 `x=0` 就**重新 dump**（最多 10 次、间隔 0.4s）→ 拿不到就判 `fail_collapsed_rect`，不去点没就位的位置（`56d3525`） |
 
 ### G189-08 jar 内 `META-INF/jarjar/` 条目仍 26
 
@@ -227,6 +256,7 @@ unzip -l build/libs/yumoai-1.1.9.jar | grep -c "META-INF/jarjar/"   # 期望 26
 | Esc 退取景 | 未实机验证 | 云端场景只用左键拍与右键退出路径，Esc 的两段处理（掐 `ScreenEvent.Opening` + `InputEvent.Key`）只有代码与日志约定，没有实拍证据。 |
 | G189-08 jarjar 计数 | 未测 | 见上节。 |
 | `publishToMavenLocal` | 未执行 | 见 §8。 |
+| 照片里会不会把取景框拍进去 | **已验** | 断言 7 直接读照片像素：8 条框带 + 中心十字；对照帧同带全白证明判据抓得到框。读数见 §5 G189-07。 |
 | 文案残留 | 已知瑕疵 | `YumoAi.java` 里有一段悬空 javadoc（「由客户端本帧画面拍一张 PNG…」后面直接跟着 `degradedNotice` 的 javadoc）。编译无碍，属文案问题，本轮不动实现故未修。 |
 | `build.gradle` 注释过期 | 已知瑕疵 | `publishing` 段注释写「坐标是固定的（com.yumo233:yumoai:1.0.0）」，实际 `version = mod_version`（本轮 1.1.9）。以代码为准。 |
 
