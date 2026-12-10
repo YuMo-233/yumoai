@@ -369,6 +369,8 @@ shoot_missing_pair() {
     sleep 1
     shot "$panel_shot"
     kv "${tag}.shot_panel" "${SHOT_DIR%/}/${panel_shot}.png"
+    # 拍完再确认一次还活着（崩溃往往发生在失败路径之后的下一帧）。
+    kv "${tag}.client_alive_after_shot" "$(client_alive_probe)"
 
     # —— Esc 关掉面板：HUD 这一层才看得到缺件的提示，等它画稳再探、再拍。 ——
     if close_panel "${tag}"; then
