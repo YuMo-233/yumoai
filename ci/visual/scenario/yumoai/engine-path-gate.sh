@@ -78,7 +78,9 @@ log_text() {
 
 # 优先读快照（场景脚本停客户端之前复制的），没有就退回当段原日志。
 phase_log() {
-    local tag="$1" snap="${VB_OUT_DIR}/client-${tag}-snapshot.log" raw="${VB_OUT_DIR}/client-${tag}.log"
+    local tag="$1"
+    local snap="${VB_OUT_DIR}/client-${tag}-snapshot.log"
+    local raw="${VB_OUT_DIR}/client-${tag}.log"
     if [ -f "$snap" ]; then printf '%s' "$snap"; return 0; fi
     if [ -f "$raw" ]; then printf '%s' "$raw"; return 0; fi
     printf '%s' ""
@@ -267,13 +269,16 @@ else
     eq "E2 没起引擎进程（无启动引擎行）" "${START_N:-0}" "0"
     info "E2 场景记录的启动行计数" "$(scene_kv e2.engine_start_count)"
 
+    # 中文原因有两行：doStart 自己那行带完整原因和「当前解析到 <目录>」，回调用那行只是
+    # 「启动引擎失败：没找到本地模型引擎」。目录名只在完整那行里，所以分开取。
     MISS_LINE="$(printf '%s\n' "$TEXT_C" | grep -aF '没找到本地模型引擎' | tail -1)"
     if [ -n "$MISS_LINE" ]; then
         ok "E2 有中文原因日志" "$MISS_LINE" "含 没找到本地模型引擎"
     else
         bad "E2 有中文原因日志" "（没有）" "含 没找到本地模型引擎"
     fi
-    has "E2 中文原因里带着配置的目录名" "$MISS_LINE" "no-such-dir-xyz"
+    DIR_LINE="$(printf '%s\n' "$TEXT_C" | grep -aF '没找到本地模型引擎' | grep -aF 'no-such-dir-xyz' | tail -1)"
+    has "E2 中文原因里带着配置的目录名" "$DIR_LINE" "no-such-dir-xyz"
     eq "E2 场景等到中文原因" "$(scene_kv e2.missing_log)" "1"
 
     has "E2 /api/health 仍 ok" "$(scene_kv e2.health_after)" '"client":true'
