@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # 判据：引擎与模型路径可配置（gate_script = ci/visual/scenario/yumoai/engine-path-gate.sh）
 #
-# 读 engine-path.sh 留下的证据（每段客户端日志快照 + scene.txt 的 kv），三条硬判据：
+# 读 engine-path.sh 留下的证据（每段客户端日志快照 + scene.txt 的 kv），四段硬判据：
 #   E1a 相对路径 ai-link + modelFile 留空：启动行里是 .../run/ai-link/bin/llama-server.exe，
 #       -m 落在 .../ai-link/models/*.gguf；引擎就绪端口 >1024；本轮回复 N>0；无启动失败/服务端错误；
 #       面板矩形在视口内。
 #   E1b 绝对路径 + modelFile 纯文件名：启动行里是 <run>/ai-home/bin/llama-server.exe（绝对），
 #       -m 是 <run>/ai-home/models/qwen2.5-0.5b-instruct-q4_k_m.gguf（证明纯文件名也拼对）；其余同 E1a。
-#   E2  不存在的目录：日志里一条「启动引擎：」都没有；有中文原因且含配置里那个目录名；
-#       /api/health 仍 ok、/api/state 200、面板还能开、拍完图后客户端还活着、没有崩溃标记。
-#       「未找到引擎」这段中文只进日志（探针不打印文本）：日志判据看完整原因行，
-#       上屏效果交给截图人眼复核。云端 854x480 / guiScale=2 时 HUD 落 micro 形态，
-#       提示行 #ya-hud-hint 按设计不画（chat.css:920），文字落在面板状态行 #ya-status 上。
+#   E2  不存在的目录（缺引擎）：日志里一条「启动引擎：」都没有；中文原因含「没找到本地模型引擎」
+#       且带着配置里那个目录名；/api/health 仍 ok、/api/state 200、面板还能开、拍完图后客户端还活着、
+#       没有崩溃标记。
+#   E3  目录在、models 空（缺模型）：同上，但中文原因必须是「没找到模型文件」——
+#       报成缺引擎就说明路径预检的分支选错了，判红。
+#
+# 关于 HUD：缺件提示（YumoAiUi.hudHint() -> YumoAiRuntime.missingText()）只画在 HUD 那一条，
+# 面板里没有；HUD 在 ChatScreen 开着时又看不见。所以 E2/E3 各拍两张，结构判据取
+# 「面板关掉后 .ya-hud-panel 在视口内 + #ya-hud-hint 宽高都 >0」= 那行真的在画，
+# 文字内容（未找到引擎 / 未找到模型）交给人眼看图。
+# 注意提示行在 micro 形态下按设计 display:none（chat.css:920），本场景必须用非 micro 窗口跑：
+#   窗口 1536x864 + gui_scale=2（GUI 视口 768x432，HUD 落 persistent-full）。
+# 用默认的 854x480 跑，#ya-hud-hint 会是 0x0，这一组判据必红。
 #
 # 退出码：0 = 全绿；1 = 至少一条硬判据挂。`conclusion=success` 不算绿，看这里的 verdict。
 # 软判据（截图非黑比例）只打印，不参与 verdict。
@@ -258,63 +266,123 @@ else
     assert_chat_phase e1b "$TEXT_B"
 fi
 
+# ============================================================ E2 / E3 共用断言
+# 缺件两段（E2 缺引擎、E3 缺模型）同一个形状：不起进程 + 中文原因 + 客户端没死 + HUD 真的画出来了。
+# HUD 那条提示（YumoAiUi.hudHint() -> YumoAiRuntime.missingText()）只在面板关掉后画，
+# 所以结构判据取「面板关掉后 .ya-hud-panel 在视口内、#ya-hud-hint 宽高都 >0」；文字对不对交给人眼看图。
+assert_missing_phase() {
+    local tag="$1" kw="$2" dir_tok="$3"
+    local log text
+    log="$(phase_log "$tag")"
+    if [ ! -f "$log" ]; then
+        bad "${tag}：客户端日志存在" "缺失" "${VB_OUT_DIR}/client-${tag}.log"
+        return 1
+    fi
+    text="$(log_text "$log")"
+    info "${tag}：日志" "$log"
+
+    local start_n
+    start_n="$(printf '%s\n' "$text" | grep -acF '[yumoai-ai] 启动引擎：' || true)"
+    eq "${tag}：没起引擎进程（无启动引擎行）" "${start_n:-0}" "0"
+    info "${tag}：场景记录的启动行计数" "$(scene_kv "${tag}.engine_start_count")"
+
+    # 中文原因有两行：doStart 自己那行带完整原因和「当前解析到 <目录>」，回调用那行只是短版。
+    # 目录名只在完整那行里，所以分开取。
+    local miss_line dir_line
+    miss_line="$(printf '%s\n' "$text" | grep -aF "$kw" | tail -1)"
+    if [ -n "$miss_line" ]; then
+        ok "${tag}：有中文原因日志" "$miss_line" "含 $kw"
+    else
+        bad "${tag}：有中文原因日志" "（没有）" "含 $kw"
+    fi
+    dir_line="$(printf '%s\n' "$text" | grep -aF "$kw" | grep -aF "$dir_tok" | tail -1)"
+    has "${tag}：中文原因里带着配置的目录名" "$dir_line" "$dir_tok"
+    eq "${tag}：场景等到中文原因" "$(scene_kv "${tag}.missing_log")" "1"
+    info "${tag}：中文原因原文（上屏文字看 HUD 那张图）" "$(scene_kv "${tag}.missing_line")"
+
+    has "${tag}：/api/health 仍 ok" "$(scene_kv "${tag}.health_after")" '"client":true'
+    eq "${tag}：/api/state 仍 200" "$(scene_kv "${tag}.state_code")" "200"
+    has "${tag}：面板能打开" "$(scene_kv "${tag}.screen_after")" "ChatScreen"
+    eq "${tag}：拍图前客户端还活着" "$(scene_kv "${tag}.client_alive")" "yes"
+    eq "${tag}：拍图后客户端还活着" "$(scene_kv "${tag}.client_alive_after_shot")" "yes"
+
+    local crash
+    crash="$(printf '%s\n' "$text" | grep -aE 'Minecraft has crashed|crash-reports/crash|OutOfMemoryError|A fatal error has been detected by the Java Runtime Environment' | tail -1)"
+    if [ -n "$crash" ]; then
+        bad "${tag}：无崩溃标记" "$crash" "没有崩溃/致命错误行"
+    else
+        ok "${tag}：无崩溃标记" "（无）" "没有崩溃/致命错误行"
+    fi
+
+    local panel_line
+    panel_line="$(scene_kv "${tag}.panel_rect")"
+    if [ -n "$panel_line" ]; then
+        ok "${tag}：面板打开后有矩形" "present" "state=present"
+    else
+        bad "${tag}：面板打开后有矩形" "无 rect 行" "state=present"
+    fi
+    num "${tag}：面板宽 w" "$(field "$panel_line" w)" 0
+    num "${tag}：面板高 h" "$(field "$panel_line" h)" 0
+    eq "${tag}：面板在视口内" "$(field "$panel_line" insideViewport)" "true"
+    info "${tag}：面板状态行矩形（面板自己的提示落点，不等于 HUD 提示）" "$(scene_kv "${tag}.panel_status_rect")"
+
+    # ---- 关掉面板之后：HUD 这一层才是玩家平时看到的，缺件提示也只画在这里 ----
+    eq "${tag}：Esc 关掉了面板" "$(scene_kv "${tag}.panel_closed")" "1"
+    eq "${tag}：关面板后 HUD 拍图前客户端还活着" "$(scene_kv "${tag}.client_alive_hud")" "yes"
+    eq "${tag}：关面板后 HUD 拍图后客户端还活着" "$(scene_kv "${tag}.client_alive_after_hud_shot")" "yes"
+    info "${tag}：关面板后的视口（提示行在 micro 形态下按设计不画）" "$(scene_kv "${tag}.probe_header_closed")"
+
+    local hud hint
+    hud="$(scene_kv "${tag}.hud_rect_closed")"
+    hint="$(scene_kv "${tag}.hud_hint_closed")"
+    if [ -n "$hud" ]; then
+        ok "${tag}：面板关掉后 HUD 面板有矩形" "present" "state=present"
+    else
+        bad "${tag}：面板关掉后 HUD 面板有矩形" "无 .ya-hud-panel 行" "state=present"
+    fi
+    num "${tag}：面板关掉后 HUD 面板宽" "$(field "$hud" w)" 0
+    num "${tag}：面板关掉后 HUD 面板高" "$(field "$hud" h)" 0
+    eq "${tag}：面板关掉后 HUD 面板在视口内" "$(field "$hud" insideViewport)" "true"
+    if [ -n "$hint" ]; then
+        ok "${tag}：面板关掉后 HUD 提示行有矩形" "present" "state=present"
+    else
+        bad "${tag}：面板关掉后 HUD 提示行有矩形" "无 #ya-hud-hint 行" "state=present"
+    fi
+    num "${tag}：HUD 提示行宽（真的在画）" "$(field "$hint" w)" 0
+    num "${tag}：HUD 提示行高（真的在画）" "$(field "$hint" h)" 0
+    info "${tag}：HUD 提示行矩形" "$hint"
+    return 0
+}
+
 # ============================================================ E2
 say ""
-say "---- E2：engine.dir 指到不存在的目录（no-such-dir-xyz）----"
-LOG_C="$(phase_log e2)"
-if [ ! -f "$LOG_C" ]; then
-    bad "E2 客户端日志存在" "缺失" "${VB_OUT_DIR}/client-e2.log"
+say "---- E2：engine.dir 指到不存在的目录（no-such-dir-xyz，缺引擎）----"
+assert_missing_phase e2 "没找到本地模型引擎" "no-such-dir-xyz"
+if [ -n "$(grep -aF '没找到模型文件' "$(phase_log e2)" 2>/dev/null | head -1)" ]; then
+    bad "E2：报的是缺引擎不是缺模型" "日志里出现 没找到模型文件" "不该出现缺模型的文案"
 else
-    TEXT_C="$(log_text "$LOG_C")"
-    info "E2 日志" "$LOG_C"
-    START_N="$(printf '%s\n' "$TEXT_C" | grep -acF '[yumoai-ai] 启动引擎：' || true)"
-    eq "E2 没起引擎进程（无启动引擎行）" "${START_N:-0}" "0"
-    info "E2 场景记录的启动行计数" "$(scene_kv e2.engine_start_count)"
+    ok "E2：报的是缺引擎不是缺模型" "（没有缺模型文案）" "不该出现 没找到模型文件"
+fi
 
-    # 中文原因有两行：doStart 自己那行带完整原因和「当前解析到 <目录>」，回调用那行只是
-    # 「启动引擎失败：没找到本地模型引擎」。目录名只在完整那行里，所以分开取。
-    MISS_LINE="$(printf '%s\n' "$TEXT_C" | grep -aF '没找到本地模型引擎' | tail -1)"
-    if [ -n "$MISS_LINE" ]; then
-        ok "E2 有中文原因日志" "$MISS_LINE" "含 没找到本地模型引擎"
-    else
-        bad "E2 有中文原因日志" "（没有）" "含 没找到本地模型引擎"
-    fi
-    DIR_LINE="$(printf '%s\n' "$TEXT_C" | grep -aF '没找到本地模型引擎' | grep -aF 'no-such-dir-xyz' | tail -1)"
-    has "E2 中文原因里带着配置的目录名" "$DIR_LINE" "no-such-dir-xyz"
-    eq "E2 场景等到中文原因" "$(scene_kv e2.missing_log)" "1"
-
-    has "E2 /api/health 仍 ok" "$(scene_kv e2.health_after)" '"client":true'
-    eq "E2 /api/state 仍 200" "$(scene_kv e2.state_code)" "200"
-    has "E2 面板能打开" "$(scene_kv e2.screen_after)" "ChatScreen"
-    eq "E2 拍图前客户端还活着" "$(scene_kv e2.client_alive)" "yes"
-    eq "E2 拍图后客户端还活着" "$(scene_kv e2.client_alive_after_shot)" "yes"
-
-    CRASH="$(printf '%s\n' "$TEXT_C" | grep -aE 'Minecraft has crashed|crash-reports/crash|OutOfMemoryError|A fatal error has been detected by the Java Runtime Environment' | tail -1)"
-    if [ -n "$CRASH" ]; then
-        bad "E2 无崩溃标记" "$CRASH" "没有崩溃/致命错误行"
-    else
-        ok "E2 无崩溃标记" "（无）" "没有崩溃/致命错误行"
-    fi
-
-    BLOCK_C="$(probe_block "$TEXT_C")"
-    PANEL_C="$(rect_line "$BLOCK_C" ".ya-panel")"
-    if [ -n "$PANEL_C" ]; then
-        ok "E2 面板打开后有矩形" "present" "state=present"
-    else
-        bad "E2 面板打开后有矩形" "无 rect 行" "state=present"
-    fi
-    eq "E2 面板在视口内" "$(field "$PANEL_C" insideViewport)" "true"
-    info "E2 HUD 面板矩形（chat-hud.html 页面在）" "$(scene_kv e2.hud_rect)"
-    info "E2 HUD 提示行矩形（微形态按设计不画，0x0 属正常）" "$(scene_kv e2.hud_hint_rect)"
-    info "E2 面板状态行矩形（这个尺寸下「未找到引擎」的落点）" "$(scene_kv e2.panel_status_rect)"
-    info "E2 中文原因（截图人眼复核这段文字是否上屏）" "$(scene_kv e2.missing_line)"
+# ============================================================ E3
+say ""
+say "---- E3：engine.dir 指到 nomodel（bin 在、models 空）----"
+assert_missing_phase e3 "没找到模型文件" "nomodel"
+eq "E3：引擎就绪行计数为 0（没走到起进程）" "$(scene_kv e3.ready_count)" "0"
+info "E3：场景记录的 .gguf 数量" "$(scene_kv e3.nomodel_gguf_count)"
+if [ -n "$(grep -aF '没找到本地模型引擎' "$(phase_log e3)" 2>/dev/null | head -1)" ]; then
+    bad "E3：报的是缺模型不是缺引擎" "日志里出现 没找到本地模型引擎" "不该出现缺引擎的文案"
+else
+    ok "E3：报的是缺模型不是缺引擎" "（没有缺引擎文案）" "不该出现 没找到本地模型引擎"
 fi
 
 # ============================================================ 软判据：截图
 say ""
 say "---- 软判据：截图非黑比例（不参与 verdict）----"
 say "    E1a/E1b 的非空回复除了日志，还会在面板里显示成正文；截图为人工复核留证。"
-for name in engine-path-link engine-path-abs engine-path-missing; do
+for name in engine-path-link engine-path-abs \
+    engine-path-missing engine-path-missing-hud \
+    engine-path-nomodel engine-path-nomodel-hud; do
     line=""
     if [ -f "$STATS_TXT" ]; then
         line="$(awk -v n="== ${name}.png" '$0==n{getline; print; exit}' "$STATS_TXT")"
@@ -334,7 +402,7 @@ fi
 if [ "$VERDICT" -ne 0 ]; then
     say ""
     say "---- 判红时附日志尾（各段最后 30 行）----"
-    for tag in e1a e1b e2; do
+    for tag in e1a e1b e2 e3; do
         l="$(phase_log "$tag")"
         [ -f "$l" ] || continue
         say "[$tag] $l"

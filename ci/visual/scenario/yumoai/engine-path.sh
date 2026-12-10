@@ -8,11 +8,17 @@
 #   E1b 绝对路径 + modelFile 写纯文件名：engine.dir = <run>/ai-home，
 #       modelFile = "qwen2.5-0.5b-instruct-q4_k_m.gguf"，其余同 E1a；
 #   E2  engine.dir 指到不存在的目录：/yumoai on 必须报中文原因、不许起进程、客户端不许崩
-#       （面板还能开、/api/health 还在、截图留给人眼复核 HUD 上的「未找到引擎」）。
+#       （面板还能开、/api/health 还在）；关掉面板再拍一张，HUD 上的「未找到引擎」才真的画出来；
+#   E3  引擎在、模型缺（dir = "nomodel"：bin 有、models 空）：同上，中文原因必须是「未找到模型」。
 #
-# 为什么三段挤一个场景、不拆三个：引擎与模型只下一次（23 MB 引擎 + 491 MB 模型），
-# Xvfb 只起一次；三段「stop → 改 config → start」的自管重启就是 hardware.sh 已验证的写法。
+# 为什么四段挤一个场景、不拆四个：引擎与模型只下一次（23 MB 引擎 + 491 MB 模型），
+# Xvfb 只起一次；四段「stop → 改 config → start」的自管重启就是 hardware.sh 已验证的写法。
 # 拆开每条都要重新 build + 起客户端 + 重新下载，更贵也更脆。
+#
+# 关于 HUD：缺引擎/缺模型的提示只画在 HUD 那一条（YumoAiUi.hudHint() -> YumoAiRuntime.missingText()），
+# 面板里没有；而且 HUD 在 ChatScreen 开着时看不见。所以 E2/E3 各拍两张：面板开着的 + Esc 关掉面板后的。
+# 提示行 #ya-hud-hint 在 micro 形态下按设计 display:none（chat.css），本场景要在非 micro 窗口跑
+# （dispatch 时给 window_width=1536 window_height=864 gui_scale=2），判据才拿得到它的尺寸。
 #
 # 判据全在 engine-path-gate.sh 里读日志 / 读 scene.txt 的 kv；本脚本只负责把状态做出来、
 # 把证据留下来（每段停客户端前把当段日志快照一份，避免收尾杀进程的行混进判据）。
@@ -56,6 +62,8 @@ ENGINE_HOME="${VB_RUN_DIR}/ai-home"
 ENGINE_BIN="${ENGINE_HOME}/bin"
 ENGINE_MODELS="${ENGINE_HOME}/models"
 ENGINE_LINK="${VB_RUN_DIR}/ai-link"
+# E3 用：有引擎、没模型的目录（bin/ 复制过来，models/ 空着）。
+NOMODEL_HOME="${VB_RUN_DIR}/nomodel"
 # 下载目录留在 run/ 下不进 artifact（VB_OUT_DIR 整个会被上传）。
 DL_DIR="${VB_RUN_DIR}/engine-dl"
 
@@ -288,15 +296,21 @@ send_and_wait_reply() {
     return 1
 }
 
-# 跑一次 uirects 探针，等面板矩形行落地。
+# 跑一次 uirects 探针，等这次探针的矩形行落地。
+# 按「uirects window=」头部的条数增量判断：一个场景里会探好几次（面板开着的、关掉面板的），
+# 只认旧行会把上一次的当成本次的。
 run_uirects() {
-    local tag="$1" resp seen i
+    local tag="$1" resp seen i before now
+    before=$(grep -acF '[yumoai-ai] uirects window=' "$LOG" 2>/dev/null)
+    before=${before:-0}
     resp=$(vb_cmd '/yumoai uirects')
     echo "> /yumoai uirects => $resp"
     kv "${tag}.uirects_cmd" "$resp"
     seen=0
     for ((i = 1; i <= 50; i++)); do
-        if grep -aqF 'uirects rect doc=yumoai/ai/chat-screen.html sel=.ya-panel ' "$LOG"; then
+        now=$(grep -acF '[yumoai-ai] uirects window=' "$LOG" 2>/dev/null)
+        now=${now:-0}
+        if [ "$now" -gt "$before" ] && grep -aqF 'uirects rect doc=' "$LOG"; then
             seen=1
             break
         fi
@@ -307,6 +321,91 @@ run_uirects() {
     kv "${tag}.probe_header" "$(cat "${VB_OUT_DIR}/.hdr")"
     [ "$seen" -eq 1 ]
 }
+
+# 取日志里最后一条「页面 + 选择器」的 rect 行。选择器前带空格，避免复合选择器行
+# （sel=.ya-panel .ya-panel-head）串到 sel=.ya-panel 上。
+rect_kv() {
+    local tag="$1" key="$2" doc="$3" sel="$4"
+    kv "${tag}.${key}" "$(grep -aF "doc=${doc} sel=${sel} " "$LOG" 2>/dev/null | tail -1)"
+}
+
+# 关掉面板：发 Esc，等 ChatScreen 从 /api/screen/state 消失（HUD 才是玩家平时看到的那层）。
+close_panel() {
+    local tag="$1" resp st ok i
+    resp=$(vb_post /api/input/key '{"key":"ESC"}')
+    echo "> /api/input/key ESC => $resp"
+    kv "${tag}.panel_closed_cmd" "$resp"
+    ok=0
+    st=""
+    for ((i = 1; i <= 40; i++)); do
+        st=$(vb_get /api/screen/state)
+        case "$st" in
+            *ChatScreen*) sleep 0.5 ;;
+            *) ok=1; break ;;
+        esac
+    done
+    kv "${tag}.panel_closed" "$ok"
+    kv "${tag}.screen_closed" "$st"
+    if [ "$ok" -ne 1 ]; then
+        echo "> /api/screen/state（Esc 没关掉面板）=> $st"
+    fi
+    [ "$ok" -eq 1 ]
+}
+
+# 面板开着的画面 + 面板关掉的 HUD 画面：各探一次矩形、各拍一张。
+# $1=tag $2=面板那张图名 $3=HUD 那张图名 $4=缺什么（engine / model，只用来拼文案）
+shoot_missing_pair() {
+    local tag="$1" panel_shot="$2" hud_shot="$3" what="$4"
+    # —— 面板开着：探针 + 矩形 + 拍图（证明客户端还能开面板、UI 没死）。 ——
+    run_uirects "${tag}" || say "【注意】${tag} 面板开着时没等到 uirects 的矩形行"
+    rect_kv "${tag}" panel_rect "yumoai/ai/chat-screen.html" ".ya-panel"
+    rect_kv "${tag}" panel_status_rect "yumoai/ai/chat-screen.html" "#ya-status"
+    rect_kv "${tag}" hud_rect_open "yumoai/ai/chat-hud.html" ".ya-hud-panel"
+    rect_kv "${tag}" hud_hint_open "yumoai/ai/chat-hud.html" "#ya-hud-hint"
+    kv "${tag}.screen_after" "$(vb_get /api/screen/state)"
+    kv "${tag}.health_after" "$(vb_get /api/health)"
+    kv "${tag}.state_code" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${VB_BASE}/api/state")"
+    kv "${tag}.client_alive" "$(client_alive_probe)"
+    sleep 1
+    shot "$panel_shot"
+    kv "${tag}.shot_panel" "${SHOT_DIR%/}/${panel_shot}.png"
+
+    # —— Esc 关掉面板：HUD 这一层才看得到缺件的提示，等它画稳再探、再拍。 ——
+    if close_panel "${tag}"; then
+        sleep 3
+        run_uirects "${tag}.hud" || say "【注意】${tag} 关面板后没等到 uirects 的矩形行"
+        rect_kv "${tag}" hud_rect_closed "yumoai/ai/chat-hud.html" ".ya-hud-panel"
+        rect_kv "${tag}" hud_hint_closed "yumoai/ai/chat-hud.html" "#ya-hud-hint"
+        kv "${tag}.probe_header_closed" "$(grep -a 'uirects window=' "$LOG" 2>/dev/null | tail -1)"
+        kv "${tag}.screen_closed" "$(vb_get /api/screen/state)"
+        kv "${tag}.client_alive_hud" "$(client_alive_probe)"
+        shot "$hud_shot"
+        kv "${tag}.shot_hud" "${SHOT_DIR%/}/${hud_shot}.png"
+        kv "${tag}.client_alive_after_hud_shot" "$(client_alive_probe)"
+    else
+        kv "${tag}.hud_rect_closed" ""
+        kv "${tag}.hud_hint_closed" ""
+        kv "${tag}.client_alive_after_hud_shot" ""
+        say "【失败】${tag}（缺 ${what}）关不掉面板，HUD 那张图没拍"
+    fi
+}
+
+# E3 的目录：复制引擎（bin/），models/ 留空。
+prepare_nomodel_home() {
+    rm -rf "$NOMODEL_HOME"
+    mkdir -p "$NOMODEL_HOME" || return 1
+    if ! cp -a "$ENGINE_BIN" "$NOMODEL_HOME/bin"; then
+        say "【失败】复制引擎到 ${NOMODEL_HOME}/bin 失败"
+        return 1
+    fi
+    mkdir -p "$NOMODEL_HOME/models" || return 1
+    kv e3.nomodel_bin "${NOMODEL_HOME}/bin/llama-server.exe"
+    kv e3.nomodel_bin_exists "$(test -f "${NOMODEL_HOME}/bin/llama-server.exe" && echo yes || echo no)"
+    kv e3.nomodel_gguf_count "$(find "$NOMODEL_HOME/models" -maxdepth 1 -name '*.gguf' | wc -l | tr -d ' ')"
+    kv e3.nomodel_link_like "$(test -L "$NOMODEL_HOME" && echo yes || echo no)"
+    say "E3 目录：${NOMODEL_HOME}（bin 有、models 里 .gguf 数量=$(find "$NOMODEL_HOME/models" -maxdepth 1 -name '*.gguf' | wc -l | tr -d ' ')）"
+}
+
 
 # 等模组自己报「引擎就绪，端口 N」。
 wait_engine_ready() {
@@ -571,25 +670,57 @@ if ! open_panel e2; then
     exit 1
 fi
 mark e2_panel_open
-# 面板开着再探一次：HUD 与面板的矩形都进日志（HUD 那行证明 hud 页面在）。
-# 注意 HUD 页面路径是 chat-hud.html（不是 hud.html）；提示行 #ya-hud-hint 在微形态下按设计不画，
-# 面板状态行 #ya-status 才是「未找到引擎」在这种小视口下的落点，三个矩形都记下来给人眼复核。
-run_uirects e2 || say "【注意】E2 没等到 uirects 的矩形行"
-kv e2.hud_rect "$(grep -aF 'doc=yumoai/ai/chat-hud.html sel=.ya-hud-panel ' "$LOG" 2>/dev/null | tail -1)"
-kv e2.hud_hint_rect "$(grep -aF 'doc=yumoai/ai/chat-hud.html sel=#ya-hud-hint ' "$LOG" 2>/dev/null | tail -1)"
-kv e2.panel_status_rect "$(grep -aF 'doc=yumoai/ai/chat-screen.html sel=#ya-status ' "$LOG" 2>/dev/null | tail -1)"
-kv e2.screen_after "$(vb_get /api/screen/state)"
-kv e2.health_after "$(vb_get /api/health)"
-kv e2.state_code "$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "${VB_BASE}/api/state")"
-kv e2.client_alive "$(client_alive_probe)"
-sleep 1
-shot "engine-path-missing"
-kv shot_missing "${SHOT_DIR%/}/engine-path-missing.png"
-# 拍完再确认一次还活着（崩溃往往发生在失败路径之后的下一帧）。
-kv e2.client_alive_after_shot "$(client_alive_probe)"
-kv e2.screen_after_shot "$(vb_get /api/screen/state)"
+# 面板开着拍一张（证明客户端还能开面板、界面没死），再 Esc 关掉拍 HUD 那张：
+# 缺引擎的提示只画在 HUD 那一条（YumoAiUi.hudHint()），面板里没有；HUD 在 ChatScreen 开着时又看不见。
+# 两张图分工不同，判据只看矩形与日志，文字对不对交给人眼。
+shoot_missing_pair e2 "engine-path-missing" "engine-path-missing-hud" engine
 mark e2_done
 snapshot_log e2
+stop_client
+
+# =============================================================================
+# 段 4：E3 —— 引擎在、模型缺
+# =============================================================================
+echo ""
+echo "== 段 4 / E3：engine.dir = \"nomodel\"（bin 有、models 空）=="
+prepare_nomodel_home || { kv scene fail_copy_nomodel; exit 1; }
+set_engine_cfg "nomodel" "" || exit 1
+begin_phase e3
+if ! start_client; then kv scene fail_start_e3; exit 1; fi
+if ! create_world "visual-engine-path-d" e3; then kv scene fail_world_e3; exit 1; fi
+
+on_resp=$(vb_cmd '/yumoai on')
+echo "> /yumoai on => $on_resp"
+kv e3.cmd_on "$on_resp"
+mark e3_cmd_on
+
+# 同样的失败是预期行为：等「没找到模型文件」；要是引擎反而起来了（走了别的分支）也立刻退出等待。
+miss_seen=0
+for ((i = 1; i <= 60; i++)); do
+    if grep -aqF '没找到模型文件' "$LOG"; then miss_seen=1; break; fi
+    if grep -aqF '引擎就绪，端口' "$LOG"; then break; fi
+    sleep 1
+done
+kv e3.missing_log "$miss_seen"
+kv e3.engine_start_count "$(grep -acF '[yumoai-ai] 启动引擎：' "$LOG" 2>/dev/null || true)"
+kv e3.ready_count "$(grep -acF '[yumoai-ai] 引擎就绪，端口' "$LOG" 2>/dev/null || true)"
+kv e3.missing_line "$(grep -aF '没找到模型文件' "$LOG" 2>/dev/null | tail -1)"
+kv e3.engine_missing_line "$(grep -aF '没找到本地模型引擎' "$LOG" 2>/dev/null | tail -1)"
+kv e3.fail_line "$(grep -aF '[yumoai-ai] 启动引擎失败' "$LOG" 2>/dev/null | tail -1)"
+kv e3.configured_dir "$(engine_cfg_value dir)"
+mark e3_missing_seen
+say "缺模型的中文原因：$(grep -aF '没找到模型文件' "$LOG" | tail -1)"
+
+if ! open_panel e3; then
+    kv scene fail_panel_e3
+    shot "engine-path-nomodel-v-failed"
+    snapshot_log e3
+    exit 1
+fi
+mark e3_panel_open
+shoot_missing_pair e3 "engine-path-nomodel" "engine-path-nomodel-hud" model
+mark e3_done
+snapshot_log e3
 stop_client
 
 kv scene ok
