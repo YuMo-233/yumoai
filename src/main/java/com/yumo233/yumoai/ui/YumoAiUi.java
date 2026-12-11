@@ -16,6 +16,7 @@ import com.sighs.apricityui.loader.ClientLoader;
 import com.sighs.apricityui.render.FrameTimingHud;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.api.AuiPaths;
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
@@ -60,11 +61,11 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 public final class YumoAiUi {
 
     /** HUD 页面逻辑路径（相对于 {@code <gameDir>/apricity/}）。 */
-    public static final String HUD_PATH = "yumoai/ai/chat-hud.html";
+    public static final String HUD_PATH = AuiPaths.HUD_PATH;
     /** 聊天面板页面逻辑路径。 */
-    public static final String SCREEN_PATH = "yumoai/ai/chat-screen.html";
+    public static final String SCREEN_PATH = AuiPaths.SCREEN_PATH;
     /** 设置页页面逻辑路径。 */
-    public static final String CONFIG_PATH = "yumoai/ai/config.html";
+    public static final String CONFIG_PATH = AuiPaths.CONFIG_PATH;
 
     /**
      * HUD 贴下边时离视口底最少留多少 GUI px：快捷栏 22 高 + 4 留白。
