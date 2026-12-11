@@ -163,8 +163,8 @@ $ Select-String -Path src/main/java/com/yumo233/yumoai/core/*.java -Pattern 'yum
 
 ### 4. 云端构建与测试
 
-run [48690760185](https://github.com/YuMo-233/yumoai/actions/runs/48690760185)（head `c8f4658`），
-`conclusion=success`。日志原文：
+run [48692327625](https://github.com/YuMo-233/yumoai/actions/runs/48692327625)（head `590526a`，
+包含本 PR 全部代码与测试改动），`conclusion=success`。日志原文：
 
 ```
 Unit tests   BUILD SUCCESSFUL in 1m 23s
@@ -172,11 +172,49 @@ Datagen      BUILD SUCCESSFUL in 14s
 Build jar    BUILD SUCCESSFUL in 3s
 ```
 
-测试：**346 条通过、4 条跳过、0 条失败**。
+测试：**350 条通过、4 条跳过、0 条失败**。
 
 - 跳过的是 `ManualNodeE2ETest` 的 N8–N11（要 `YUMOAI_E2E_MODEL`，PR 不跑 e2e job，属既定行为）。
-- 用例总数据源码静态核对：`src/test` 下 `@Test` 注解共 350 条 = 346 通过 + 4 跳过，对得上。
+- 用例总数据源码静态核对：`src/test` 下 `@Test` 注解共 354 条 = 350 通过 + 4 跳过，对得上。
 - `gradle test` 不打印汇总行，上述数字按日志里每条用例的 `PASSED` / `SKIPPED` 原文行统计。
+- 本报告与 PR 描述本身的后续提交只动文档，不进构建产物。
+
+### 5. 收口验收（逐条命令与输出）
+
+| 验收项 | 命令 | 实得 |
+|---|---|---|
+| `core` 不再依赖 `client` | `grep -rn "com.yumo233.yumoai.client" src/main/java/com/yumo233/yumoai/core/` | **输出为空** |
+| `core` 不许新增对 `net` 的依赖 | `grep -rn "com.yumo233.yumoai.net" src/main/java/com/yumo233/yumoai/core/` | **输出为空** |
+| 门面签名不动 | 改前/改后各 33 条 `public static`，`Compare-Object` | **删除 0、新增 0** |
+| 7 个契约类型不动 | `git diff --stat origin/main..HEAD -- <7 个文件>` | **空** |
+| `.github/` 与 `gradle.properties` 不动 | `git diff --stat origin/main..HEAD -- .github gradle.properties` | **空** |
+| `plan` / `tool` 包不动 | `git diff --stat origin/main..HEAD -- .../plan .../tool` | **空** |
+| 云端绿跑 | `.github/workflows/build.yml` | run **48692327625**，`conclusion=success` |
+
+两条 `grep` 都是空的，说明断法是「把类型下沉」，而不是「用 `core -> net` 换掉 `core -> client`」。
+
+### 6. 存储拆分的单测
+
+`src/test/java/com/yumo233/yumoai/core/NodeTableTest.java`（新增 4 条，run 48692327625 里四条全 PASSED）
+钉住下沉后不能走样的语义：
+
+- `replace` 后 `entries` 与传入内容逐条相同，且时间戳被打上（`>= 调用前`、`<= 现在`）；
+- `entries()` 两次返回**同一个 List 实例**（存储侧不许每次读都复制）；
+- `replace(null)` 落成空表，不留上一批的尾巴；
+- `clear()` 后 `isEmpty()` 为真、时间戳归零（与原 `ClientNodeTable` 逐字一致）。
+
+
+## 为什么没造 `core.NodeCandidates` 端口
+
+曾有一份「段 1 只下沉 `NodeStatus`、段 2 给 core 造端口接口 + client 适配器」的两段式方案。
+本轮按**下沉**落地，不造端口，理由是主管随后拍板作废了两段式，且下沉天然满足端口方案想要的验收：
+
+- `core` 对 `client`、对 `net` 的两条 `grep` 都是空的 —— 没有为了断 `core -> client` 而引入 `core -> net`；
+- 端口方案要新增 `core.NodeCandidate` 再造一层适配器，而 `NodeSelector` 本来就是纯函数、零 Minecraft，
+  直接放到底层比隔一层接口更短；
+- 少一层接口就少一处「注册了没」「注册成谁」的运行时不确定性。
+
+如果以后 `NodeSelector` 真的需要绑客户端能力（比如探测要走客户端网络栈），那时再造端口才有意义。
 
 ## 没动的依赖，以及为什么
 
@@ -192,4 +230,5 @@ Build jar    BUILD SUCCESSFUL in 3s
 
 1. `client.NodeSelector` 兼容壳（6 行，`@Deprecated`）：等门面允许改动时删除。
 2. `NodeStatus.entryUsable(NodeEntry)` 全仓无调用（死代码）。本轮是「只做结构」，没有删，留待单独清理。
-3. `build.yml` 第 33 行注释写「56 条 JUnit 5 单测」，实际已是 350 条，注释过期。本轮未改（不在任务范围）。
+3. `build.yml` 第 33 行注释写「56 条 JUnit 5 单测」，实际已是 354 条，注释过期。本轮未改（`.github/` 属禁改范围）。
+
