@@ -1,6 +1,6 @@
 package com.yumo233.yumoai.server;
 
-import com.yumo233.yumoai.net.NodeEntry;
+import com.yumo233.yumoai.core.NodeEntry;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;

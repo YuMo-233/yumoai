@@ -1,10 +1,12 @@
 package com.yumo233.yumoai.client;
 
 import com.yumo233.yumoai.core.ModelIdentity;
+import com.yumo233.yumoai.core.NodeEntry;
 import com.yumo233.yumoai.core.NodeKey;
+import com.yumo233.yumoai.core.NodeStatus;
+import com.yumo233.yumoai.core.NodeTable;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.net.NodeAnnouncePayload;
-import com.yumo233.yumoai.net.NodeEntry;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;
@@ -16,15 +18,18 @@ import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 /**
  * 客户端侧的节点表缓存 + 上报。
  *
- * <p>服务端每次广播 {@code NodeTablePayload} 就往这里塞一份；{@link NodeSelector} 从这里取表。
+ * <p>服务端每次广播 {@code NodeTablePayload} 就往这里塞一份；{@link com.yumo233.yumoai.core.NodeSelector} 从
+ * {@link NodeTable} 里取表。
  * 上下线、能力变化、收到 {@code NodeQueryPayload} 时都走 {@link #announceNow()} 上报一次。
  */
 public final class ClientNodeTable {
 
     private static final ClientNodeTable INSTANCE = new ClientNodeTable();
 
-    private volatile List<NodeEntry> entries = List.of();
-    private volatile long lastUpdateMillis;
+    /** 表本体在 core（选点要读它），这里只负责上报与自身条目。 */
+    private static NodeTable table() {
+        return NodeTable.get();
+    }
 
     private ClientNodeTable() {
     }
@@ -34,25 +39,23 @@ public final class ClientNodeTable {
     }
 
     public List<NodeEntry> entries() {
-        return entries;
+        return table().entries();
     }
 
     public boolean isEmpty() {
-        return entries.isEmpty();
+        return table().isEmpty();
     }
 
     public long lastUpdateMillis() {
-        return lastUpdateMillis;
+        return table().lastUpdateMillis();
     }
 
     public void replace(List<NodeEntry> next) {
-        entries = next == null ? List.of() : List.copyOf(next);
-        lastUpdateMillis = System.currentTimeMillis();
+        table().replace(next);
     }
 
     public void clear() {
-        entries = List.of();
-        lastUpdateMillis = 0L;
+        table().clear();
     }
 
     /**
@@ -109,7 +112,7 @@ public final class ClientNodeTable {
             return null;
         }
         UUID id = mc.player.getUUID();
-        for (NodeEntry entry : entries) {
+        for (NodeEntry entry : table().entries()) {
             if (id.equals(entry.playerId())) {
                 return entry;
             }

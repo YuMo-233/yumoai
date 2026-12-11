@@ -40,9 +40,6 @@ import com.yumo233.yumoai.ChatHandle;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.PhotoAim;
 import com.yumo233.yumoai.YumoAiMod;
-import com.yumo233.yumoai.client.ClientNodeTable;
-import com.yumo233.yumoai.client.NodeSelector;
-import com.yumo233.yumoai.client.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.tool.AiTool;
@@ -215,13 +212,13 @@ public final class YumoAiClient {
     public static NodeStatus resolveNode() {
         return NodeSelector.get().pick(YumoAiRuntime.state() == YumoAiRuntime.State.READY,
                 YumoAiRuntime.port(), YumoAiRuntime.nodeKey(), YumoAiRuntime.modelIdentity(),
-                selfId(), ClientNodeTable.get().entries(), manualNodes());
+                selfId(), NodeTable.get().entries(), manualNodes());
     }
 
     /** 直接跳过本机引擎，去借别人的（本机引擎没开或已被关掉时用）。 */
     private static NodeStatus resolveBorrow() {
         return NodeSelector.get().pick(false, YumoAiRuntime.port(), YumoAiRuntime.nodeKey(),
-                YumoAiRuntime.modelIdentity(), selfId(), ClientNodeTable.get().entries(), manualNodes());
+                YumoAiRuntime.modelIdentity(), selfId(), NodeTable.get().entries(), manualNodes());
     }
 
 
