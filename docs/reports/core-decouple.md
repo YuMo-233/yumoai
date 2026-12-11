@@ -1,6 +1,6 @@
 # 拆掉 `core -> client` 反向依赖
 
-> 仓库：`YuMo-233/yumoai` ／ 分支 `YuMo-233/core-decouple` ／ PR 链接见 PR 本身
+> 仓库：`YuMo-233/yumoai` ／ 分支 `YuMo-233/core-decouple` ／ PR [#38](https://github.com/YuMo-233/yumoai/pull/38)
 > 基线：`origin/main` `4e904ec`
 > 取证：GitHub Actions `Build` run [48690760185](https://github.com/YuMo-233/yumoai/actions/runs/48690760185)，无本机 JVM
 
