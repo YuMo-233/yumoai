@@ -1,7 +1,5 @@
-package com.yumo233.yumoai.client;
+package com.yumo233.yumoai.core;
 
-import com.yumo233.yumoai.core.ModelIdentity;
-import com.yumo233.yumoai.net.NodeEntry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;

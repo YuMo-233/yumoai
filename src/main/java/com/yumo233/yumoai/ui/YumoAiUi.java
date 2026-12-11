@@ -26,8 +26,8 @@ import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.PhotoStore;
 import com.yumo233.yumoai.plan.AiPlan;
-import com.yumo233.yumoai.client.NodeSelector;
-import com.yumo233.yumoai.client.NodeStatus;
+import com.yumo233.yumoai.core.NodeSelector;
+import com.yumo233.yumoai.core.NodeStatus;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.tool.ToolObserver;
 
@@ -308,7 +308,7 @@ public final class YumoAiUi {
         resetChatState();
         YumoAiSession.clear();
         com.yumo233.yumoai.client.ClientNodeTable.get().clear();
-        com.yumo233.yumoai.client.NodeSelector.get().clearCurrent();
+        com.yumo233.yumoai.core.NodeSelector.get().clearCurrent();
         chatScreen = null;
         boundChatDoc = null;
     }

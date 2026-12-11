@@ -8,8 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
-import com.yumo233.yumoai.client.NodeSelector;
-import com.yumo233.yumoai.client.NodeStatus;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;

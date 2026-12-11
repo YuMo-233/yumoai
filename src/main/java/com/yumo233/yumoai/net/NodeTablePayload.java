@@ -1,5 +1,6 @@
 package com.yumo233.yumoai.net;
 
+import com.yumo233.yumoai.core.NodeEntry;
 import java.util.List;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;

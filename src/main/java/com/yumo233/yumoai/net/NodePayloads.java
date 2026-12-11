@@ -1,5 +1,6 @@
 package com.yumo233.yumoai.net;
 
+import com.yumo233.yumoai.core.NodeEntry;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

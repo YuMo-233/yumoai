@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.net;
+package com.yumo233.yumoai.core;
 
 import java.util.Locale;
 import java.util.UUID;
@@ -28,7 +28,7 @@ public record NodeEntry(UUID playerId, String playerName, String host, int port,
     }
 
     public boolean modelIdValid() {
-        return !modelId.isBlank() && !modelId.equals(com.yumo233.yumoai.core.ModelIdentity.UNKNOWN);
+        return !modelId.isBlank() && !modelId.equals(ModelIdentity.UNKNOWN);
     }
 
     /** 这个节点能拿来连的 base url。 */
