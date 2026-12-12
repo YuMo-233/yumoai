@@ -921,6 +921,15 @@ body.form-persistent-micro #ya-hud-hint {
     display: none;
 }
 
+/* 空态：micro 形态下日志区一条可显示的行都没有时，提示行又被上面那条规则收起来了，
+   面板里一个子元素都不剩——只剩 --ya-surface 底色 + 2px 边框 + 内阴影，整块 176×22 纯黑。
+   这里按「空态整块隐藏」把面板收掉，不塞占位文字（22 高减边框与内边距只剩 12px，塞不下）。
+   类由 Java 侧 renderHud 按 hudLines 是否为空切（YumoAiUi#hudEmpty），有行时立刻摘掉；
+   只限 micro：其余形态还有提示行 / 多行历史，照常显示。 */
+body.hud-empty.form-persistent-micro .ya-hud-panel {
+    display: none;
+}
+
 body.form-persistent-micro #ya-hud-log {
     overflow-y: hidden;
 }

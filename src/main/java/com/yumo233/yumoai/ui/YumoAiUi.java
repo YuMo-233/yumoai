@@ -81,6 +81,8 @@ public final class YumoAiUi {
     private static final int HUD_LINES = 6;
     /** HUD 刷新节流：每隔这么多 tick 更新一次（20 tick = 1 秒）。 */
     private static final int HUD_UPDATE_INTERVAL_TICKS = 4;
+    /** 空态类名：一行可显示的都没有时挂到 body 上，让 micro 形态把整块面板收掉（样式见 chat.css）。 */
+    static final String HUD_EMPTY_CLASS = "hud-empty";
 
     /** 单行文本上限，防止一条长回复把 HUD 撑爆。 */
     private static final int LINE_MAX_CHARS = 220;
@@ -903,6 +905,19 @@ public final class YumoAiUi {
         hudRenderCalls++;
         int limit = hudLineLimit(doc);
         List<String> lines = hudLines(limit);
+        // 空态就把整块面板收掉：micro 形态下日志区空、提示行又被 CSS 收起，剩下的只有底色加边框，
+        // 就是一整块 176×22 的空黑框。类名切换放在 key 判重之外，每轮都对齐一次，事件清空后能自愈。
+        Element body = doc.body;
+        if (body != null) {
+            boolean empty = hudEmpty(lines);
+            if (empty != body.getClassList().contains(HUD_EMPTY_CLASS)) {
+                if (empty) {
+                    body.getClassList().add(HUD_EMPTY_CLASS);
+                } else {
+                    body.getClassList().remove(HUD_EMPTY_CLASS);
+                }
+            }
+        }
         String key = limit + "\u0001" + String.join("\u0001", lines);
         if (!key.equals(hudKey)) {
             hudKey = key;
@@ -924,6 +939,17 @@ public final class YumoAiUi {
             }
         }
         hudRenderNanos += System.nanoTime() - startedNs;
+    }
+
+    /**
+     * 空态判据：这一轮一条可显示的行都没有（历史 / 待发 / 正在出的 / 错误全空）。
+     *
+     * <p>空态时 {@link #renderHud()} 给 body 挂 {@link #HUD_EMPTY_CLASS}，对外的可见性完全交给
+     * chat.css：只有 micro 形态（176×22）会被整块藏掉，其余形态还有提示行，照常显示。
+     * 留着这个纯函数是为了让「空 / 非空」这个分叉本身可单测，不必起客户端。</p>
+     */
+    static boolean hudEmpty(List<String> lines) {
+        return lines.isEmpty();
     }
 
     private static String hudHint() {
