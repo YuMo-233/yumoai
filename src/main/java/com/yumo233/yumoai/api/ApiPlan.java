@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.plan;
+package com.yumo233.yumoai.api;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,18 +10,19 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.yumo233.yumoai.plan.PlanText;
 
 /**
  * 模型交出来的一份「计划」。
  *
  * <p>这是第一批只做通道的那一半：模型通过内置工具 {@code submit_plan} 把计划交出来，
- * {@link PlanListener} 收到结构化数据。执行、确认卡片、条件待办都还没做。</p>
+ * {@link ApiPlanListener} 收到结构化数据。执行、确认卡片、条件待办都还没做。</p>
  *
  * <p>字段都是 public 的，玩法模组直接读就行：</p>
  * <pre>{@code
- * YumoAi.setPlanListener(plan -> {
+ * YumoAi.setApiPlanListener(plan -> {
  *     System.out.println(plan.summary);
- *     for (AiPlan.Step step : plan.steps) {
+ *     for (ApiPlan.Step step : plan.steps) {
  *         System.out.println("- " + step.title + "：" + step.detail);
  *     }
  *     System.out.println("风险：" + plan.risk);
@@ -31,7 +32,7 @@ import com.google.gson.JsonPrimitive;
  * <p>可以直接序列化成 JSON 存起来，也能从 JSON 读回来：
  * {@link #toJson()} / {@link #parse(String)}。</p>
  */
-public final class AiPlan {
+public class ApiPlan {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
@@ -87,7 +88,7 @@ public final class AiPlan {
      *
      * @throws IllegalArgumentException JSON 不合法或关键字段缺失，消息是可以直接给人看的中文
      */
-    public static AiPlan parse(String json) {
+    public static ApiPlan parse(String json) {
         if (json == null || json.isBlank()) {
             throw new IllegalArgumentException("计划是空的，没有内容可以解析。");
         }
@@ -148,7 +149,7 @@ public final class AiPlan {
             throw new IllegalArgumentException("计划里全是工具名和字段名，玩家看不懂，用人话重写一遍。");
         }
 
-        AiPlan plan = new AiPlan();
+        ApiPlan plan = new ApiPlan();
         String cleanSummary = PlanText.clean(summary);
         plan.summary = cleanSummary.isEmpty() ? spoken.get(0).title : cleanSummary;
         plan.steps = spoken;

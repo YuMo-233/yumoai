@@ -11,9 +11,9 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolObserver;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolObserver;
+import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
  * 工具过程可见（G-AICORE-26）。
@@ -32,7 +32,7 @@ class ToolObserverTest {
     }
 
     /** 记下每次回调，顺便校验线程/顺序。 */
-    private static final class Recorder implements ToolObserver {
+    private static final class Recorder implements ApiToolObserver {
         final List<String> events = new ArrayList<>();
         final List<String> labels = new ArrayList<>();
         final List<Boolean> oks = new ArrayList<>();
@@ -52,8 +52,8 @@ class ToolObserverTest {
         }
     }
 
-    private static AiTool tool(String name, String label, String resultText, boolean ok) {
-        return new AiTool() {
+    private static ApiTool tool(String name, String label, String resultText, boolean ok) {
+        return new ApiTool() {
             @Override
             public String name() {
                 return name;
@@ -75,7 +75,7 @@ class ToolObserverTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 if (ok) {
                     reply.ok(resultText);
                 } else {

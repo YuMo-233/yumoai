@@ -15,9 +15,9 @@ import org.junit.jupiter.api.Test;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yumo233.yumoai.plan.PlanListener;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiPlanListener;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
  * 工具注册表与工具执行（G-AICORE-3 / G-AICORE-5）。
@@ -38,8 +38,8 @@ class ToolAbilitiesTest {
     }
 
     /** 一个最小工具。 */
-    private static AiTool tool(String name) {
-        return new AiTool() {
+    private static ApiTool tool(String name) {
+        return new ApiTool() {
             @Override
             public String name() {
                 return name;
@@ -56,7 +56,7 @@ class ToolAbilitiesTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 reply.ok("{}");
             }
         };
@@ -102,7 +102,7 @@ class ToolAbilitiesTest {
     void tool_reply_first_wins_and_timeout() {
         assertEquals(15_000L, YumoAiTools.TOOL_TIMEOUT_MS, "工单要求单次工具超时 15 秒");
 
-        AiTool twice = new AiTool() {
+        ApiTool twice = new ApiTool() {
             @Override
             public String name() {
                 return "twice";
@@ -119,7 +119,7 @@ class ToolAbilitiesTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 reply.ok("第一次的结果");
                 reply.fail("第二次的失败");
             }
@@ -128,7 +128,7 @@ class ToolAbilitiesTest {
         assertTrue(first.ok, "第一次 ok 应该赢");
         assertEquals("第一次的结果", first.text);
 
-        AiTool silent = new AiTool() {
+        ApiTool silent = new ApiTool() {
             @Override
             public String name() {
                 return "silent";
@@ -145,7 +145,7 @@ class ToolAbilitiesTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 // 故意不回复
             }
         };
@@ -156,7 +156,7 @@ class ToolAbilitiesTest {
         assertEquals("工具超时，没在规定时间内回话", timeout.text);
         assertTrue(elapsedMs < 5_000L, "测试用短超时，不该真等 15 秒，实际等了 " + elapsedMs + "ms");
 
-        AiTool boom = new AiTool() {
+        ApiTool boom = new ApiTool() {
             @Override
             public String name() {
                 return "boom";
@@ -173,7 +173,7 @@ class ToolAbilitiesTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 throw new IllegalStateException("坏了");
             }
         };
@@ -202,15 +202,15 @@ class ToolAbilitiesTest {
 
     @Test
     void plan_parse_roundtrip() {
-        com.yumo233.yumoai.plan.AiPlan plan = new com.yumo233.yumoai.plan.AiPlan();
+        com.yumo233.yumoai.api.ApiPlan plan = new com.yumo233.yumoai.api.ApiPlan();
         plan.summary = "去挖点木头";
         plan.risk = "晚上会有怪";
-        plan.steps.add(new com.yumo233.yumoai.plan.AiPlan.Step("找树", "在附近找一棵树"));
-        plan.steps.add(new com.yumo233.yumoai.plan.AiPlan.Step("砍树", "把树干全砍了"));
-        plan.steps.add(new com.yumo233.yumoai.plan.AiPlan.Step("回家", "天黑前回基地"));
+        plan.steps.add(new com.yumo233.yumoai.api.ApiPlan.Step("找树", "在附近找一棵树"));
+        plan.steps.add(new com.yumo233.yumoai.api.ApiPlan.Step("砍树", "把树干全砍了"));
+        plan.steps.add(new com.yumo233.yumoai.api.ApiPlan.Step("回家", "天黑前回基地"));
 
         String json = plan.toJson();
-        com.yumo233.yumoai.plan.AiPlan back = com.yumo233.yumoai.plan.AiPlan.parse(json);
+        com.yumo233.yumoai.api.ApiPlan back = com.yumo233.yumoai.api.ApiPlan.parse(json);
         assertEquals(plan.summary, back.summary);
         assertEquals(plan.risk, back.risk);
         assertEquals(plan.steps.size(), back.steps.size());
@@ -220,11 +220,11 @@ class ToolAbilitiesTest {
         }
 
         IllegalArgumentException bad = assertThrows(IllegalArgumentException.class,
-                () -> com.yumo233.yumoai.plan.AiPlan.parse("{这不是 JSON"));
+                () -> com.yumo233.yumoai.api.ApiPlan.parse("{这不是 JSON"));
         assertTrue(bad.getMessage().contains("JSON"), "坏 JSON 要给人话原因：" + bad.getMessage());
 
         IllegalArgumentException noSummary = assertThrows(IllegalArgumentException.class,
-                () -> com.yumo233.yumoai.plan.AiPlan.parse("{\"steps\":[{\"title\":\"a\",\"detail\":\"b\"}]}"));
+                () -> com.yumo233.yumoai.api.ApiPlan.parse("{\"steps\":[{\"title\":\"a\",\"detail\":\"b\"}]}"));
         assertTrue(noSummary.getMessage().contains("summary"), noSummary.getMessage());
     }
 
@@ -234,9 +234,9 @@ class ToolAbilitiesTest {
         assertNull(YumoAiTools.find(YumoAiTools.PLAN_TOOL_NAME));
         assertTrue(YumoAiTools.snapshot().isEmpty());
 
-        YumoAiTools.setPlanListener(new PlanListener() {
+        YumoAiTools.setPlanListener(new ApiPlanListener() {
             @Override
-            public void onPlan(com.yumo233.yumoai.plan.AiPlan plan) {
+            public void onPlan(com.yumo233.yumoai.api.ApiPlan plan) {
                 // 空实现：只看工具在不在
             }
         });

@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Test;
 
 import com.anthropic.models.messages.MessageCreateParams;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 import com.yumo233.yumoai.ui.ToolCallLog;
 
 /**
@@ -45,7 +45,7 @@ class ToolRecordsStayOutOfContextTest {
         ToolCallLog log = new ToolCallLog();
         YumoAiTools.setBuiltinObserver(log);
 
-        YumoAiTools.register(new AiTool() {
+        YumoAiTools.register(new ApiTool() {
             @Override
             public String name() {
                 return "set_recruit";
@@ -67,7 +67,7 @@ class ToolRecordsStayOutOfContextTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 reply.ok("{\"changed\":3}");
             }
         });
@@ -100,7 +100,7 @@ class ToolRecordsStayOutOfContextTest {
     void recordsStayOutOfHistoryAndSystemPrompt() {
         ToolCallLog log = new ToolCallLog();
         YumoAiTools.setBuiltinObserver(log);
-        YumoAiTools.register(new AiTool() {
+        YumoAiTools.register(new ApiTool() {
             @Override
             public String name() {
                 return "noop";
@@ -122,7 +122,7 @@ class ToolRecordsStayOutOfContextTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 reply.fail("没办成，原因写在这里");
             }
         });
@@ -144,7 +144,7 @@ class ToolRecordsStayOutOfContextTest {
     @Test
     @DisplayName("G36：不装观察者时行为与以前完全一样（请求体也不多东西）")
     void withoutObserverNothingChanges() throws Exception {
-        YumoAiTools.register(new AiTool() {
+        YumoAiTools.register(new ApiTool() {
             @Override
             public String name() {
                 return "noop";
@@ -161,7 +161,7 @@ class ToolRecordsStayOutOfContextTest {
             }
 
             @Override
-            public void execute(String inputJson, ToolReply reply) {
+            public void execute(String inputJson, ApiToolReply reply) {
                 reply.ok("{}");
             }
         });

@@ -2,7 +2,7 @@ package com.yumo233.yumoai.ui;
 
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 
 /**
  * 计划卡的状态与渲染片段：摘要、节点链、状态行。纯显示逻辑，不碰 DOM。
@@ -10,7 +10,7 @@ import com.yumo233.yumoai.plan.AiPlan;
  * <p>卡片只负责「让玩家知道有个计划、现在什么状态、点开能看细的」；
  * 「就这么干 / 算了」两个决定按钮在独立详情面板里（{@link PlanDetailScreen}）。</p>
  *
- * <p>文字一律先过 {@link com.yumo233.yumoai.plan.PlanText} 清洗（在 {@link AiPlan#parse} 里做），
+ * <p>文字一律先过 {@link com.yumo233.yumoai.plan.PlanText} 清洗（在 {@link ApiPlan#parse} 里做），
  * 这里只负责转义与拼 HTML，不再出现工具名、字段名。</p>
  */
 final class PlanCard {
@@ -42,13 +42,13 @@ final class PlanCard {
         ACCEPTED
     }
 
-    private static AiPlan current;
+    private static ApiPlan current;
     private static Status status;
 
     private PlanCard() {
     }
 
-    static AiPlan current() {
+    static ApiPlan current() {
         return current;
     }
 
@@ -69,7 +69,7 @@ final class PlanCard {
     }
 
     /** 收到新计划：换成它，状态回到「待确认」。 */
-    static void show(AiPlan plan) {
+    static void show(ApiPlan plan) {
         if (plan == null) {
             return;
         }
@@ -106,14 +106,14 @@ final class PlanCard {
     }
 
     /** 内容 + 状态指纹：一样就不用重画。 */
-    static String key(AiPlan plan) {
+    static String key(ApiPlan plan) {
         if (plan == null) {
             return "";
         }
         StringBuilder stepsKey = new StringBuilder();
         int limit = Math.min(plan.steps.size(), MAX_STEPS);
         for (int i = 0; i < limit; i++) {
-            AiPlan.Step step = plan.steps.get(i);
+            ApiPlan.Step step = plan.steps.get(i);
             stepsKey.append(step.title).append('\u0002').append(step.detail).append('\u0002');
         }
         return plan.summary + "\u0001" + plan.steps.size() + ":" + stepsKey + "\u0001"
@@ -121,12 +121,12 @@ final class PlanCard {
     }
 
     /** 摘要原文（转义后），详情面板用；卡片上的版本末尾多一个「展开」。 */
-    static String summaryText(AiPlan plan) {
+    static String summaryText(ApiPlan plan) {
         return plan == null ? "" : YumoAiInlineHtml.toHtml(plan.summary);
     }
 
     /** 摘要行，末尾挂一个行内「展开」（同文本流，不是按钮控件）。 */
-    static String summaryHtml(AiPlan plan) {
+    static String summaryHtml(ApiPlan plan) {
         if (plan == null) {
             return "";
         }
@@ -135,16 +135,16 @@ final class PlanCard {
     }
 
     /** 卡片上的节点链预览：只看前几步，后面的点开详情看。 */
-    static String previewChainHtml(AiPlan plan) {
+    static String previewChainHtml(ApiPlan plan) {
         return chainHtml(plan, PREVIEW_STEPS, plan.steps.size() > PREVIEW_STEPS);
     }
 
     /** 详情面板的完整节点链：每步一行，中间用单独一行的「→」往下指。 */
-    static String chainHtml(AiPlan plan) {
+    static String chainHtml(ApiPlan plan) {
         return chainHtml(plan, MAX_STEPS, false);
     }
 
-    private static String chainHtml(AiPlan plan, int maxSteps, boolean more) {
+    private static String chainHtml(ApiPlan plan, int maxSteps, boolean more) {
         if (plan == null || plan.steps.isEmpty()) {
             return "";
         }
@@ -152,7 +152,7 @@ final class PlanCard {
         StringBuilder sb = new StringBuilder(256);
         sb.append("<div class=\"ya-plan-chain\">");
         for (int i = 0; i < limit; i++) {
-            AiPlan.Step step = plan.steps.get(i);
+            ApiPlan.Step step = plan.steps.get(i);
             if (i > 0) {
                 // 箭头单独占一行往下指，始终贴在步骤左边。
                 sb.append("<div class=\"ya-plan-arrow\">→</div>");
@@ -207,7 +207,7 @@ final class PlanCard {
     }
 
     /** 风险行；没风险返回空串。 */
-    static String riskHtml(AiPlan plan) {
+    static String riskHtml(ApiPlan plan) {
         if (plan == null || plan.risk == null || plan.risk.isBlank()) {
             return "";
         }

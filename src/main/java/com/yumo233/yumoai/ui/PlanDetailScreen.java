@@ -5,7 +5,7 @@ import java.util.List;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.screen.ApricityScreen;
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -155,7 +155,7 @@ public final class PlanDetailScreen extends ApricityScreen {
         if (doc == null || !doc.isActive()) {
             return;
         }
-        AiPlan plan = PlanCard.current();
+        ApiPlan plan = PlanCard.current();
         if (plan == null) {
             onClose();
             return;

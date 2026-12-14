@@ -18,7 +18,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiTools;
 
 /**
@@ -60,12 +60,12 @@ class PlanCardTest {
         return css.substring(open + 1, close);
     }
 
-    private static AiPlan plan(String summary, String risk, String... steps) {
-        AiPlan plan = new AiPlan();
+    private static ApiPlan plan(String summary, String risk, String... steps) {
+        ApiPlan plan = new ApiPlan();
         plan.summary = summary;
         plan.risk = risk;
         for (int i = 0; i < steps.length; i += 2) {
-            plan.steps.add(new AiPlan.Step(steps[i], i + 1 < steps.length ? steps[i + 1] : ""));
+            plan.steps.add(new ApiPlan.Step(steps[i], i + 1 < steps.length ? steps[i + 1] : ""));
         }
         return plan;
     }
@@ -126,7 +126,7 @@ class PlanCardTest {
     @Test
     @DisplayName("节点链：每步一行、中间单独一行箭头、连接词是「先 / 然后 / 最后」")
     void chainIsVerticalWithPlainConnectors() {
-        AiPlan p = plan("先攒兵再打仗", "", "攒粮", "把粮仓补满", "征兵", "补到五千", "出兵", "打西边");
+        ApiPlan p = plan("先攒兵再打仗", "", "攒粮", "把粮仓补满", "征兵", "补到五千", "出兵", "打西边");
         String html = PlanCard.chainHtml(p);
         assertTrue(html.contains("ya-plan-chain"), html);
         assertTrue(html.contains(">先<"), "第一步用「先」：" + html);
@@ -142,7 +142,7 @@ class PlanCardTest {
     @Test
     @DisplayName("卡片预览只画前两步 + 一句「还有 N 步」")
     void previewStopsAfterTwoSteps() {
-        AiPlan p = plan("五步计划", "", "一", "a", "二", "b", "三", "c", "四", "d", "五", "e");
+        ApiPlan p = plan("五步计划", "", "一", "a", "二", "b", "三", "c", "四", "d", "五", "e");
         String preview = PlanCard.previewChainHtml(p);
         assertEquals(2, count(preview, "class=\"ya-plan-node\""), preview);
         assertTrue(preview.contains("还有 3 步"), preview);
@@ -160,14 +160,14 @@ class PlanCardTest {
         for (int i = 0; i < steps.length; i++) {
             steps[i] = "第 " + i + " 步";
         }
-        AiPlan p = plan("很多步", "", steps);
+        ApiPlan p = plan("很多步", "", steps);
         assertEquals(PlanCard.MAX_STEPS, count(PlanCard.chainHtml(p), "class=\"ya-plan-node\""));
     }
 
     @Test
     @DisplayName("摘要和步骤文字都转义（计划里有 < 也不会把页面搞坏）")
     void textIsEscaped() {
-        AiPlan p = plan("<b>造反</b>", "有 <风险>", "打 <城>", "带 & 兵");
+        ApiPlan p = plan("<b>造反</b>", "有 <风险>", "打 <城>", "带 & 兵");
         String summary = PlanCard.summaryHtml(p);
         assertFalse(summary.contains("<b>造反"), summary);
         assertTrue(summary.contains("&lt;b&gt;造反"), summary);
@@ -205,7 +205,7 @@ class PlanCardTest {
     void confirmCallsHandlerOnceAndLocksThePlan() {
         AtomicInteger calls = new AtomicInteger();
         YumoAiTools.setPlanConfirmHandler(p -> calls.incrementAndGet());
-        AiPlan p = plan("攒兵", "", "一", "a");
+        ApiPlan p = plan("攒兵", "", "一", "a");
         PlanCard.show(p);
 
         assertSame(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm());
@@ -275,7 +275,7 @@ class PlanCardTest {
     @Test
     @DisplayName("指纹：内容变了、只是状态变了，都要换指纹")
     void keyTracksContentAndStatus() {
-        AiPlan p = plan("攒兵", "", "一", "a");
+        ApiPlan p = plan("攒兵", "", "一", "a");
         PlanCard.show(p);
         String pending = PlanCard.key(p);
         PlanCard.cancel();

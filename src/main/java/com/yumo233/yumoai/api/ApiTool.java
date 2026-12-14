@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.tool;
+package com.yumo233.yumoai.api;
 
 /**
  * 一个可以交给模型调用的工具。
@@ -8,22 +8,22 @@ package com.yumo233.yumoai.tool;
  * 模型能看懂的大白话，写清楚「什么时候该用」。</p>
  *
  * <p>所有方法都在后台请求线程上被调用（不是客户端线程），
- * 但 {@link ToolReply} 的两个方法可以从<b>任何线程</b>回话。</p>
+ * 但 {@link ApiToolReply} 的两个方法可以从<b>任何线程</b>回话。</p>
  *
  * <pre>{@code
- * public final class WeatherTool implements AiTool {
+ * public final class WeatherTool implements ApiTool {
  *     public String name() { return "get_weather"; }
  *     public String description() { return "查玩家所在位置的天气，玩家问天气时用。"; }
  *     public String inputSchemaJson() {
  *         return "{\"type\":\"object\",\"properties\":{},\"required\":[]}";
  *     }
- *     public void execute(String inputJson, ToolReply reply) {
+ *     public void execute(String inputJson, ApiToolReply reply) {
  *         reply.ok("{\"weather\":\"晴\"}");
  *     }
  * }
  * }</pre>
  */
-public interface AiTool {
+public interface ApiTool {
 
     /**
      * 工具名，必须全局唯一，建议用小写加下划线的写法（{@code get_weather}）。
@@ -54,5 +54,5 @@ public interface AiTool {
      * @param inputJson 模型给的参数，是 JSON 原文（可能是空对象 {@code {}}）
      * @param reply     回话用的句柄；可以从任何线程调，只有第一次调用生效
      */
-    void execute(String inputJson, ToolReply reply);
+    void execute(String inputJson, ApiToolReply reply);
 }

@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.tool;
+package com.yumo233.yumoai.api;
 
 /**
  * 工具执行完之后的回话句柄。
@@ -9,7 +9,7 @@ package com.yumo233.yumoai.tool;
  * <p><b>只有第一次调用生效</b>，之后再调 {@link #ok} / {@link #fail} 都静默忽略。
  * 一次工具调用最多等 15 秒，超时后模型会收到「工具超时」的提示，迟到的回话不会再影响结果。</p>
  */
-public interface ToolReply {
+public interface ApiToolReply {
 
     /**
      * 成功，把结果交给模型。

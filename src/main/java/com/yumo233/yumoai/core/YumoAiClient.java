@@ -42,7 +42,7 @@ import com.yumo233.yumoai.PhotoAim;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
-import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.api.ApiTool;
 
 import net.minecraft.client.Minecraft;
 
@@ -279,7 +279,7 @@ public final class YumoAiClient {
      * 并要求模型用 {@code submit_plan} 交回完整的新计划。历史里只留玩家那句原话。</p>
      *
      * @param text     玩家要求怎么改（就是他打在输入框里的话）
-     * @param planJson 当前计划原文（{@code AiPlan#toJson()}，已清洗过人话）
+     * @param planJson 当前计划原文（{@code ApiPlan#toJson()}，已清洗过人话）
      * @param listener 回调
      */
     public static Request revisePlan(String text, String planJson, Listener listener) {
@@ -746,7 +746,7 @@ public final class YumoAiClient {
             }
 
             // 这一轮要发的工具表（没有工具就是空表，请求里不带 tools 字段）。
-            List<AiTool> tools = YumoAiTools.snapshot();
+            List<ApiTool> tools = YumoAiTools.snapshot();
             List<MessageParam> working = new ArrayList<>(messages);
             // 历史部分的结束位置（不含工具往返块）；工具往返只往后追加，裁剪只碰前面。
             int historyEnd = working.size();
@@ -799,7 +799,7 @@ public final class YumoAiClient {
                         outcome = YumoAiTools.submitPlan(call.inputJson());
                         planSubmitted = true;
                     } else {
-                        AiTool tool = YumoAiTools.find(name);
+                        ApiTool tool = YumoAiTools.find(name);
                         if (tool == null) {
                             // 未知工具不报错退出：回一条 tool_result，让模型自己纠正。
                             outcome = new YumoAiTools.Outcome(false, "没有这个工具：" + name);
@@ -879,7 +879,7 @@ public final class YumoAiClient {
      * <p>包可见，单测直接拿它检查请求体里有没有 {@code tools}，不联网。</p>
      */
     static MessageCreateParams buildRequest(String modelAlias, String systemPrompt,
-            List<MessageParam> messages, List<AiTool> tools) {
+            List<MessageParam> messages, List<ApiTool> tools) {
         MessageCreateParams.Builder builder = MessageCreateParams.builder()
                 .model(modelAlias)
                 .maxTokens(MAX_TOKENS)
@@ -890,7 +890,7 @@ public final class YumoAiClient {
                 .putAdditionalBodyProperty("top_p", JsonValue.from(0.8d))
                 .putAdditionalBodyProperty("top_k", JsonValue.from(20));
         if (tools != null) {
-            for (AiTool tool : tools) {
+            for (ApiTool tool : tools) {
                 if (tool != null) {
                     builder.addTool(ToolUnion.ofTool(toSdkTool(tool)));
                 }
@@ -900,7 +900,7 @@ public final class YumoAiClient {
     }
 
     /** 把玩法模组的 JSON Schema 原文转成 SDK 的工具描述。 */
-    private static Tool toSdkTool(AiTool tool) {
+    private static Tool toSdkTool(ApiTool tool) {
         String name = tool.name() == null ? "" : tool.name().trim();
         String description = tool.description() == null ? "" : tool.description();
         Tool.InputSchema.Builder schema = Tool.InputSchema.builder().type(JsonValue.from("object"));

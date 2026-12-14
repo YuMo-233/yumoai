@@ -126,11 +126,11 @@ YumoAi.setContextProvider((Supplier<String>) () -> {
 `onError("AI 一直在调工具，先停下来了")`。
 
 ```java
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 import net.minecraft.client.Minecraft;
 
-YumoAi.registerTool(new AiTool() {
+YumoAi.registerTool(new ApiTool() {
     @Override
     public String name() {
         return "get_player_pos";             // snake_case，全局唯一
@@ -148,7 +148,7 @@ YumoAi.registerTool(new AiTool() {
     }
 
     @Override
-    public void execute(String inputJson, ToolReply reply) {
+    public void execute(String inputJson, ApiToolReply reply) {
         // execute 在后台工作线程上跑，别直接碰世界 / 界面；
         // reply.ok / reply.fail 可以从任何线程调，只有第一次调用生效。
         Minecraft.getInstance().execute(() -> {
@@ -194,9 +194,9 @@ YumoAi.chat("我现在的坐标是多少？", new ChatCallbacks() {
 （面板里聊的、别的模组调的）都显示「正在查局势 / 查完了」，挂一个全局观察者：
 
 ```java
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiToolObserver;
 
-YumoAi.setToolObserver(new ToolObserver() {
+YumoAi.setToolObserver(new ApiToolObserver() {
     @Override
     public void onToolStart(String toolName, String humanLabel) {
         // 客户端线程；humanLabel 是工具自己给的大白话，比如「正在查局势」
@@ -213,7 +213,7 @@ YumoAi.setToolObserver(new ToolObserver() {
 YumoAi.setToolObserver(null);   // 取消；不挂时执行路径和旧版一字不差
 ```
 
-工具想自定义 `humanLabel`，在 `AiTool` 里覆写 `default String humanLabel()` 即可
+工具想自定义 `humanLabel`，在 `ApiTool` 里覆写 `default String humanLabel()` 即可
 （默认是「正在调用 <工具名>」）。
 
 ## 6. 拍照（让模型看图）
@@ -259,14 +259,14 @@ mmproj 要去**主权重同一个 HuggingFace / ModelScope 仓库**里找 `mmpro
 「一句话目标 + 3~6 步 + 风险」作为结构化数据交出来，本轮对话就结束：
 
 ```java
-import com.yumo233.yumoai.plan.AiPlan;
-import com.yumo233.yumoai.plan.PlanListener;
+import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.api.ApiPlanListener;
 
-YumoAi.setPlanListener(new PlanListener() {
+YumoAi.setPlanListener(new ApiPlanListener() {
     @Override
-    public void onPlan(AiPlan plan) {
+    public void onPlan(ApiPlan plan) {
         System.out.println("目标：" + plan.summary);
-        for (AiPlan.Step step : plan.steps) {
+        for (ApiPlan.Step step : plan.steps) {
             System.out.println("- " + step.title + "：" + step.detail);
         }
         System.out.println("风险：" + plan.risk);
@@ -277,26 +277,24 @@ YumoAi.setPlanListener(new PlanListener() {
 YumoAi.setPlanListener(null);
 ```
 
-`AiPlan` 的字段都是 public：`summary`（一句话）、`steps`（`Step.title` + `Step.detail`）、
+`ApiPlan` 的字段都是 public：`summary`（一句话）、`steps`（`Step.title` + `Step.detail`）、
 `risk`（一行风险提示）。可以自己存起来：
 
 ```java
 String json = plan.toJson();
-AiPlan back = AiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentException，消息是中文人话
+ApiPlan back = ApiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentException，消息是中文人话
 ```
 
 ### 计划卡片与「就这么干」（1.1.2）
 
 内置聊天界面会把收到的计划画成卡片（摘要 + 最多 6 步 + 风险 + 两个按钮）。
-玩家点「就这么干」时，yumoai 把那份 `AiPlan` 原样交给你注册的处理方：
+玩家点「就这么干」时，yumoai 把那份 `ApiPlan` 原样交给你注册的处理方：
 
 ```java
-import java.util.function.Consumer;
-
-YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {
+YumoAi.setPlanConfirmHandler(plan -> {
     // 客户端线程，同步调用；这里真正执行计划（发命令、改世界都行）
     // 抛异常会被记日志吞掉，不影响界面。
-    for (AiPlan.Step step : plan.steps) {
+    for (ApiPlan.Step step : plan.steps) {
         runStep(step);
     }
 });
@@ -304,11 +302,15 @@ YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {
 YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
 ```
 
+
 点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
 没注册处理方时卡片不会消失，玩家仍能看到计划内容。
 
 `setPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
 （动作流）；两者可以只挂一个。
+
+对外只有 `com.yumo233.yumoai.api` 这一套类型：`ApiTool`、`ApiToolReply`、`ApiPlan`、
+`ApiPlanListener`、`ApiToolObserver`。没有第二套、也没有为兼容保留的旧类型。
 
 ## 8. 引擎
 
