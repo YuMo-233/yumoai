@@ -277,6 +277,53 @@ public final class YumoAi {
     // ================================================================== 工具调用
 
     /**
+    /**
+     * 注册一个工具（新写法：参数用 {@link com.yumo233.yumoai.api.ApiTool}）。
+     *
+     * <p>语义和下面的 {@link #registerTool(AiTool)} 一模一样，只是类型换成了对外那套。
+     * 旧重载原样保留，老 addon 不用改。</p>
+     */
+    public static void registerTool(com.yumo233.yumoai.api.ApiTool tool) {
+        // 旧重载在下面，别删
+        registerTool(new AiTool() {
+            @Override
+            public String name() {
+                return tool.name();
+            }
+
+            @Override
+            public String description() {
+                return tool.description();
+            }
+
+            @Override
+            public String inputSchemaJson() {
+                return tool.inputSchemaJson();
+            }
+
+            @Override
+            public String humanLabel() {
+                return tool.humanLabel();
+            }
+
+            @Override
+            public void execute(String inputJson, com.yumo233.yumoai.tool.ToolReply reply) {
+                tool.execute(inputJson, new com.yumo233.yumoai.api.ApiToolReply() {
+                    @Override
+                    public void ok(String resultJson) {
+                        reply.ok(resultJson);
+                    }
+
+                    @Override
+                    public void fail(String humanMessage) {
+                        reply.fail(humanMessage);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
      * 注册一个工具，模型在对话里就能调用它。
      *
      * <p>名字全局唯一（snake_case）；重复注册会抛 {@link IllegalArgumentException}。
@@ -409,6 +456,21 @@ public final class YumoAi {
     // ================================================================== 计划协议
 
     /**
+     * 设置计划监听器（新写法：参数用 {@link com.yumo233.yumoai.api.ApiPlanListener}）。
+     *
+     * <p>语义和下面的 {@link #setPlanListener(PlanListener)} 一模一样，只是类型换成了对外那套。
+     * 旧重载原样保留，老 addon 不用改。传 {@code null} 取消监听。</p>
+     */
+    public static void setPlanListener(com.yumo233.yumoai.api.ApiPlanListener listener) {
+        // 旧重载在下面，别删
+        if (listener == null) {
+            setPlanListener((PlanListener) null);
+            return;
+        }
+        setPlanListener((PlanListener) plan -> listener.onPlan(plan));
+    }
+
+    /**
      * 设置计划监听器：设了之后模型多一个内置工具 {@code submit_plan}，
      * 它把结构化计划交出来时回调 {@link PlanListener#onPlan(AiPlan)}。
      *
@@ -421,13 +483,20 @@ public final class YumoAi {
     }
 
     /**
-     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link AiPlan} 原样交给它。
+     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份计划原样交给它。
+     *
+     * <p>参数类型是 {@code Consumer<? super ApiPlan>}：老写法 {@code Consumer<AiPlan>}
+     * 和裸 lambda 照旧能传，新写法直接用 {@link com.yumo233.yumoai.api.ApiPlan}。</p>
      *
      * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
      * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
      */
-    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
-        YumoAiTools.setPlanConfirmHandler(handler);
+    public static void setPlanConfirmHandler(Consumer<? super com.yumo233.yumoai.api.ApiPlan> handler) {
+        if (handler == null) {
+            YumoAiTools.setPlanConfirmHandler(null);
+            return;
+        }
+        YumoAiTools.setPlanConfirmHandler(handler::accept);
     }
 
     // ================================================================== 工具过程

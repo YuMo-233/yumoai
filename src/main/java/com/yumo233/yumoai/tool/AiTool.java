@@ -22,7 +22,10 @@ package com.yumo233.yumoai.tool;
  *     }
  * }
  * }</pre>
+ *
+ * @deprecated 已迁到 {@link com.yumo233.yumoai.api.ApiTool}，新代码请用后者；本接口仅为兼容保留。
  */
+@Deprecated
 public interface AiTool {
 
     /**
