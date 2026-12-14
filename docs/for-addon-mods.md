@@ -291,9 +291,7 @@ ApiPlan back = ApiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentExceptio
 玩家点「就这么干」时，yumoai 把那份 `ApiPlan` 原样交给你注册的处理方：
 
 ```java
-import java.util.function.Consumer;
-
-YumoAi.setPlanConfirmHandler((Consumer<ApiPlan>) plan -> {
+YumoAi.setApiPlanConfirmHandler(plan -> {
     // 客户端线程，同步调用；这里真正执行计划（发命令、改世界都行）
     // 抛异常会被记日志吞掉，不影响界面。
     for (ApiPlan.Step step : plan.steps) {
@@ -301,13 +299,16 @@ YumoAi.setPlanConfirmHandler((Consumer<ApiPlan>) plan -> {
     }
 });
 
-YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
+YumoAi.setApiPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
 ```
+
+新写法用 `setApiPlanConfirmHandler`（吃 `ApiPlan`）。老写法 `YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {...})` 也照旧能编过，
+只是那个方法名没有对应 api 类型的版本——同名的两个重载在泛型擦除后签名相同，javac 不允许。
 
 点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
 没注册处理方时卡片不会消失，玩家仍能看到计划内容。
 
-`setApiPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
+`setApiPlanListener` 只管「收到计划」（数据流），`setApiPlanConfirmHandler` 只管「玩家点了确认」
 （动作流）；两者可以只挂一个。
 
 上面这四个类型的老版本（`AiTool`、`ToolReply`、`AiPlan`、`PlanListener`）已经标了

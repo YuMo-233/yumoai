@@ -486,20 +486,32 @@ public final class YumoAi {
     }
 
     /**
-     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份计划原样交给它。
+     * 设置「就这么干」处理方（新写法，参数用 {@link com.yumo233.yumoai.api.ApiPlan}）。
      *
-     * <p>参数类型是 {@code Consumer<? super ApiPlan>}：老写法 {@code Consumer<AiPlan>}
-     * 和裸 lambda 照旧能传，新写法直接用 {@link com.yumo233.yumoai.api.ApiPlan}。</p>
+     * <p>语义和下面的 {@link #setPlanConfirmHandler(Consumer)} 一模一样，只是类型换成了对外那套。
+     * 新代码用本方法；老的 {@code setPlanConfirmHandler} 原样保留，老 addon 不用改。传 {@code null} 取消。</p>
      *
-     * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
-     * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
+     * <p>为什么不做成同名重载：{@code Consumer<AiPlan>} 与 {@code Consumer<ApiPlan>} 擦除后是同一个签名，
+     * 并存 javac 直接报 name clash；而放宽成 {@code Consumer<? super ApiPlan>} 又会把老写法
+     * {@code Consumer<AiPlan>} 挡在门外（{@code AiPlan} 是子类型，不是 super）。</p>
      */
-    public static void setPlanConfirmHandler(Consumer<? super com.yumo233.yumoai.api.ApiPlan> handler) {
+    public static void setApiPlanConfirmHandler(Consumer<com.yumo233.yumoai.api.ApiPlan> handler) {
+        // 旧的 setPlanConfirmHandler 在下面，别删
         if (handler == null) {
             YumoAiTools.setPlanConfirmHandler(null);
             return;
         }
         YumoAiTools.setPlanConfirmHandler(handler::accept);
+    }
+
+    /**
+     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link AiPlan} 原样交给它。
+     *
+     * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
+     * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
+     */
+    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
+        YumoAiTools.setPlanConfirmHandler(handler);
     }
 
     // ================================================================== 工具过程

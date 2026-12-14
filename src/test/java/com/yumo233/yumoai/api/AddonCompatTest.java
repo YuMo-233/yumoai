@@ -13,9 +13,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>这里有两块证据。第一块是一个<b>永远不会被执行</b>的 private 方法，它存在的唯一目的
  * 就是让 javac 去编译那些老写法——只要哪天有人手滑改了老类型的成员、或加了会让调用产生歧义的
- * 重载，这个文件就编不过，CI 的 build 直接红。</p>
- *
- * <p>第二块是一个会真跑的反射测试，钉住老签名还在（防以后手滑把旧重载删掉）。</p>
+ * 重载，这个文件就编不过，CI 的 build 直接红。第二块是一个会真跑的反射测试，钉住老签名还在。</p>
  */
 class AddonCompatTest {
 
@@ -58,10 +56,12 @@ class AddonCompatTest {
         com.yumo233.yumoai.YumoAi.setPlanListener(listener);
         com.yumo233.yumoai.YumoAi.setPlanListener(null);
 
-        // 4. Consumer<AiPlan> 这种老写法仍能传进 setPlanConfirmHandler
+        // 4. Consumer<AiPlan> 这种老写法仍能传进老方法（AiPlan 是 ApiPlan 的子类型，
+        //    所以不能靠 Consumer<? super ApiPlan> 兼容，只能保留老方法本身的签名）
         Consumer<com.yumo233.yumoai.plan.AiPlan> handler = p -> {
         };
         com.yumo233.yumoai.YumoAi.setPlanConfirmHandler(handler);
+        com.yumo233.yumoai.YumoAi.setPlanConfirmHandler(null);
 
         // 5. 新写法也能用，新旧类型互认
         ApiTool newTool = new ApiTool() {
@@ -87,7 +87,8 @@ class AddonCompatTest {
         com.yumo233.yumoai.YumoAi.setApiPlanListener(null);
         Consumer<ApiPlan> newHandler = p -> {
         };
-        com.yumo233.yumoai.YumoAi.setPlanConfirmHandler(newHandler);
+        com.yumo233.yumoai.YumoAi.setApiPlanConfirmHandler(newHandler);
+        com.yumo233.yumoai.YumoAi.setApiPlanConfirmHandler(null);
 
         ApiPlan np = com.yumo233.yumoai.api.ApiPlan.parse("{}");
         String ns = np.summary + np.risk + np.toJson();
@@ -101,7 +102,7 @@ class AddonCompatTest {
     }
 
     @Test
-    @DisplayName("老签名与旧新类型的继承关系都还在")
+    @DisplayName("老签名与新旧类型的继承关系都还在")
     void oldBinarySignaturesStillExist() throws Exception {
         Class<?> y = com.yumo233.yumoai.YumoAi.class;
         assertNotNull(y.getMethod("registerTool", com.yumo233.yumoai.tool.AiTool.class));
@@ -109,6 +110,7 @@ class AddonCompatTest {
         assertNotNull(y.getMethod("setPlanConfirmHandler", Consumer.class));
         assertNotNull(y.getMethod("registerTool", ApiTool.class));
         assertNotNull(y.getMethod("setApiPlanListener", ApiPlanListener.class));
+        assertNotNull(y.getMethod("setApiPlanConfirmHandler", Consumer.class));
         assertTrue(com.yumo233.yumoai.api.ApiToolReply.class
                 .isAssignableFrom(com.yumo233.yumoai.tool.ToolReply.class));
         assertTrue(ApiPlan.class.isAssignableFrom(com.yumo233.yumoai.plan.AiPlan.class));
