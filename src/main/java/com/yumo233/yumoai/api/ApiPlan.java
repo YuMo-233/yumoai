@@ -20,7 +20,7 @@ import com.yumo233.yumoai.plan.PlanText;
  *
  * <p>字段都是 public 的，玩法模组直接读就行：</p>
  * <pre>{@code
- * YumoAi.setPlanListener(plan -> {
+ * YumoAi.setApiPlanListener(plan -> {
  *     System.out.println(plan.summary);
  *     for (ApiPlan.Step step : plan.steps) {
  *         System.out.println("- " + step.title + "：" + step.detail);

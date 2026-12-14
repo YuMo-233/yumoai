@@ -262,7 +262,7 @@ mmproj 要去**主权重同一个 HuggingFace / ModelScope 仓库**里找 `mmpro
 import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiApiPlanListener;
 
-YumoAi.setPlanListener(new ApiPlanListener() {
+YumoAi.setApiPlanListener(new ApiPlanListener() {
     @Override
     public void onPlan(ApiPlan plan) {
         System.out.println("目标：" + plan.summary);
@@ -274,7 +274,7 @@ YumoAi.setPlanListener(new ApiPlanListener() {
 });
 
 // 不要了就摘掉；摘掉后 submit_plan 工具也随之消失。
-YumoAi.setPlanListener(null);
+YumoAi.setApiPlanListener(null);
 ```
 
 `ApiPlan` 的字段都是 public：`summary`（一句话）、`steps`（`Step.title` + `Step.detail`）、
@@ -307,7 +307,7 @@ YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」
 点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
 没注册处理方时卡片不会消失，玩家仍能看到计划内容。
 
-`setPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
+`setApiPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
 （动作流）；两者可以只挂一个。
 
 上面这四个类型的老版本（`AiTool`、`ToolReply`、`AiPlan`、`PlanListener`）已经标了

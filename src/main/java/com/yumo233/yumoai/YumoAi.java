@@ -456,13 +456,16 @@ public final class YumoAi {
     // ================================================================== 计划协议
 
     /**
-     * 设置计划监听器（新写法：参数用 {@link com.yumo233.yumoai.api.ApiPlanListener}）。
+     * 设置计划监听器（新写法，参数用 {@link com.yumo233.yumoai.api.ApiPlanListener}）。
      *
      * <p>语义和下面的 {@link #setPlanListener(PlanListener)} 一模一样，只是类型换成了对外那套。
-     * 旧重载原样保留，老 addon 不用改。传 {@code null} 取消监听。</p>
+     * 新代码用本方法；老的 {@code setPlanListener} 原样保留，老 addon 不用改。传 {@code null} 取消监听。</p>
+     *
+     * <p>没挂在 {@code setPlanListener} 这个名字上，是因为两个监听接口互不相干，
+     * 同名重载会让 {@code setPlanListener(null)} 变成有歧义、老 addon 反而编不过。</p>
      */
-    public static void setPlanListener(com.yumo233.yumoai.api.ApiPlanListener listener) {
-        // 旧重载在下面，别删
+    public static void setApiPlanListener(com.yumo233.yumoai.api.ApiPlanListener listener) {
+        // 旧 setPlanListener 在下面，别删
         if (listener == null) {
             setPlanListener((PlanListener) null);
             return;
