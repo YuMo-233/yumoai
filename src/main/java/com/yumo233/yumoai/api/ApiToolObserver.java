@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.tool;
+package com.yumo233.yumoai.api;
 
 /**
  * 工具执行过程的旁观者：模型调工具时，把「开始跑了」「跑完了」摊给玩家看。
@@ -10,7 +10,7 @@ package com.yumo233.yumoai.tool;
  * 单测 / 服务端没有客户端时直接内联），可以直接改界面。
  * 回调里抛异常只会记一条日志，不影响工具结果和对话。</p>
  */
-public interface ToolObserver {
+public interface ApiToolObserver {
 
     /**
      * 工具要开始跑了。

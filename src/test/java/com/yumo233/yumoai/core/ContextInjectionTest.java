@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.api.ApiTool;
 
 /**
  * 世界上下文注入（G-AICORE-25）。
@@ -37,7 +37,7 @@ class ContextInjectionTest {
     /** 按生产路径组一次请求，把请求体读成 JSON 树。 */
     private static JsonNode requestBody() {
         String system = YumoAiSession.resolveSystemPrompt("你好");
-        MessageCreateParams params = YumoAiClient.buildRequest("test-model", system, List.of(), (List<AiTool>) null);
+        MessageCreateParams params = YumoAiClient.buildRequest("test-model", system, List.of(), (List<ApiTool>) null);
         try {
             return JSON.readTree(JSON.writeValueAsString(params._body()));
         } catch (Exception e) {

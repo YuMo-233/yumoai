@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.yumo233.yumoai.core.YumoAiInlineHtml;
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiToolObserver;
 
 /**
  * 聊天区里的「工具调用记录」——纯状态容器，不碰 DOM、不碰模型上下文。
@@ -30,7 +30,7 @@ import com.yumo233.yumoai.tool.ToolObserver;
  * 在工具块里也渲染成 {@code <strong>}（粗体靠页面 CSS），HTML 注入照样只留文本；
  * {@code title} 属性只存原文、不掺标签，所以那边仍然只做转义。</p>
  */
-public final class ToolCallLog implements ToolObserver {
+public final class ToolCallLog implements ApiToolObserver {
 
     /** 行首的齿轮；不好看的终端字体请直接用原文。 */
     public static final String ICON = "⚙";

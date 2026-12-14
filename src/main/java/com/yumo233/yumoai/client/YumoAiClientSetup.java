@@ -115,7 +115,7 @@ public final class YumoAiClientSetup {
         }
 
         // ---- 计划卡片：玩法模组交出来的计划，默认界面负责显示成卡片 ----
-        // 只挂「显示」这一路，玩家自己的 setPlanListener 不受影响；没人挂 PlanListener 时
+        // 只挂「显示」这一路，玩家自己的 setPlanListener 不受影响；没人挂 ApiPlanListener 时
         // submit_plan 根本不会出现在工具列表里，这里也就永远不会被调到。
         YumoAiTools.setPlanCardListener(YumoAiUi::showPlan);
 

@@ -20,7 +20,7 @@ import com.yumo233.yumoai.core.NodeStatus;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.NodeKey;
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiHistory;
 import com.yumo233.yumoai.core.YumoAiSession;
@@ -372,15 +372,15 @@ public final class YumoAiCommands {
     }
 
     /** 一份够长的示例计划：摘要一行 + 6 步 + 风险一行，能把卡片内容撑满再量尺寸。 */
-    private static AiPlan demoPlan() {        AiPlan plan = new AiPlan();
+    private static ApiPlan demoPlan() {        ApiPlan plan = new ApiPlan();
         plan.summary = "把这块地改成自动浇水：挖沟、铺管道、接阀门、再接水源。";
         plan.steps = new ArrayList<>();
-        plan.steps.add(new AiPlan.Step("挖主沟", "从水源往东挖一条两格深的沟，长度先量一遍。"));
-        plan.steps.add(new AiPlan.Step("铺管道", "沟底铺主管道，接口要缠麻丝再拧死。"));
-        plan.steps.add(new AiPlan.Step("接阀门", "每六格装一个阀门，方便之后分区。"));
-        plan.steps.add(new AiPlan.Step("接水源", "把末端接回水井，注意留一格检修口。"));
-        plan.steps.add(new AiPlan.Step("回填压实", "回填土分层夯实，别把管道压扁。"));
-        plan.steps.add(new AiPlan.Step("试水验收", "开阀走一遍，看有没有渗漏点。"));
+        plan.steps.add(new ApiPlan.Step("挖主沟", "从水源往东挖一条两格深的沟，长度先量一遍。"));
+        plan.steps.add(new ApiPlan.Step("铺管道", "沟底铺主管道，接口要缠麻丝再拧死。"));
+        plan.steps.add(new ApiPlan.Step("接阀门", "每六格装一个阀门，方便之后分区。"));
+        plan.steps.add(new ApiPlan.Step("接水源", "把末端接回水井，注意留一格检修口。"));
+        plan.steps.add(new ApiPlan.Step("回填压实", "回填土分层夯实，别把管道压扁。"));
+        plan.steps.add(new ApiPlan.Step("试水验收", "开阀走一遍，看有没有渗漏点。"));
         plan.risk = "试水阶段地面会湿，先跟同队的说一声再开。";
         return plan;
     }

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.yumo233.yumoai.api.ApiPlan;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -208,7 +210,7 @@ class PlanTextTest {
         assertEquals(raw, PlanText.clean(raw));
     }
 
-    // ------------------------------------------------------------------ AiPlan.parse 接线
+    // ------------------------------------------------------------------ ApiPlan.parse 接线
 
     @Test
     @DisplayName("parse 出来的计划已经清洗过：玩家看到的是人话")
@@ -217,9 +219,9 @@ class PlanTextTest {
                 + "\"steps\":[{\"title\":\"使用 set_city_policy 工具\",\"detail\":\"把主城改成征兵\"},"
                 + "{\"title\":\"攒粮\",\"detail\":\"把粮仓补满\"}],"
                 + "\"risk\":\"kind 为 warning 的提示\"}";
-        AiPlan plan = AiPlan.parse(json);
+        ApiPlan plan = ApiPlan.parse(json);
         assertEquals(2, plan.steps.size(), plan.toJson());
-        for (AiPlan.Step step : plan.steps) {
+        for (ApiPlan.Step step : plan.steps) {
             assertFalse(step.title.contains("set_city_policy"), step.title);
             assertFalse(step.detail.toLowerCase().contains("kind"), step.detail);
         }
@@ -234,11 +236,11 @@ class PlanTextTest {
                 + "\"steps\":[{\"title\":\"先派信使\",\"detail\":\"去 {\\\"target\\\":\\\"city_2\\\"} 的赤岩王国送信\"},"
                 + "{\"title\":\"攒粮\",\"detail\":\"把粮仓补满\"}],"
                 + "\"risk\":\"{\\\"kind\\\":\\\"warning\\\"}\"}";
-        AiPlan plan = AiPlan.parse(json);
+        ApiPlan plan = ApiPlan.parse(json);
         assertNoParamGarbage(plan.summary);
         assertFalse(plan.summary.contains("toPolityId"), plan.summary);
         assertEquals(2, plan.steps.size(), plan.toJson());
-        for (AiPlan.Step step : plan.steps) {
+        for (ApiPlan.Step step : plan.steps) {
             assertNoParamGarbage(step.title);
             assertNoParamGarbage(step.detail);
             assertFalse(step.title.contains("target"), step.title);
@@ -255,7 +257,7 @@ class PlanTextTest {
         String json = "{\"summary\":\"攒兵\",\"steps\":["
                 + "{\"title\":\"send_mail\",\"detail\":\"declare_war\"},"
                 + "{\"title\":\"攒粮\",\"detail\":\"把粮仓补满\"}],\"risk\":\"\"}";
-        AiPlan plan = AiPlan.parse(json);
+        ApiPlan plan = ApiPlan.parse(json);
         assertEquals(1, plan.steps.size(), plan.toJson());
         assertEquals("攒粮", plan.steps.get(0).title);
     }
@@ -265,14 +267,14 @@ class PlanTextTest {
     void allInternalPlanIsRejected() {
         String json = "{\"summary\":\"send_mail\",\"steps\":["
                 + "{\"title\":\"send_mail\",\"detail\":\"declare_war\"}],\"risk\":\"\"}";
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> AiPlan.parse(json));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> ApiPlan.parse(json));
         assertTrue(e.getMessage().contains("人话"), e.getMessage());
     }
 
     @Test
     @DisplayName("摘要剃空时退化成第一步标题，不给玩家一张没标题的卡")
     void blankSummaryFallsBackToFirstStep() {
-        AiPlan plan = AiPlan.parse("{\"summary\":\"kind\",\"steps\":["
+        ApiPlan plan = ApiPlan.parse("{\"summary\":\"kind\",\"steps\":["
                 + "{\"title\":\"攒粮\",\"detail\":\"把粮仓补满\"}],\"risk\":\"\"}");
         assertEquals("攒粮", plan.summary);
     }

@@ -11,10 +11,10 @@ import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.YumoAiTools;
 import com.yumo233.yumoai.core.VisionCapability;
 import com.yumo233.yumoai.config.YumoAiConfig;
-import com.yumo233.yumoai.plan.AiPlan;
-import com.yumo233.yumoai.plan.PlanListener;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.api.ApiPlanListener;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolObserver;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.neoforged.fml.loading.FMLEnvironment;
@@ -130,7 +130,7 @@ public final class YumoAi {
      * 计划原文只在请求体里，不进聊天记录，也不会出现在消息区。</p>
      *
      * @param instruction 玩家想怎么改（他在输入框里打的话）
-     * @param planJson    当前计划原文（{@code AiPlan#toJson()}）
+     * @param planJson    当前计划原文（{@code ApiPlan#toJson()}）
      * @return 句柄
      */
     public static ChatHandle revisePlan(String instruction, String planJson) {
@@ -277,59 +277,13 @@ public final class YumoAi {
     // ================================================================== 工具调用
 
     /**
-    /**
-     * 注册一个工具（新写法：参数用 {@link com.yumo233.yumoai.api.ApiTool}）。
-     *
-     * <p>语义和下面的 {@link #registerTool(AiTool)} 一模一样，只是类型换成了对外那套。
-     * 旧重载原样保留，老 addon 不用改。</p>
-     */
-    public static void registerTool(com.yumo233.yumoai.api.ApiTool tool) {
-        // 旧重载在下面，别删
-        registerTool(new AiTool() {
-            @Override
-            public String name() {
-                return tool.name();
-            }
-
-            @Override
-            public String description() {
-                return tool.description();
-            }
-
-            @Override
-            public String inputSchemaJson() {
-                return tool.inputSchemaJson();
-            }
-
-            @Override
-            public String humanLabel() {
-                return tool.humanLabel();
-            }
-
-            @Override
-            public void execute(String inputJson, com.yumo233.yumoai.tool.ToolReply reply) {
-                tool.execute(inputJson, new com.yumo233.yumoai.api.ApiToolReply() {
-                    @Override
-                    public void ok(String resultJson) {
-                        reply.ok(resultJson);
-                    }
-
-                    @Override
-                    public void fail(String humanMessage) {
-                        reply.fail(humanMessage);
-                    }
-                });
-            }
-        });
-    }
-
-    /**
      * 注册一个工具，模型在对话里就能调用它。
      *
-     * <p>名字全局唯一（snake_case）；重复注册会抛 {@link IllegalArgumentException}。
+     * <p>参数是 {@link com.yumo233.yumoai.api.ApiTool}；名字全局唯一（snake_case），
+     * 重复注册会抛 {@link IllegalArgumentException}。
      * 注册后所有 {@link #chat} / {@link #sendPhoto} 都会把工具表带给模型。</p>
      */
-    public static void registerTool(AiTool tool) {
+    public static void registerTool(com.yumo233.yumoai.api.ApiTool tool) {
         YumoAiTools.register(tool);
     }
 
@@ -456,61 +410,24 @@ public final class YumoAi {
     // ================================================================== 计划协议
 
     /**
-     * 设置计划监听器（新写法，参数用 {@link com.yumo233.yumoai.api.ApiPlanListener}）。
-     *
-     * <p>语义和下面的 {@link #setPlanListener(PlanListener)} 一模一样，只是类型换成了对外那套。
-     * 新代码用本方法；老的 {@code setPlanListener} 原样保留，老 addon 不用改。传 {@code null} 取消监听。</p>
-     *
-     * <p>没挂在 {@code setPlanListener} 这个名字上，是因为两个监听接口互不相干，
-     * 同名重载会让 {@code setPlanListener(null)} 变成有歧义、老 addon 反而编不过。</p>
-     */
-    public static void setApiPlanListener(com.yumo233.yumoai.api.ApiPlanListener listener) {
-        // 旧 setPlanListener 在下面，别删
-        if (listener == null) {
-            setPlanListener((PlanListener) null);
-            return;
-        }
-        setPlanListener((PlanListener) plan -> listener.onPlan(plan));
-    }
-
-    /**
      * 设置计划监听器：设了之后模型多一个内置工具 {@code submit_plan}，
-     * 它把结构化计划交出来时回调 {@link PlanListener#onPlan(AiPlan)}。
+     * 它把结构化计划交出来时回调 {@link ApiPlanListener#onPlan(ApiPlan)}。
      *
      * <p>传 {@code null} 取消监听，{@code submit_plan} 也随之消失。
      * 内置聊天界面会同时把计划画成确认卡片，玩家点「就这么干」的动作走
      * {@link #setPlanConfirmHandler(Consumer)}。</p>
      */
-    public static void setPlanListener(PlanListener listener) {
+    public static void setPlanListener(ApiPlanListener listener) {
         YumoAiTools.setPlanListener(listener);
     }
 
     /**
-     * 设置「就这么干」处理方（新写法，参数用 {@link com.yumo233.yumoai.api.ApiPlan}）。
-     *
-     * <p>语义和下面的 {@link #setPlanConfirmHandler(Consumer)} 一模一样，只是类型换成了对外那套。
-     * 新代码用本方法；老的 {@code setPlanConfirmHandler} 原样保留，老 addon 不用改。传 {@code null} 取消。</p>
-     *
-     * <p>为什么不做成同名重载：{@code Consumer<AiPlan>} 与 {@code Consumer<ApiPlan>} 擦除后是同一个签名，
-     * 并存 javac 直接报 name clash；而放宽成 {@code Consumer<? super ApiPlan>} 又会把老写法
-     * {@code Consumer<AiPlan>} 挡在门外（{@code AiPlan} 是子类型，不是 super）。</p>
-     */
-    public static void setApiPlanConfirmHandler(Consumer<com.yumo233.yumoai.api.ApiPlan> handler) {
-        // 旧的 setPlanConfirmHandler 在下面，别删
-        if (handler == null) {
-            YumoAiTools.setPlanConfirmHandler(null);
-            return;
-        }
-        YumoAiTools.setPlanConfirmHandler(handler::accept);
-    }
-
-    /**
-     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link AiPlan} 原样交给它。
+     * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link ApiPlan} 原样交给它。
      *
      * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
      * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
      */
-    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
+    public static void setPlanConfirmHandler(Consumer<ApiPlan> handler) {
         YumoAiTools.setPlanConfirmHandler(handler);
     }
 
@@ -522,7 +439,7 @@ public final class YumoAi {
      * <p>全局只有一个，后设置的覆盖先设置的；传 {@code null} 取消。
      * 没设置时工具执行路径和 1.1.1 完全一致，不会有任何多余回调。</p>
      */
-    public static void setToolObserver(ToolObserver observer) {
+    public static void setToolObserver(ApiToolObserver observer) {
         YumoAiTools.setToolObserver(observer);
     }
 

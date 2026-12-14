@@ -13,11 +13,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 
-import com.yumo233.yumoai.plan.AiPlan;
-import com.yumo233.yumoai.plan.PlanListener;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolObserver;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.api.ApiPlanListener;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolObserver;
+import com.yumo233.yumoai.api.ApiToolReply;
 
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
@@ -30,7 +30,7 @@ import org.slf4j.LoggerFactory;
  * 「拿到这一轮要发的工具表」和「跑一个工具、最多等 15 秒」。</p>
  *
  * <p>注册表用名字做键，保持注册顺序（模型看到的工具顺序稳定）。内置的
- * {@code submit_plan} 不放在注册表里：只有挂了 {@link PlanListener} 时才会出现在快照末尾。</p>
+ * {@code submit_plan} 不放在注册表里：只有挂了 {@link ApiPlanListener} 时才会出现在快照末尾。</p>
  */
 public final class YumoAiTools {
 
@@ -49,24 +49,24 @@ public final class YumoAiTools {
     private static final int OBSERVER_BRIEF_MAX = 60;
 
     /** 工具名 → 工具；按注册顺序。所有读写都在 {@code this} 上同步。 */
-    private static final Map<String, AiTool> TOOLS = new LinkedHashMap<>();
+    private static final Map<String, ApiTool> TOOLS = new LinkedHashMap<>();
 
-    private static volatile PlanListener planListener;
+    private static volatile ApiPlanListener planListener;
 
     /** 工具过程观察者；null 表示没人要看，执行路径不会多做事。 */
-    private static volatile ToolObserver toolObserver;
+    private static volatile ApiToolObserver toolObserver;
 
     /** 模组自带的观察者（聊天区的工具记录）；和玩家那份并存。 */
-    private static volatile ToolObserver builtinObserver;
+    private static volatile ApiToolObserver builtinObserver;
 
     /** 内置聊天界面用的计划显示钩子，和玩家的 {@link #planListener} 各走各的。 */
-    private static volatile PlanListener planCardListener;
+    private static volatile ApiPlanListener planCardListener;
 
     /** 玩家点了「就这么干」之后真正执行计划的处理方。 */
-    private static volatile Consumer<AiPlan> planConfirmHandler;
+    private static volatile Consumer<ApiPlan> planConfirmHandler;
 
     /** 内置计划工具，无状态，只有挂了监听器时才进快照。 */
-    private static final AiTool PLAN_TOOL = new PlanTool();
+    private static final ApiTool PLAN_TOOL = new PlanTool();
 
     /** 跑工具的线程池：工具可能阻塞（等网络回执），不能占着对话线程。 */
     private static final ExecutorService WORKERS = Executors.newCachedThreadPool(r -> {
@@ -85,7 +85,7 @@ public final class YumoAiTools {
      *
      * @throws IllegalArgumentException 名字为空、叫 {@code submit_plan}、或者已经注册过
      */
-    public static synchronized void register(AiTool tool) {
+    public static synchronized void register(ApiTool tool) {
         if (tool == null) {
             throw new IllegalArgumentException("要注册的工具是空的。");
         }
@@ -121,8 +121,8 @@ public final class YumoAiTools {
      * <p>没有注册任何工具、也没挂计划监听器时返回空表；调用方据此决定请求里
      * 要不要带 {@code tools} 字段。</p>
      */
-    public static List<AiTool> snapshot() {
-        List<AiTool> out = new ArrayList<>();
+    public static List<ApiTool> snapshot() {
+        List<ApiTool> out = new ArrayList<>();
         synchronized (YumoAiTools.class) {
             out.addAll(TOOLS.values());
         }
@@ -133,7 +133,7 @@ public final class YumoAiTools {
     }
 
     /** 按名字找工具；内置计划工具只在挂了监听器时找得到。 */
-    public static AiTool find(String name) {
+    public static ApiTool find(String name) {
         if (name == null) {
             return null;
         }
@@ -146,7 +146,7 @@ public final class YumoAiTools {
     }
 
     /** 挂 / 摘计划监听器；摘了之后内置工具也不见了。 */
-    public static void setPlanListener(PlanListener listener) {
+    public static void setPlanListener(ApiPlanListener listener) {
         planListener = listener;
     }
 
@@ -156,11 +156,11 @@ public final class YumoAiTools {
     }
 
     /** 挂 / 摘工具过程观察者；null 取消。 */
-    public static void setToolObserver(ToolObserver observer) {
+    public static void setToolObserver(ApiToolObserver observer) {
         toolObserver = observer;
     }
 
-    public static ToolObserver toolObserver() {
+    public static ApiToolObserver toolObserver() {
         return toolObserver;
     }
 
@@ -172,11 +172,11 @@ public final class YumoAiTools {
      *
      * <p>由客户端初始化时挂上，默认一直开着；传 null 取消（只有单测会这么干）。</p>
      */
-    public static void setBuiltinObserver(ToolObserver observer) {
+    public static void setBuiltinObserver(ApiToolObserver observer) {
         builtinObserver = observer;
     }
 
-    public static ToolObserver builtinObserver() {
+    public static ApiToolObserver builtinObserver() {
         return builtinObserver;
     }
 
@@ -185,7 +185,7 @@ public final class YumoAiTools {
      *
      * <p>和玩家的 {@link #setPlanListener} 并存，互不影响；传 null 取消。</p>
      */
-    public static void setPlanCardListener(PlanListener listener) {
+    public static void setPlanCardListener(ApiPlanListener listener) {
         planCardListener = listener;
     }
 
@@ -194,7 +194,7 @@ public final class YumoAiTools {
      *
      * <p>传 null 取消；没挂处理方时点确认不会有任何执行。</p>
      */
-    public static void setPlanConfirmHandler(Consumer<AiPlan> handler) {
+    public static void setPlanConfirmHandler(Consumer<ApiPlan> handler) {
         planConfirmHandler = handler;
     }
 
@@ -205,8 +205,8 @@ public final class YumoAiTools {
      *
      * @return 真的交出去了返回 true；没挂处理方或处理方出错返回 false
      */
-    public static boolean confirmPlan(AiPlan plan) {
-        Consumer<AiPlan> handler = planConfirmHandler;
+    public static boolean confirmPlan(ApiPlan plan) {
+        Consumer<ApiPlan> handler = planConfirmHandler;
         if (handler == null || plan == null) {
             return false;
         }
@@ -241,7 +241,7 @@ public final class YumoAiTools {
      * <p>第一次 {@code ok/fail} 生效，之后静默忽略；工具抛异常按
      * 「工具执行出错：异常类名」失败，不把堆栈交给模型。</p>
      */
-    public static Outcome execute(AiTool tool, String inputJson, long timeoutMs) {
+    public static Outcome execute(ApiTool tool, String inputJson, long timeoutMs) {
         if (tool == null) {
             return new Outcome(false, "没有这个工具。");
         }
@@ -253,10 +253,10 @@ public final class YumoAiTools {
     }
 
     /** 真正跑工具；观察者的前后通知放在 {@link #execute} 里，这里只算结果。 */
-    private static Outcome runTool(AiTool tool, String inputJson, long timeoutMs) {
+    private static Outcome runTool(ApiTool tool, String inputJson, long timeoutMs) {
         String input = inputJson == null ? "{}" : inputJson;
         CompletableFuture<Outcome> future = new CompletableFuture<>();
-        ToolReply reply = new ToolReply() {
+        ApiToolReply reply = new ApiToolReply() {
             @Override
             public void ok(String resultJson) {
                 future.complete(new Outcome(true, resultJson == null ? "{}" : resultJson));
@@ -292,7 +292,7 @@ public final class YumoAiTools {
     }
 
     /**
-     * 跑内置计划工具：解析模型给的 JSON，把 {@link AiPlan} 交给监听器。
+     * 跑内置计划工具：解析模型给的 JSON，把 {@link ApiPlan} 交给监听器。
      *
      * <p>解析失败会把人话原因原样回去，模型可以改一版再交。</p>
      */
@@ -306,13 +306,13 @@ public final class YumoAiTools {
 
     /** 解析并投递计划；观察者的前后通知放在 {@link #submitPlan} 里。 */
     private static Outcome runSubmitPlan(String inputJson) {
-        PlanListener listener = planListener;
+        ApiPlanListener listener = planListener;
         if (listener == null) {
             return new Outcome(false, "现在没有配置计划接收方，先别交计划。");
         }
-        AiPlan plan;
+        ApiPlan plan;
         try {
-            plan = AiPlan.parse(inputJson);
+            plan = ApiPlan.parse(inputJson);
         } catch (IllegalArgumentException e) {
             return new Outcome(false, e.getMessage());
         }
@@ -323,7 +323,7 @@ public final class YumoAiTools {
                 } catch (Throwable t) {
                     LOGGER.warn("计划监听器抛异常", t);
                 }
-                PlanListener card = planCardListener;
+                ApiPlanListener card = planCardListener;
                 if (card != null) {
                     try {
                         card.onPlan(plan);
@@ -341,7 +341,7 @@ public final class YumoAiTools {
 
     // ------------------------------------------------------------------ 内置计划工具
 
-    private static final class PlanTool implements AiTool {
+    private static final class PlanTool implements ApiTool {
 
         private static final String SCHEMA = "{"
                 + "\"type\":\"object\","
@@ -384,7 +384,7 @@ public final class YumoAiTools {
         }
 
         @Override
-        public void execute(String inputJson, ToolReply reply) {
+        public void execute(String inputJson, ApiToolReply reply) {
             Outcome out = submitPlan(inputJson);
             if (out.ok) {
                 reply.ok(out.text);
@@ -396,7 +396,7 @@ public final class YumoAiTools {
 
     // ------------------------------------------------------------------ 小工具
 
-    private static String safeName(AiTool tool) {
+    private static String safeName(ApiTool tool) {
         try {
             return tool.name();
         } catch (Throwable t) {
@@ -405,7 +405,7 @@ public final class YumoAiTools {
     }
 
     /** 工具给玩家看的一句话；工具没写或写坏了就用「正在调用 工具名」。 */
-    private static String humanLabelOf(AiTool tool) {
+    private static String humanLabelOf(ApiTool tool) {
         String label = null;
         try {
             label = tool.humanLabel();
@@ -420,8 +420,8 @@ public final class YumoAiTools {
 
     /** 通知观察者「要开始跑了」；没观察者时直接返回，执行路径和以前一模一样。 */
     private static void notifyToolStart(String name, String humanLabel) {
-        ToolObserver external = toolObserver;
-        ToolObserver builtin = builtinObserver;
+        ApiToolObserver external = toolObserver;
+        ApiToolObserver builtin = builtinObserver;
         if (external == null && builtin == null) {
             return;
         }
@@ -447,8 +447,8 @@ public final class YumoAiTools {
 
     /** 通知观察者「跑完了」；brief 压成一行并截到 60 字以内。 */
     private static void notifyToolResult(String name, Outcome outcome) {
-        ToolObserver external = toolObserver;
-        ToolObserver builtin = builtinObserver;
+        ApiToolObserver external = toolObserver;
+        ApiToolObserver builtin = builtinObserver;
         if (external == null && builtin == null) {
             return;
         }

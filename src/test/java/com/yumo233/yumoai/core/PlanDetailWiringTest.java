@@ -12,7 +12,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 
 /**
  * 计划详情面板的接线：页面登记、系统提示里的「用人话写计划」、改计划时计划原文的去向。
@@ -67,9 +67,9 @@ class PlanDetailWiringTest {
     @Test
     @DisplayName("改计划：计划原文在附加系统段落里，拼在基础提示后面")
     void revisionExtraCarriesPlanText() {
-        AiPlan plan = new AiPlan();
+        ApiPlan plan = new ApiPlan();
         plan.summary = "先攒粮再征兵";
-        plan.steps.add(new AiPlan.Step("攒粮", "把粮仓补满"));
+        plan.steps.add(new ApiPlan.Step("攒粮", "把粮仓补满"));
         String json = plan.toJson();
 
         String extra = YumoAiClient.revisionExtra(json);
@@ -86,7 +86,7 @@ class PlanDetailWiringTest {
     @Test
     @DisplayName("改计划的指令进历史当用户话，计划原文不进历史（下次请求不会把它当聊天记录带回去）")
     void revisionInstructionIsHistoryTextButPlanIsNot() {
-        String json = new AiPlan().toJson();
+        String json = new ApiPlan().toJson();
         YumoAiSession.history().addUser("别打仗，先攒粮");
         String params = String.valueOf(YumoAiSession.history().toParams());
         assertTrue(params.contains("别打仗，先攒粮"), params);

@@ -26,11 +26,11 @@ import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.core.YumoAiSession;
 import com.yumo233.yumoai.core.PhotoStore;
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.NodeSelector;
 import com.yumo233.yumoai.core.NodeStatus;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiToolObserver;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -120,7 +120,7 @@ public final class YumoAiUi {
     }
 
     /** 模组自己的工具观察者：记一行，然后把消息区重画一遍。 */
-    private static final ToolObserver TOOL_RECORDER = new ToolObserver() {
+    private static final ApiToolObserver TOOL_RECORDER = new ApiToolObserver() {
         @Override
         public void onToolStart(String toolName, String humanLabel) {
             TOOL_LOG.onToolStart(toolName, humanLabel);
@@ -141,7 +141,7 @@ public final class YumoAiUi {
      *
      * <p>和玩家自己 {@code YumoAi.setToolObserver} 挂的那份互不影响。</p>
      */
-    public static ToolObserver toolRecordObserver() {
+    public static ApiToolObserver toolRecordObserver() {
         return TOOL_RECORDER;
     }
 
@@ -467,7 +467,7 @@ public final class YumoAiUi {
      * <p>由 {@code YumoAiTools} 在客户端线程回调；面板没开时只存状态，
      * 下次打开面板会直接画出来。</p>
      */
-    public static void showPlan(AiPlan plan) {
+    public static void showPlan(ApiPlan plan) {
         if (plan == null) {
             return;
         }
@@ -511,7 +511,7 @@ public final class YumoAiUi {
      * 玩家的原话照常作为一条用户消息进聊天记录 —— 注入的计划原文不进消息区。</p>
      */
     public static void submitPlanRevision() {
-        AiPlan plan = PlanCard.current();
+        ApiPlan plan = PlanCard.current();
         if (plan == null || !PlanCard.canDecide()) {
             statusText = "现在没有要改的计划。";
             logKey = "";
@@ -595,7 +595,7 @@ public final class YumoAiUi {
         if (card == null) {
             return;
         }
-        AiPlan plan = PlanCard.current();
+        ApiPlan plan = PlanCard.current();
         if (plan == null) {
             card.setInlineStyleProperty("display", "none");
             planKey = "";

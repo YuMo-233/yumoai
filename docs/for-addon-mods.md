@@ -127,7 +127,7 @@ YumoAi.setContextProvider((Supplier<String>) () -> {
 
 ```java
 import com.yumo233.yumoai.api.ApiTool;
-import com.yumo233.yumoai.api.ApiApiToolReply;
+import com.yumo233.yumoai.api.ApiToolReply;
 import net.minecraft.client.Minecraft;
 
 YumoAi.registerTool(new ApiTool() {
@@ -194,9 +194,9 @@ YumoAi.chat("我现在的坐标是多少？", new ChatCallbacks() {
 （面板里聊的、别的模组调的）都显示「正在查局势 / 查完了」，挂一个全局观察者：
 
 ```java
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiToolObserver;
 
-YumoAi.setToolObserver(new ToolObserver() {
+YumoAi.setToolObserver(new ApiToolObserver() {
     @Override
     public void onToolStart(String toolName, String humanLabel) {
         // 客户端线程；humanLabel 是工具自己给的大白话，比如「正在查局势」
@@ -260,9 +260,9 @@ mmproj 要去**主权重同一个 HuggingFace / ModelScope 仓库**里找 `mmpro
 
 ```java
 import com.yumo233.yumoai.api.ApiPlan;
-import com.yumo233.yumoai.api.ApiApiPlanListener;
+import com.yumo233.yumoai.api.ApiPlanListener;
 
-YumoAi.setApiPlanListener(new ApiPlanListener() {
+YumoAi.setPlanListener(new ApiPlanListener() {
     @Override
     public void onPlan(ApiPlan plan) {
         System.out.println("目标：" + plan.summary);
@@ -274,7 +274,7 @@ YumoAi.setApiPlanListener(new ApiPlanListener() {
 });
 
 // 不要了就摘掉；摘掉后 submit_plan 工具也随之消失。
-YumoAi.setApiPlanListener(null);
+YumoAi.setPlanListener(null);
 ```
 
 `ApiPlan` 的字段都是 public：`summary`（一句话）、`steps`（`Step.title` + `Step.detail`）、
@@ -291,7 +291,7 @@ ApiPlan back = ApiPlan.parse(json);   // 坏 JSON 会抛 IllegalArgumentExceptio
 玩家点「就这么干」时，yumoai 把那份 `ApiPlan` 原样交给你注册的处理方：
 
 ```java
-YumoAi.setApiPlanConfirmHandler(plan -> {
+YumoAi.setPlanConfirmHandler(plan -> {
     // 客户端线程，同步调用；这里真正执行计划（发命令、改世界都行）
     // 抛异常会被记日志吞掉，不影响界面。
     for (ApiPlan.Step step : plan.steps) {
@@ -299,21 +299,18 @@ YumoAi.setApiPlanConfirmHandler(plan -> {
     }
 });
 
-YumoAi.setApiPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
+YumoAi.setPlanConfirmHandler(null);   // 取消；取消后点「就这么干」不会有任何动作
 ```
 
-新写法用 `setApiPlanConfirmHandler`（吃 `ApiPlan`）。老写法 `YumoAi.setPlanConfirmHandler((Consumer<AiPlan>) plan -> {...})` 也照旧能编过，
-只是那个方法名没有对应 api 类型的版本——同名的两个重载在泛型擦除后签名相同，javac 不允许。
 
 点「算了」不会触发这个处理方，卡片收起并在聊天里留一条「已取消」。
 没注册处理方时卡片不会消失，玩家仍能看到计划内容。
 
-`setApiPlanListener` 只管「收到计划」（数据流），`setApiPlanConfirmHandler` 只管「玩家点了确认」
+`setPlanListener` 只管「收到计划」（数据流），`setPlanConfirmHandler` 只管「玩家点了确认」
 （动作流）；两者可以只挂一个。
 
-上面这四个类型的老版本（`AiTool`、`ToolReply`、`AiPlan`、`PlanListener`）已经标了
-`@Deprecated`，只为兼容保留：老代码一行不改照样编译，编译时多一条弃用提醒而已。
-新写的代码和本文档里的示例，一律用 `com.yumo233.yumoai.api` 里的那四个。
+对外只有 `com.yumo233.yumoai.api` 这一套类型：`ApiTool`、`ApiToolReply`、`ApiPlan`、
+`ApiPlanListener`、`ApiToolObserver`。没有第二套、也没有为兼容保留的旧类型。
 
 ## 8. 引擎
 
