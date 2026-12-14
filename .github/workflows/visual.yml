@@ -1,7 +1,7 @@
 name: Visual (云端拍图)
 
 # 薄壳：通用能力（Xvfb/llvmpipe、起客户端、HTTP 拍图、有效帧重拍、统计与耗时）
-# 全部在 mc-ai-scaffold 的 reusable workflow；本仓库只给场景脚本与判据。
+# 全部在 mc-adb 的 reusable workflow；本仓库只给场景脚本与判据。
 # 版本钉 tag @visual-v4，不写 @main，也不写开发分支名。
 on:
   workflow_dispatch:
@@ -45,7 +45,7 @@ on:
 
 jobs:
   shot:
-    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v4
+    uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v4
     with:
       scene: ${{ inputs.scene || 'yumoai/chat-panel' }}
       scenario: ci/visual/scenario/${{ inputs.scene || 'yumoai/chat-panel' }}.sh

@@ -27,7 +27,7 @@ if [ -z "$WANT_W" ] || [ -z "$WANT_H" ] || [ -z "$WANT_SCALE" ]; then
     exit 2
 fi
 
-: "${VB_LIB_DIR:?VB_LIB_DIR 未设置：云端由 reusable workflow 注入，本地跑请指向 mc-ai-scaffold 的 .github/visual 目录}"
+: "${VB_LIB_DIR:?VB_LIB_DIR 未设置：云端由 reusable workflow 注入，本地跑请指向 mc-adb 的 .github/visual 目录}"
 # shellcheck source=/dev/null
 . "$VB_LIB_DIR/lib.sh"
 

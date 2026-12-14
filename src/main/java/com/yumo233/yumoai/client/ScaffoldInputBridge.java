@@ -19,7 +19,7 @@ import net.neoforged.fml.ModList;
  * <h2>为什么是纯反射，而不是 {@code compileOnly}</h2>
  * <p>工单原来设想用 {@code compileOnly} + 懒加载。实际不行：脚手架没有 maven 发布点
  * （{@code build.gradle} 里虽有 {@code maven-publish} 插件但没有 publish 仓库），
- * 唯一产物是它自己机器上的 {@code build/libs/aiscaffold-1.0.0.jar}；一旦把绝对路径写进
+ * 唯一产物是它自己机器上的 {@code build/libs/mcadb-1.0.0.jar}；一旦把绝对路径写进
  * {@code build.gradle}，别人的机器和 CI（{@code .github/workflows/build.yml}）就直接编不过。
  * 所以这里用更彻底的一档：<b>全反射 + {@link Proxy}</b>，源码里不出现任何脚手架的
  * 类型引用，只有几个字符串常量。</p>
@@ -41,10 +41,10 @@ import net.neoforged.fml.ModList;
  */
 public final class ScaffoldInputBridge {
 
-    private static final String MOD_ID = "aiscaffold";
-    private static final String HOOKS_CLASS = "com.yumo233.aiscaffold.client.InjectionHooks";
-    private static final String CONTROL_CLASS = "com.yumo233.aiscaffold.client.AiControl";
-    private static final String OVERLAY_CLASS = "com.yumo233.aiscaffold.client.TakeoverOverlay";
+    private static final String MOD_ID = "mcadb";
+    private static final String HOOKS_CLASS = "com.yumo233.mcadb.client.InjectionHooks";
+    private static final String CONTROL_CLASS = "com.yumo233.mcadb.client.AiControl";
+    private static final String OVERLAY_CLASS = "com.yumo233.mcadb.client.TakeoverOverlay";
 
     /** 脚手架不在场时的兜底：接管胶囊的几何（GUI 坐标，镜像 TakeoverOverlay 的常量）。 */
     private static final int FALLBACK_OVERLAY_WIDTH = 180;
