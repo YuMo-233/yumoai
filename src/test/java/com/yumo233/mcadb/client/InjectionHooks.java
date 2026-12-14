@@ -1,4 +1,4 @@
-package com.yumo233.aiscaffold.client;
+package com.yumo233.mcadb.client;
 
 import java.util.ArrayList;
 import java.util.List;
