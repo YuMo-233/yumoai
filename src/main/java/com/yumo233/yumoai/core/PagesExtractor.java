@@ -15,9 +15,12 @@ import com.yumo233.yumoai.YumoAiMod;
 final class PagesExtractor {
     private static final String PAGES_RES_PREFIX = "yumoai-ai/pages/";
 
-    static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "plan-detail.html", "chat.css", "config.html", "config.css" };
+   static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "plan-detail.html", "chat.css",
+           "config.html", "config.css", "theme.css" };
 
-    private static final String VERSION_FILE = "version.txt";
+   private static final String VERSION_FILE = "version.txt";
+    /** 主题覆盖层文件名：默认模板只含注释，运行期由外部模组经 {@code YumoAiTheme} 改写。 */
+    public static final String THEME_FILE = "theme.css";
 
     /**
      * 把 jar 里的页面资源同步到 {@code <gameDir>/apricity/yumoai/ai/}。
@@ -41,7 +44,13 @@ final class PagesExtractor {
         // 于是 run/apricity/yumoai/ai/ 里的旧 CSS 一直没被覆盖，HUD 宽度实测还是 380。
         int changed = 0;
         for (String name : PAGE_FILES) {
-            changed += syncResource(PAGES_RES_PREFIX + name, dest.resolve(name));
+            if (THEME_FILE.equals(name)) {
+                // theme.css 是外部模组的主题覆盖层：只在本地缺失时铺一份默认空模板，
+                // 已经有内容就绝不覆盖，否则每次同步都会把别人设的皮肤冲掉。
+                changed += ensureDefaultOnly(PAGES_RES_PREFIX + name, dest.resolve(name));
+            } else {
+                changed += syncResource(PAGES_RES_PREFIX + name, dest.resolve(name));
+            }
         }
         if (jarVersion == null) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] jar 内没有 {}，页面资源可能不完整（本分支未包含页面文件时属正常）",
@@ -55,6 +64,14 @@ final class PagesExtractor {
         YumoAiMod.LOGGER.info("[yumoai-ai] 已同步 {} 个页面文件到 {}（jar version={}，本地 version={}）",
                 changed, dest.toAbsolutePath(), jarVersion, localVersion);
         return true;
+    }
+
+    /** 只在本地没有这个文件时铺一份默认模板；已有内容原样保留。返回 1 表示写了。 */
+    private static int ensureDefaultOnly(String resource, Path target) {
+        if (Files.isRegularFile(target)) {
+            return 0;
+        }
+        return copyResource(resource, target);
     }
 
     /**

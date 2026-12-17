@@ -79,6 +79,11 @@ public final class YumoAiUi {
         UiPages.ensurePages();
     }
 
+    /** 不重新同步文件，直接让 AUI 重扫页面资源（theme.css 被改写之后用）。 */
+    public static void reloadPages() {
+        UiPages.reloadPages();
+    }
+
     // ================================================================== 聊天状态（由 YumoAi 的回调驱动）
 
     /** 玩家刚发出一句话。 */
