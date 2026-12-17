@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test;
  * 面板里一个子元素都不剩，只剩实心底色 + 2px 边框 + 内阴影 —— 一整块空黑框。
  * 主人拍板按「空态整块隐藏」做，不塞占位文字。</p>
  *
- * <p>修法分两侧：Java 侧 {@code YumoAiUi#renderHud} 按 {@code hudLines} 是否为空切 body 上的
+ * <p>修法分两侧：Java 侧 {@code HudController#renderHud} 按 {@code hudLines} 是否为空切 body 上的
  * {@code hud-empty} 类；CSS 侧只对 {@code body.hud-empty.form-persistent-micro} 把
  * {@code .ya-hud-panel} 收掉。这个类把两侧都钉住，且<b>直接拿 chat.css 里真实的规则算</b>：
  * 用小号选择器匹配器对面板求一次 {@code display} 的级联结果，而不是在测试里复述一遍
@@ -38,7 +38,7 @@ import org.junit.jupiter.api.Test;
 class AuiHudEmptyStateTest {
 
     private static final String CHAT_CSS = "/yumoai-ai/pages/chat.css";
-    private static final String UI_SRC = "src/main/java/com/yumo233/yumoai/ui/YumoAiUi.java";
+    private static final String UI_SRC = "src/main/java/com/yumo233/yumoai/ui/HudController.java";
 
     /** 空态类名：CSS 与 Java 必须同一个 token，任一侧改名这里就红。 */
     private static final String EMPTY_CLASS = "hud-empty";
