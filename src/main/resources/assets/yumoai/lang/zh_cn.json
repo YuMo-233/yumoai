@@ -1,4 +1,5 @@
 {
   "key.categories.yumoai": "Yumo AI",
-  "key.yumoai.open_chat": "打开 AI 聊天面板"
+  "key.yumoai.open_chat": "打开 AI 聊天面板",
+  "key.yumoai.voice_hold": "按住说话（松开识别）"
 }

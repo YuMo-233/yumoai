@@ -1,0 +1,43 @@
+package com.yumo233.yumoai.client.voice;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import org.junit.jupiter.api.Test;
+
+/** PCM 字节 → 16 kHz float 的纯函数转换；不打开任何音频设备。 */
+class AudioCaptureTest {
+
+    private static byte[] pcm16(short... values) {
+        byte[] out = new byte[values.length * 2];
+        for (int i = 0; i < values.length; i++) {
+            out[2 * i] = (byte) (values[i] & 0xff);
+            out[2 * i + 1] = (byte) ((values[i] >> 8) & 0xff);
+        }
+        return out;
+    }
+
+    @Test
+    void sixteenKhzPassesThroughScaled() {
+        float[] s = AudioCapture.toFloat16k(pcm16((short) 16384, (short) -16384, (short) 0), 16000f);
+        assertEquals(3, s.length);
+        assertEquals(0.5f, s[0], 1e-4f);
+        assertEquals(-0.5f, s[1], 1e-4f);
+        assertEquals(0f, s[2], 1e-4f);
+    }
+
+    @Test
+    void fortyEightKhzIsAveragedDownByThree() {
+        float[] s = AudioCapture.toFloat16k(pcm16((short) 16384, (short) 16384, (short) 16384,
+                (short) -16384, (short) -16384, (short) -16384), 48000f);
+        assertEquals(2, s.length);
+        assertEquals(0.5f, s[0], 1e-4f);
+        assertEquals(-0.5f, s[1], 1e-4f);
+    }
+
+    @Test
+    void emptyAndOddPcmDoNotThrow() {
+        assertEquals(0, AudioCapture.toFloat16k(new byte[0], 16000f).length);
+        assertEquals(0, AudioCapture.toFloat16k(null, 16000f).length);
+        assertEquals(2, AudioCapture.toFloat16k(new byte[]{1, 2, 3, 4, 5}, 16000f).length);
+    }
+}
