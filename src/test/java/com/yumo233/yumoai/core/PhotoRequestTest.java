@@ -72,8 +72,8 @@ class PhotoRequestTest {
     }
 
     /** 拿这一轮真正要发的东西：{@code PHOTO_TURN_SINK} 截下来的。 */
-    private YumoAiClient.UserTurn sendPhotoTurn(String text, byte[] png, String extraContext, String imagePath) {
-        List<YumoAiClient.UserTurn> sink = new java.util.ArrayList<>(1);
+    private PromptComposer.UserTurn sendPhotoTurn(String text, byte[] png, String extraContext, String imagePath) {
+        List<PromptComposer.UserTurn> sink = new java.util.ArrayList<>(1);
         YumoAiClient.PHOTO_TURN_SINK = sink::add;
         YumoAiClient.Request request = YumoAiClient.sendPhoto(text, png, extraContext,
                 new NoopListener(), "D:/models/mmproj.gguf", imagePath, com.yumo233.yumoai.PhotoAim.block(12, 64, 34));
@@ -83,7 +83,7 @@ class PhotoRequestTest {
     }
 
     /** 这一轮真正要发出的请求体（system + 最后一条 user 消息）。 */
-    private JsonNode requestBody(YumoAiClient.UserTurn turn) throws Exception {
+    private JsonNode requestBody(PromptComposer.UserTurn turn) throws Exception {
         YumoAiHistory history = YumoAiSession.history().copy();
         history.addUser(turn.historyText(), turn.imagePath());
         MessageCreateParams params = YumoAiClient.buildRequest("m", YumoAiClient.systemPromptOf(turn),
@@ -129,7 +129,7 @@ class PhotoRequestTest {
     @Test
     void photo_degraded_request_still_goes_out_without_image() throws Exception {
         vision(State.NO);
-        YumoAiClient.UserTurn turn = sendPhotoTurn("看看这边",
+        PromptComposer.UserTurn turn = sendPhotoTurn("看看这边",
                 (PNG_HEADER + "shot").getBytes(java.nio.charset.StandardCharsets.UTF_8), "坐标 12 34 56，第 3 天",
                 "photos/shot-1-1.png");
 
@@ -150,7 +150,7 @@ class PhotoRequestTest {
     @Test
     void photo_degraded_keeps_photo_entry_in_history() {
         vision(State.NO);
-        YumoAiClient.UserTurn turn = sendPhotoTurn("", (PNG_HEADER + "shot").getBytes(),
+        PromptComposer.UserTurn turn = sendPhotoTurn("", (PNG_HEADER + "shot").getBytes(),
                 null, "photos/shot-2-2.png");
 
         assertEquals("", turn.historyText(), "玩家没写字 → 历史条目是纯图（界面上只显示照片）");
@@ -214,7 +214,7 @@ class PhotoRequestTest {
     void photo_request_degraded_sends_not_errors() throws Exception {
         vision(State.NO);
         final String[] errors = new String[1];
-        List<YumoAiClient.UserTurn> sink = new java.util.ArrayList<>(1);
+        List<PromptComposer.UserTurn> sink = new java.util.ArrayList<>(1);
         YumoAiClient.PHOTO_TURN_SINK = sink::add;
         YumoAiClient.Request request = YumoAiClient.sendPhoto("拍一张",
                 (PNG_HEADER + "shot").getBytes(java.nio.charset.StandardCharsets.UTF_8),
