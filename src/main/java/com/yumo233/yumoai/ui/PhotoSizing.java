@@ -1,6 +1,6 @@
 package com.yumo233.yumoai.ui;
 
-import com.yumo233.yumoai.core.PngSize;
+import com.yumo233.yumoai.model.PngSize;
 
 /**
  * 聊天里照片的<b>显式</b>盒尺寸：原图按「气泡可用宽 / 日志区可视高」等比缩放，取小的那个比夹紧。

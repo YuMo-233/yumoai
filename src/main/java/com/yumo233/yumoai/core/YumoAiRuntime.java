@@ -26,6 +26,8 @@ import com.google.gson.JsonParser;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
+import com.yumo233.yumoai.model.ModelIdentity;
+import com.yumo233.yumoai.model.NodeKey;
 
 import net.minecraft.client.Minecraft;
 
@@ -298,6 +300,20 @@ public final class YumoAiRuntime {
             }
             return modelId;
         }
+    }
+
+    /**
+     * 期望的模型标识：模型名怎么落到文件上，统一交给 {@link EnginePaths}，
+     * 算哈希交给 {@link ModelIdentity}。缺失时返回 unknown（此时只能走本机）。
+     *
+     * @param modelFile 配置里的模型名 / 路径（规则同 {@link EnginePaths#resolveModel}）
+     * @param home      引擎根目录
+     * @param cacheFile 模型标识缓存文件
+     */
+    public static String expectedModelId(String modelFile, Path home, Path cacheFile) {
+        Path resolved = EnginePaths.resolveModel(home, modelFile);
+        String id = ModelIdentity.compute(resolved, cacheFile);
+        return id == null ? ModelIdentity.UNKNOWN : id;
     }
 
     private static long sizeOrZero(Path p) {

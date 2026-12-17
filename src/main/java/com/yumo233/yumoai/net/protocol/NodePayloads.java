@@ -1,6 +1,6 @@
 package com.yumo233.yumoai.net.protocol;
 
-import com.yumo233.yumoai.core.NodeEntry;
+import com.yumo233.yumoai.model.NodeEntry;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

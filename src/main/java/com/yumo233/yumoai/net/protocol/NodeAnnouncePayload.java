@@ -1,6 +1,6 @@
 package com.yumo233.yumoai.net.protocol;
 
-import com.yumo233.yumoai.core.NodeEntry;
+import com.yumo233.yumoai.model.NodeEntry;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;

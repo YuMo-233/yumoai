@@ -43,6 +43,9 @@ import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.model.NodeSelector;
+import com.yumo233.yumoai.model.NodeStatus;
+import com.yumo233.yumoai.model.NodeTable;
 
 import net.minecraft.client.Minecraft;
 
