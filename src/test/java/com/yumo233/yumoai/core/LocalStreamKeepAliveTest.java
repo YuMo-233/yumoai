@@ -115,7 +115,7 @@ class LocalStreamKeepAliveTest {
         NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+        ConversationRunner.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
         long elapsed = millisSince(t0);
 
         assertNull(dead, "慢但活着的本机节点不许判死");
@@ -144,7 +144,7 @@ class LocalStreamKeepAliveTest {
         NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
 
         long t0 = System.nanoTime();
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+        ConversationRunner.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
         long elapsed = millisSince(t0);
 
         assertNotNull(dead, "进程都没了的本机节点必须判死");
@@ -191,7 +191,7 @@ class LocalStreamKeepAliveTest {
         Recorder rec = new Recorder();
         NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
 
-        YumoAiClient.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
+        ConversationRunner.Dead dead = YumoAiClient.attempt(-1L, turn(), node, rec);
 
         assertNull(dead);
         assertNull(rec.error.get(), "不该报错：" + rec.error.get());
@@ -229,7 +229,7 @@ class LocalStreamKeepAliveTest {
         Recorder rec = new Recorder();
         NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
         YumoAiClient.activeId = 42L;
-        AtomicReference<YumoAiClient.Dead> result = new AtomicReference<>();
+        AtomicReference<ConversationRunner.Dead> result = new AtomicReference<>();
         try {
             Thread reader = new Thread(() -> result.set(YumoAiClient.attempt(42L, turn(), node, rec)),
                     "yumoai-ai-chat-test");
@@ -255,8 +255,8 @@ class LocalStreamKeepAliveTest {
 
     // ------------------------------------------------------------------ 辅助
 
-    private static YumoAiClient.UserTurn turn() {
-        return new YumoAiClient.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null);
+    private static PromptComposer.UserTurn turn() {
+        return new PromptComposer.UserTurn("在吗", com.yumo233.yumoai.ChatTurn.chat("在吗"), null, null, null);
     }
 
     private static String textDelta(int index, String text) {
