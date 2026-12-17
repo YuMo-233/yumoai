@@ -76,7 +76,7 @@ class YumoAiThemeTest {
 
     @Test
     @DisplayName("未设置时读出空串；set 后读出 == 写入内容；clear 后回到空串")
-    void overrideRoundTrip(@TempDir Path dir) {
+    void overrideRoundTrip(@TempDir Path dir) throws IOException {
         // 1) 未设置：目录里还没有 theme.css，读回空串（默认外观）
         assertEquals("", YumoAiTheme.currentOverride(YumoAiTheme.readTheme(dir)), "未设置时应是无覆盖");
 
