@@ -15,7 +15,8 @@ import com.yumo233.yumoai.YumoAiMod;
 final class PagesExtractor {
     private static final String PAGES_RES_PREFIX = "yumoai-ai/pages/";
 
-   static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "plan-detail.html", "chat.css", "config.html", "config.css" };
+   static final String[] PAGE_FILES = { "chat-hud.html", "chat-screen.html", "plan-detail.html", "chat.css",
+           "config.html", "config.css", "theme.css" };
 
    private static final String VERSION_FILE = "version.txt";
     /** 主题覆盖层文件名：默认模板只含注释，运行期由外部模组经 {@code YumoAiTheme} 改写。 */
