@@ -67,15 +67,10 @@ final class PagesExtractor {
 
     /** 只在本地没有这个文件时铺一份默认模板；已有内容原样保留。返回 1 表示写了。 */
     private static int ensureDefaultOnly(String resource, Path target) {
-        try {
-            if (Files.isRegularFile(target)) {
-                return 0;
-            }
-            return copyResource(resource, target);
-        } catch (IOException e) {
-            YumoAiMod.LOGGER.warn("[yumoai-ai] 检查 {} 失败：{}", target, e.toString());
+        if (Files.isRegularFile(target)) {
             return 0;
         }
+        return copyResource(resource, target);
     }
 
     /**
