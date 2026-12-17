@@ -1,0 +1,28 @@
+# Yumo AI 自带术语（内置词库，只读；要覆盖同名文件放进 config/yumoai-ai/voice-lexicon/）
+# 普通行 = 正确词；写成 错词=>正确词 是强制替换规则；# 开头是注释。
+幽梦
+打开聊天面板
+语音输入
+按住说话
+拍照模式
+计划卡片
+硬件检测
+手动节点
+分享节点
+工具调用
+yumoai
+submit_plan
+set_recruit
+set_gate
+on
+off
+status
+model
+hud
+pos
+config
+hardware
+uirects
+plandemo
+chatdemo
+node

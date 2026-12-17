@@ -287,6 +287,16 @@ FireRedASR 官方 README 汇总表（同一测试集、同一口径）：
 
 ---
 
+## 阶段一 MVP 实现记录（代码见 `client/voice/`）
+
+- 绑定选型：ONNX Runtime Java `com.microsoft.onnxruntime:onnxruntime:1.22.0`（Maven Central，无传递依赖，manifest 带 `Automatic-Module-Name`，走 `asrLibs` + `jarJar` 内嵌）。sherpa-onnx 的 JVM jar 不在 Maven Central，Gradle 取不到，故不用。
+- 推理：纯 Java 移植 SenseVoice 前端（kaldi-native-fbank 80 维 fbank，25ms/10ms、hamming 窗、512 点 FFT、20–8000Hz 三角梅尔；LFR 7/6；CMVN 用模型 metadata 的 `neg_mean`/`inv_stddev`），ONNX 输入 `x [1,T,560]`、`x_length(int64)`、`language`、`text_norm`，输出 `logits` 做贪心 CTC。CPU `intraOp` 线程数取配置 2–4，`interOp=1`，零显存。
+- 模型来源：上面的 sherpa-onnx `asr-models` release 包（`model.onnx` 或 `model.int8.onnx` + `tokens.txt`）。FunASR/ModelScope 原版导出缺 metadata，会提示改用 sherpa 版本。
+- L0 纠错：`L0Corrector` 纯 Java，无需第三方拼音库。pinyin 表与内置词库由 `scripts/voice/gen_voice_data.mjs` 从 `mozillazg/pinyin-data` 与 `InventivetalentDev/minecraft-assets`（1.21.1 `zh_cn.json`）生成后入库。规则：显式规则 → 停用词保护 → 精确同音（至少一字相同）→ 同长度近音（≥3 字，声母/韵母近似）→ 增音节融合（如 恋人→烈焰人）。
+- 路径沿用 `EnginePaths.resolveHome`，模型目录相对 engine home，写绝对路径或越界退回默认 `models/asr/sensevoice-small-int8`。
+- 测试不碰真麦克风与真模型：L0、词库覆盖/追加、fbank/LFR、CTC 解码、流水线（假识别器）、路径规则均为纯 Java 单测。
+
+
 ## 引用与证据链接
 
 - SenseVoice 仓库（架构/多语/速度宣称）：[github.com/QwenAudio/SenseVoice](https://github.com/QwenAudio/SenseVoice)

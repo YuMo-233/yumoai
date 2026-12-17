@@ -2,6 +2,8 @@ package com.yumo233.yumoai.client;
 
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
+import com.yumo233.yumoai.client.voice.VoiceController;
+import com.yumo233.yumoai.client.voice.VoiceKeys;
 import com.yumo233.yumoai.command.YumoAiCommands;
 import com.yumo233.yumoai.command.YumoAiKeys;
 import com.yumo233.yumoai.config.YumoAiConfig;
@@ -95,6 +97,7 @@ public final class YumoAiClientSetup {
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
                 (InputEvent.MouseButton.Pre event) -> PhotoModeClient.onMouseButton(event));
         NeoForge.EVENT_BUS.addListener((InputEvent.Key event) -> PhotoModeClient.onKeyInput(event));
+        NeoForge.EVENT_BUS.addListener((InputEvent.Key event) -> VoiceKeys.onKeyInput(event));
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
                 (ScreenEvent.Opening event) -> PhotoModeClient.onScreenOpening(event));
         NeoForge.EVENT_BUS.addListener((RenderGuiLayerEvent.Post event) -> PhotoModeClient.onGuiLayer(event));
@@ -129,6 +132,10 @@ public final class YumoAiClientSetup {
 
     private static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(YumoAiKeys.OPEN_CHAT);
+        event.register(VoiceKeys.HOLD_TO_TALK);
+        // 按住说话需要按下/松开两个瞬间，不是 consumeClick；用 InputEvent.Key 直接收（见 VoiceKeys）。
+        // VoiceController 在 onRelease 之后才在后台打开模型，按下时只检查文件是否存在。
+        // （保留这条注释：说明为什么它不走 YumoAiKeys.handleTick 的 consumeClick 模式。）
     }
 
     /**

@@ -1417,6 +1417,63 @@ public final class YumoAiUi {
      * <p>按键策略：Enter 在这里先拦下来自己处理（AUI 的 DOM keydown 不一定把它当成文本键），
      * Esc 交给父类——{@code Screen.keyPressed} 收到 ESC 会走 {@code onClose()}。</p>
      */
+    // ================================================================== 语音输入
+
+    /** 语音识别完成后把文字填进聊天输入框；玩家确认或修改后按 Enter 走原来的发送路径。 */
+    public static void submitVoiceText(String text) {
+        String clean = text == null ? "" : text.trim();
+        if (clean.isEmpty()) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        runOnClientThread(mc, () -> {
+            Document doc = chatDoc();
+            if (doc != null) {
+                Element input = doc.getElementById("ya-input");
+                if (input != null) {
+                    String existing = input.getValue();
+                    String base = existing == null ? "" : existing;
+                    String merged = base.isEmpty() ? clean : base + clean;
+                    input.setValue(merged);
+                    if (input instanceof com.sighs.apricityui.element.AbstractText t) {
+                        t.setSelectionRange(merged.length(), merged.length(), "none");
+                    }
+                    draftInput = merged;
+                    statusText = "语音识别完成，确认或修改后按 Enter 发送。";
+                    setStatus(doc, statusText);
+                    return;
+                }
+            }
+            String current = draftInput == null ? "" : draftInput;
+            draftInput = current.isEmpty() ? clean : current + clean;
+            statusText = "语音识别完成，确认或修改后按 Enter 发送。";
+            chatScreen = new ChatScreen();
+            mc.setScreen(chatScreen);
+        });
+    }
+
+    /** 语音输入的中文提示（模型缺失、录音失败等）：面板开着就写状态栏，没开就打开面板显示。 */
+    public static void showVoiceMessage(String message) {
+        String text = message == null ? "" : message;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) {
+            return;
+        }
+        runOnClientThread(mc, () -> {
+            statusText = text;
+            Document doc = chatDoc();
+            if (doc != null) {
+                setStatus(doc, text);
+                return;
+            }
+            chatScreen = new ChatScreen();
+            mc.setScreen(chatScreen);
+        });
+    }
+
     public static final class ChatScreen extends ApricityScreen {
 
         public ChatScreen() {

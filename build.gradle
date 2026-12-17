@@ -170,6 +170,11 @@ configurations {
         // com.google.errorprone.annotations，okio 作为自动模块会读到两个，模块层解析失败。
         exclude group: 'com.google.errorprone', module: 'error_prone_annotations'
     }
+
+    // ONNX Runtime Java（语音识别）：单 jar 自带全平台 native，pom 无传递依赖。
+    // 同样只当「解析出 jar 列表」用，再当文件依赖塞给 implementation / runtime / jarJar。
+    asrLibs {
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -214,6 +219,16 @@ dependencies {
     implementation files(configurations.aiLibs)
     additionalRuntimeClasspath files(configurations.aiLibs)
     jarJar files(configurations.aiLibs)
+
+    // ---------------------------------------------------------------------------
+    // onnxruntime（语音识别推理）：SenseVoiceSmall int8 模型跑在 CPU 上，不占显存。
+    // 单 jar 139 MB 自带各平台 native，pom 没有传递依赖；有 Automatic-Module-Name，
+    // jarJar 可以嵌进成品 jar（模型权重不入库，由玩家自己下载放模型目录）。
+    // ---------------------------------------------------------------------------
+    asrLibs "com.microsoft.onnxruntime:onnxruntime:1.22.0"
+    implementation files(configurations.asrLibs)
+    additionalRuntimeClasspath files(configurations.asrLibs)
+    jarJar files(configurations.asrLibs)
 
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。

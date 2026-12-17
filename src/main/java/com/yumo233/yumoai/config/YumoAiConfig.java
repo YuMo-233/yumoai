@@ -58,6 +58,9 @@ public final class YumoAiConfig {
     private static final ModConfigSpec.ConfigValue<String> ENGINE_MMPROJ;
     private static final ModConfigSpec.IntValue ENGINE_IDLE_MINUTES;
     private static final ModConfigSpec.ConfigValue<List<? extends String>> SHARE_MANUAL_NODES;
+    private static final ModConfigSpec.BooleanValue VOICE_ENABLED;
+    private static final ModConfigSpec.ConfigValue<String> VOICE_MODEL_DIR;
+    private static final ModConfigSpec.IntValue VOICE_THREADS;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -106,6 +109,20 @@ public final class YumoAiConfig {
                 .comment("引擎空闲多少分钟自动停：超过这个时间没有对话请求就关掉 llama-server",
                         "下次发消息、按 V 或 /yumoai on 时会自动重启，0 = 不自动停（一直常驻）")
                 .defineInRange("idleMinutes", 10, 0, 1440);
+
+        b.pop();
+        b.push("voice");
+
+        VOICE_ENABLED = b
+                .comment("语音识别总开关（按住语音键说话，松开后识别结果填进聊天输入框）")
+                .define("enabled", true);
+        VOICE_MODEL_DIR = b
+                .comment("语音识别模型目录，只写相对引擎目录的路径（写绝对路径会退回默认值）",
+                        "目录里放 SenseVoiceSmall int8 模型（model.onnx 或 model.int8.onnx 和 tokens.txt）")
+                .define("modelDir", "models/asr/sensevoice-small-int8");
+        VOICE_THREADS = b
+                .comment("语音识别 CPU 线程数（2-4，不占显存）")
+                .defineInRange("threads", 2, 2, 4);
 
         b.pop();
         b.push("share");
@@ -210,6 +227,26 @@ public final class YumoAiConfig {
             return List.of();
         }
         return List.copyOf(raw);
+    }
+
+    /** 语音识别总开关。 */
+    public static boolean voiceEnabled() {
+        return !loaded() || VOICE_ENABLED.get();
+    }
+
+    /** 语音识别模型目录（相对引擎目录）。 */
+    public static String voiceModelDir() {
+        if (!loaded()) {
+            return "models/asr/sensevoice-small-int8";
+        }
+        String s = VOICE_MODEL_DIR.get();
+        return s == null || s.isBlank() ? "models/asr/sensevoice-small-int8" : s.trim();
+    }
+
+    /** 语音识别 CPU 线程数（2-4）。 */
+    public static int voiceThreads() {
+        int v = !loaded() ? 2 : VOICE_THREADS.get();
+        return Math.max(2, Math.min(4, v));
     }
 
     // ------------------------------------------------------------------ 写入（供配置页用）

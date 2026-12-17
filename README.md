@@ -14,6 +14,10 @@ Minecraft 1.21.1 / NeoForge 的**可复用 AI 对话核心模组**。
 
 - 进世界后左下角有只读 HUD，显示最近几条对话和引擎状态
 - 按 **V** 打开聊天面板（居中 720×520），Enter 发送，Esc 关闭
+- 按住 **B** 说话（可按键位设置里改）：松开后本地识别并纠错，文字填进聊天输入框，确认或修改后按 Enter 发送。录音与识别都在本机完成，不上传音频
+  - 模型：SenseVoiceSmall int8（CPU 推理，2–4 线程，不占显存）。下载 [sherpa-onnx 预导出的 `sensevoice-small-int8`](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2)，解压后把 `model.onnx`（或 `model.int8.onnx`）和 `tokens.txt` 放进 `<游戏目录>/yumoai-ai/models/asr/sensevoice-small-int8/`。模型不进仓库
+  - 本地词库：首次开语音会在 `config/yumoai-ai/voice-lexicon/` 释放内置词库（MC 物品/方块/实体名 + 本模组指令/工具名）。同名文件改它=覆盖内置，另加 `*.txt` = 追加；`#` 开头是注释，`错词=>正确词` 是强制替换规则
+  - 开关与线程数：`config/yumoai-client.toml` 的 `[voice]`（enabled / modelDir / threads）
 - `/yumoai on|off|status|model <名>` 管引擎
 - `/yumoai hud on|off`、`/yumoai hud pos <top-left|top-right|bottom-left|bottom-right> <x> <y>` 管 HUD
 - `/yumoai config` 打开配置页（模组列表里点 Config 是同一页）
@@ -67,4 +71,3 @@ YumoAi.chat("帮我规划这一关", new ChatCallbacks() {
 - 可以自由使用、修改、再分发，包括商用，无需另行申请授权。
 - 分发修改后的版本时，须保留许可证与版权声明，并注明你做了哪些改动（Apache 2.0 第 4 条）。
 - 许可证不授予商标使用权，模组名称与标识不随代码一起授权。
-
