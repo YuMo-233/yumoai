@@ -46,8 +46,8 @@ public final class YumoAiMod {
     public YumoAiMod(IEventBus modEventBus, ModContainer modContainer) {
         // 服务端配置两侧都要注册：单人游戏的集成服务器也要读这张表。
         modContainer.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER,
-                com.yumo233.yumoai.config.YumoAiServerConfig.SPEC,
-                com.yumo233.yumoai.config.YumoAiServerConfig.FILE_NAME);
+                com.yumo233.yumoai.server.YumoAiServerConfig.SPEC,
+                com.yumo233.yumoai.server.YumoAiServerConfig.FILE_NAME);
         com.yumo233.yumoai.server.YumoAiServerEvents.init();
 
         if (FMLEnvironment.dist == Dist.CLIENT) {

@@ -1,6 +1,5 @@
-package com.yumo233.yumoai.config;
+package com.yumo233.yumoai.server;
 
-import com.yumo233.yumoai.server.NodeRegistry;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 /**
