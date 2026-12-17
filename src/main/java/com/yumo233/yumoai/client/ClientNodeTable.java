@@ -1,10 +1,10 @@
 package com.yumo233.yumoai.client;
 
-import com.yumo233.yumoai.core.ModelIdentity;
-import com.yumo233.yumoai.core.NodeEntry;
-import com.yumo233.yumoai.core.NodeKey;
-import com.yumo233.yumoai.core.NodeStatus;
-import com.yumo233.yumoai.core.NodeTable;
+import com.yumo233.yumoai.model.ModelIdentity;
+import com.yumo233.yumoai.model.NodeEntry;
+import com.yumo233.yumoai.model.NodeKey;
+import com.yumo233.yumoai.model.NodeStatus;
+import com.yumo233.yumoai.model.NodeTable;
 import com.yumo233.yumoai.core.YumoAiRuntime;
 import com.yumo233.yumoai.net.protocol.NodeAnnouncePayload;
 import java.util.List;
@@ -18,7 +18,7 @@ import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 /**
  * 客户端侧的节点表缓存 + 上报。
  *
- * <p>服务端每次广播 {@code NodeTablePayload} 就往这里塞一份；{@link com.yumo233.yumoai.core.NodeSelector} 从
+ * <p>服务端每次广播 {@code NodeTablePayload} 就往这里塞一份；{@link com.yumo233.yumoai.model.NodeSelector} 从
  * {@link NodeTable} 里取表。
  * 上下线、能力变化、收到 {@code NodeQueryPayload} 时都走 {@link #announceNow()} 上报一次。
  */

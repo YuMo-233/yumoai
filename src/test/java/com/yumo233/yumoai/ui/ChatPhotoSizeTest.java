@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.yumo233.yumoai.core.PhotoStore;
-import com.yumo233.yumoai.core.PngSize;
+import com.yumo233.yumoai.model.PngSize;
 import com.yumo233.yumoai.core.YumoAiHistory;
 
 /**

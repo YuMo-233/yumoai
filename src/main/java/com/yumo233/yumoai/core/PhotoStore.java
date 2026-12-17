@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.model.PngSize;
 
 /**
  * 玩家拍下来的截图落盘，返回给界面用的相对路径。

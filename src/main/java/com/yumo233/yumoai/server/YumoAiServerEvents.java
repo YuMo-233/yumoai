@@ -1,7 +1,7 @@
 package com.yumo233.yumoai.server;
 
 import com.yumo233.yumoai.YumoAiMod;
-import com.yumo233.yumoai.core.NodeEntry;
+import com.yumo233.yumoai.model.NodeEntry;
 import com.yumo233.yumoai.net.protocol.NodeQueryPayload;
 import com.yumo233.yumoai.net.protocol.NodeTablePayload;
 import com.yumo233.yumoai.net.protocol.Protocol;

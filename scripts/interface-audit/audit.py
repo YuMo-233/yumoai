@@ -241,6 +241,7 @@ def main() -> int:
     edges = defaultdict(set)
     for p in files:
         sp = pkg_of(p)
+        edges[sp]  # 零出边的叶子包（L0，如 model）也要占到一行，否则会从表里消失
         for ln in read(p).splitlines():
             m = re.match(r"^import\s+(?:static\s+)?(" + re.escape(BASE_PKG) + r"\.[\w.]+);", ln.strip())
             if not m:

@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.yumoai.core.PngSize;
+import com.yumo233.yumoai.model.PngSize;
 import com.yumo233.yumoai.core.YumoAiHistory;
 
 /**

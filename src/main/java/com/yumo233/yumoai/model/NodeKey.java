@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.core;
+package com.yumo233.yumoai.model;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

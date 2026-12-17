@@ -15,6 +15,7 @@ import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiPlanListener;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolObserver;
+import com.yumo233.yumoai.model.NodeSelector;
 import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.neoforged.fml.loading.FMLEnvironment;

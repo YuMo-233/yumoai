@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.core;
+package com.yumo233.yumoai.model;
 
 import java.util.Locale;
 import java.util.UUID;

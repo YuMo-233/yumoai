@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yumo233.yumoai.core.NodeEntry;
-import com.yumo233.yumoai.core.NodeSelector;
-import com.yumo233.yumoai.core.NodeStatus;
+import com.yumo233.yumoai.model.NodeEntry;
+import com.yumo233.yumoai.model.NodeSelector;
+import com.yumo233.yumoai.model.NodeStatus;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
