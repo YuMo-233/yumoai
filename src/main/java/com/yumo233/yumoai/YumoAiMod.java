@@ -29,7 +29,7 @@ import org.slf4j.Logger;
  * 它不启动引擎、没有界面、也不读客户端配置。所以服务端可以放心装这个模组 ——
  * 装了只是多一张节点表，不装的话客户端会自动退化成「只用自己的本机引擎」。</p>
  *
- * <p>协议版本见 {@link com.yumo233.yumoai.net.YumoAiNetwork#VERSION}：两侧版本不一致时
+ * <p>协议版本见 {@link com.yumo233.yumoai.net.protocol.Protocol#VERSION}：两侧版本不一致时
  * 节点表会自动断开（NeoForge 拒掉连接），但不影响各自单机用。</p>
  *
  * <p>对外 API 的契约写在 {@link YumoAi} 的 javadoc 里，配套示例在

@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.net;
+package com.yumo233.yumoai.net.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

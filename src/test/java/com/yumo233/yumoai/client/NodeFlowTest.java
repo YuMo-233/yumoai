@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.yumo233.yumoai.core.NodeEntry;
 import com.yumo233.yumoai.core.NodeSelector;
 import com.yumo233.yumoai.core.NodeStatus;
-import com.yumo233.yumoai.net.NodePayloads;
+import com.yumo233.yumoai.net.protocol.NodePayloads;
 import com.yumo233.yumoai.server.NodeRegistry;
 import java.util.List;
 import java.util.UUID;

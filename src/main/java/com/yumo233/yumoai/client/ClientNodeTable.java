@@ -6,7 +6,7 @@ import com.yumo233.yumoai.core.NodeKey;
 import com.yumo233.yumoai.core.NodeStatus;
 import com.yumo233.yumoai.core.NodeTable;
 import com.yumo233.yumoai.core.YumoAiRuntime;
-import com.yumo233.yumoai.net.NodeAnnouncePayload;
+import com.yumo233.yumoai.net.protocol.NodeAnnouncePayload;
 import java.util.List;
 import java.util.UUID;
 import net.minecraft.client.Minecraft;

@@ -2,9 +2,9 @@ package com.yumo233.yumoai.server;
 
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.core.NodeEntry;
-import com.yumo233.yumoai.net.NodeQueryPayload;
-import com.yumo233.yumoai.net.NodeTablePayload;
-import com.yumo233.yumoai.net.YumoAiNetwork;
+import com.yumo233.yumoai.net.protocol.NodeQueryPayload;
+import com.yumo233.yumoai.net.protocol.NodeTablePayload;
+import com.yumo233.yumoai.net.protocol.Protocol;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.server.MinecraftServer;
@@ -133,6 +133,6 @@ public final class YumoAiServerEvents {
 
     /** 协议 id，日志里用。 */
     public static String protocolId() {
-        return YumoAiNetwork.NAMESPACE + "@" + YumoAiNetwork.VERSION;
+        return Protocol.NAMESPACE + "@" + Protocol.VERSION;
     }
 }

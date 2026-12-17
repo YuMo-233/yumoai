@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.net;
+package com.yumo233.yumoai.net.protocol;
 
 import io.netty.buffer.ByteBuf;
 import net.minecraft.network.codec.StreamCodec;
