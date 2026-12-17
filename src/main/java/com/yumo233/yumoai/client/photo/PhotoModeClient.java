@@ -6,7 +6,6 @@ import com.yumo233.yumoai.PhotoAim;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.core.YumoAiSession;
-import com.yumo233.yumoai.ui.YumoAiUi;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -69,6 +68,8 @@ public final class PhotoModeClient {
     private static String pendingCaption = "";
     /** 按下快门那一刻定下来的取景坐标。 */
     private static PhotoAim pendingAim;
+    /** 这次拍照流程绑定的回调（失败时用它把原因交给发起点）；没绑定就是空实现。 */
+    private static ChatCallbacks pendingCallbacks = new ChatCallbacks() { };
 
     private PhotoModeClient() {
     }
@@ -95,12 +96,24 @@ public final class PhotoModeClient {
      * @param caption 输入框里已经打好的字，随照片一起发；可以是空串
      */
     public static void requestPhoto(String caption) {
+        requestPhoto(caption, new ChatCallbacks() { });
+    }
+
+    /**
+     * 同 {@link #requestPhoto(String)}，额外带一个回调：取景 / 截图失败时调它的
+     * {@link ChatCallbacks#onPhotoFailed(String)}。发起点（默认界面）靠它拿到失败原因。
+     *
+     * @param caption   输入框里已经打好的字，随照片一起发；可以是空串
+     * @param callbacks 失败通知回调；传 {@code null} 当空实现
+     */
+    public static void requestPhoto(String caption, ChatCallbacks callbacks) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
             YumoAiMod.LOGGER.info("[yumoai-ai] 没有世界，拍照按钮这次不响应。");
             return;
         }
         pendingCaption = caption == null ? "" : caption;
+        pendingCallbacks = callbacks == null ? new ChatCallbacks() { } : callbacks;
         overlayLogged = false;
         pendingEnter = true;
     }
@@ -111,6 +124,7 @@ public final class PhotoModeClient {
         reopenChat = false;
         pendingCaption = "";
         pendingAim = null;
+        pendingCallbacks = new ChatCallbacks() { };
         MODES.exit();
         SHUTTER_HUD.restore();
         restoreHud();
@@ -270,11 +284,13 @@ public final class PhotoModeClient {
         }
         String caption = pendingCaption == null ? "" : pendingCaption;
         PhotoAim aim = pendingAim == null ? PhotoAim.none() : pendingAim;
+        ChatCallbacks callbacks = pendingCallbacks;
         pendingCaption = "";
         pendingAim = null;
+        pendingCallbacks = new ChatCallbacks() { };
         if (!result.ok()) {
             YumoAiMod.LOGGER.info("[yumoai-ai] 拍照失败：{}", result.problem());
-            YumoAiUi.noteFailed(result.problem());
+            callbacks.onPhotoFailed(result.problem());
             return;
         }
         YumoAiMod.LOGGER.info("[yumoai-ai] 照片已发送：PNG {} 字节，取景 {}。",
@@ -323,6 +339,7 @@ public final class PhotoModeClient {
     private static void exitToChat(String why) {
         pendingCaption = "";
         pendingAim = null;
+        pendingCallbacks = new ChatCallbacks() { };
         hidingOverlay = false;
         overlayLogged = false;
         SHUTTER_HUD.restore();
