@@ -44,6 +44,28 @@ final class UiPages {
         }
     }
 
+    /**
+     * 无条件让 AUI 重扫页面资源（已打开的 HUD / 面板会按新样式重建 DOM）。
+     *
+     * <p>和 {@link #ensurePages()} 的区别：这里不做 jar → 运行目录的同步、不看有没有文件变化，
+     * 直接调 {@code ClientLoader.reloadResources()}；给 {@code YumoAiTheme} 写完 theme.css 后用。</p>
+     */
+    public static void reloadPages() {
+        Minecraft mc = Minecraft.getInstance();
+        Runnable reload = () -> {
+            try {
+                ClientLoader.reloadResources();
+            } catch (Throwable t) {
+                YumoAiMod.LOGGER.warn("[yumoai-ai] 重载页面资源失败：{}", t.toString());
+            }
+        };
+        if (mc == null) {
+            reload.run();
+        } else {
+            runOnClientThread(mc, reload);
+        }
+    }
+
     /** 记录 / 清空当前聊天面板引用（登出时清 null）。 */
     static void setChatScreen(YumoAiUi.ChatScreen screen) {
         chatScreen = screen;

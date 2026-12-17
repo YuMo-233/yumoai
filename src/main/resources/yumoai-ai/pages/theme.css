@@ -1,0 +1,7 @@
+/*
+ * yumoai 主题覆盖层（默认留空，保持清新马卡龙外观不变）。
+ *
+ * 本文件由 AUI 页面在基础样式（chat.css / config.css）之后加载，只追加样式或覆盖
+ * CSS 变量，不删基础样式。别的模组请通过 com.yumo233.yumoai.api.YumoAiTheme
+ * 的 setOverride / clearOverride 改写运行目录里的这一份，不要改模组 jar。
+ */
