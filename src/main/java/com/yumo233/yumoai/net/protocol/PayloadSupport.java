@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.net;
+package com.yumo233.yumoai.net.protocol;
 
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
@@ -17,7 +17,7 @@ final class PayloadSupport {
     }
 
     static ResourceLocation id(String path) {
-        return ResourceLocation.fromNamespaceAndPath(YumoAiNetwork.NAMESPACE, path);
+        return ResourceLocation.fromNamespaceAndPath(Protocol.NAMESPACE, path);
     }
 
     /**

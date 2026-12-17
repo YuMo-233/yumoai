@@ -2,6 +2,10 @@ package com.yumo233.yumoai.net;
 
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.client.ClientNodeTable;
+import com.yumo233.yumoai.net.protocol.NodeAnnouncePayload;
+import com.yumo233.yumoai.net.protocol.NodeQueryPayload;
+import com.yumo233.yumoai.net.protocol.NodeTablePayload;
+import com.yumo233.yumoai.net.protocol.Protocol;
 import com.yumo233.yumoai.server.NodeRegistry;
 import com.yumo233.yumoai.server.YumoAiServerEvents;
 import net.neoforged.api.distmarker.Dist;
@@ -20,10 +24,11 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 @EventBusSubscriber(modid = YumoAiMod.MODID)
 public final class YumoAiNetwork {
 
-    public static final String NAMESPACE = "yumoai";
+    /** 指向 {@link Protocol#NAMESPACE} 的别名，保 net 包内旧调用点不破。 */
+    public static final String NAMESPACE = Protocol.NAMESPACE;
 
-    /** 协议版本。1 → 2 是加入节点表。 */
-    public static final int VERSION = 2;
+    /** 指向 {@link Protocol#VERSION} 的别名。 */
+    public static final int VERSION = Protocol.VERSION;
 
     private YumoAiNetwork() {
     }

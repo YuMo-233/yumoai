@@ -1,4 +1,4 @@
-package com.yumo233.yumoai.net;
+package com.yumo233.yumoai.net.protocol;
 
 import com.yumo233.yumoai.core.NodeEntry;
 import java.util.List;
