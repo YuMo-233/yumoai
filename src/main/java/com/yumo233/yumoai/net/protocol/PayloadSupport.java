@@ -8,7 +8,7 @@ import net.minecraft.resources.ResourceLocation;
 /**
  * 四个 payload 共用的样板：类型常量 + 把字节数组塞进 buf 的 codec。
  *
- * <p>网络协议版本号 {@link YumoAiNetwork#VERSION} 不匹配时 NeoForge 会直接拒绝握手，所以字段布局
+ * <p>网络协议版本号 {@link Protocol#VERSION} 不匹配时 NeoForge 会直接拒绝握手，所以字段布局
  * 一旦变化必须同时把版本号 +1。
  */
 final class PayloadSupport {
