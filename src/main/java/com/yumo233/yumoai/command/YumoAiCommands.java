@@ -14,9 +14,9 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.YumoAiMod;
-import com.yumo233.yumoai.client.ClientNodeTable;
 import com.yumo233.yumoai.core.NodeSelector;
 import com.yumo233.yumoai.core.NodeStatus;
+import com.yumo233.yumoai.core.NodeTable;
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.NodeKey;
@@ -265,7 +265,7 @@ public final class YumoAiCommands {
         NodeStatus cur = NodeSelector.get().current();
         tell(ctx, cur.hudText() + (cur.available() ? "（" + cur.describe() + "）" : ""));
 
-        List<NodeEntry> entries = ClientNodeTable.get().entries();
+        List<NodeEntry> entries = NodeTable.get().entries();
         if (entries.isEmpty()) {
             tell(ctx, "服务器节点表：空（服务端没装 yumoai，或者没人共享）。");
         } else {
