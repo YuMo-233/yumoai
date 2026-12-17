@@ -51,6 +51,15 @@ public interface ChatCallbacks {
     }
 
     /**
+     * 可选：拍照模式下取景或截图失败，这张照片没拍成。
+     *
+     * <p>参数是可以直接念给玩家听的中文，不是异常堆栈。默认什么都不做——
+     * 默认界面在聊天流程里注册自己的实现，把提示显示在消息区。</p>
+     */
+    default void onPhotoFailed(String humanMessage) {
+    }
+
+    /**
      * 可选：回复被 {@code max_tokens} 截断了（说不完）。
      *
      * <p>只在你覆写了这个方法时才有意义。它会在 {@link #onDone} <b>之前</b>

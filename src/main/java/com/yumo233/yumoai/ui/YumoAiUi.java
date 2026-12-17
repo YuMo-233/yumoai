@@ -1097,7 +1097,12 @@ public final class YumoAiUi {
                     }
                 }
                 draftInput = "";
-                PhotoModeClient.requestPhoto(typed);
+                PhotoModeClient.requestPhoto(typed, new com.yumo233.yumoai.ChatCallbacks() {
+                    @Override
+                    public void onPhotoFailed(String humanMessage) {
+                        noteFailed(humanMessage);
+                    }
+                });
             });
         }
 
