@@ -9,7 +9,11 @@ import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
-import com.sighs.apricityui.layout.Box;
+import com.sighs.apricityui.layout.ScrollLayout;
+import com.sighs.apricityui.layout.Size;
+import com.sighs.apricityui.style.Text;
+import com.yumo233.yumoai.PhotoAim;
+import com.yumo233.yumoai.PhotoAttachment;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiToolObserver;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
@@ -44,7 +48,7 @@ final class ChatTranscriptView {
     static {
         // 记录插在哪：历史里已经有多少条 + 待发的那句用户消息占不占位。
         TOOL_LOG.setAnchorSource(() ->
-                YumoAiSession.history().size() + (ChatSessionController.pendingUser == null && ChatSessionController.pendingImage == null ? 0 : 1));
+                YumoAiSession.history().size() + (ChatSessionController.pendingUser == null && ChatSessionController.pendingImages.isEmpty() ? 0 : 1));
     }
 
     /** 模组自己的工具观察者：记一行，然后把消息区重画一遍。 */
@@ -88,19 +92,16 @@ final class ChatTranscriptView {
     static Document boundChatDoc;
     /** 打开面板后要先把焦点塞进输入框，等下一帧 AUI 布局完成再做。 */
     static boolean focusPending;
-    /** 内容变了要滚到底，但布局可能还没算完，所以下一帧再滚一次。 */
-    static boolean scrollPending;
-    /** 上一次渲染 log 用的「内容指纹」，变了才重建 DOM。 */
+    private static final PhotoDraft DRAFT = ChatSessionController.DRAFT;
+    private static final TranscriptScroll SCROLL = new TranscriptScroll();
+    private static List<PhotoAttachment> renderedPhotos;
+    private static boolean renderDirty;
+    private static boolean latestVisible;
+    private static String renderedText = "";
     static String logKey = "";
 
-    /**
-     * 照片尺寸重试倒计时（tick）：面板刚开的那几帧日志区还没排版，
-     * {@code getClientWidth/getClientHeight} 量回 0，照片可用空间就算不出来。
-     * 这时只记一个倒计时，接下来几 tick 再算一次；量到之后指纹自己会变、DOM 自己会重画。
-     */
-    static int photoSizeRetry;
-    /** 等版面的上限（tick）：AUI 在首次渲染那一帧就排完版，10 tick 足够宽裕，超时就先用样式表兜着。 */
-    static final int PHOTO_SIZE_RETRY_TICKS = 10;
+    /** 计算气泡与照片时所用的正文可视尺寸。面板停靠后可能和首帧不同。 */
+    private static Size measuredPort;
 
     // ================================================================== 聊天面板 DOM
 
@@ -144,8 +145,20 @@ final class ChatTranscriptView {
             return;
         }
         boundChatDoc = doc;
+        renderedPhotos = null;
+        SCROLL.follow();
         logKey = "";
 
+        latestVisible = false;
+        Element latest = doc.getElementById("ya-latest");
+        if (latest != null) {
+            latest.setInlineStyleProperty("display", "none");
+            latest.addEventListener("click", e -> {
+                e.preventDefault();
+                SCROLL.follow();
+                focusPending = true;
+            });
+        }
         Element send = doc.getElementById("ya-send");
         if (send != null) {
             send.addEventListener("click", e -> {
@@ -161,37 +174,23 @@ final class ChatTranscriptView {
             });
         }
 
-        // 拍照：把输入框里已经打好的字带走，关面板去取景（真正的切屏在下一个 tick 做，
-        // 见 PhotoModeClient.requestPhoto —— 现在还在 AUI 的点击派发里）。
-        // 清空输入框 + 压光标这套和 sendFromInput 一样，理由见那边。
         Element photo = doc.getElementById("ya-photo");
         if (photo != null) {
             photo.addEventListener("click", e -> {
                 e.preventDefault();
-                if (ChatSessionController.busy) {
-                    setStatus(doc, "上一句还没答完，等它说完。");
+                if (ChatSessionController.busy || DRAFT.full()) {
+                    setStatus(doc, DRAFT.full() ? "最多 4 张，移除一张后可继续拍。" : "请等当前回复结束再拍。");
                     return;
                 }
-                Element field = doc.getElementById("ya-input");
-                String typed = field == null ? "" : field.getValue();
-                if (field != null) {
-                    field.setValue("");
-                    if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
-                        editable.setSelectionRange(0, 0, "none");
-                    }
-                }
-                ChatSessionController.draftInput = "";
-                PhotoModeClient.requestPhoto(typed, new com.yumo233.yumoai.ChatCallbacks() {
-                    @Override
-                    public void onPhotoFailed(String humanMessage) {
-                        ChatSessionController.noteFailed(humanMessage);
+                PlanPanelController.captureChatDraft();
+                PhotoModeClient.requestPhoto(ChatSessionController.draftInput, new com.yumo233.yumoai.ChatCallbacks() {
+                    @Override public void onPhotoFailed(String problem) {
+                        ChatSessionController.noteFailed(problem);
                     }
                 });
             });
         }
 
-        // 计划卡：整张卡（摘要、行内「展开」、节点链预览、状态行）都能点开详情面板。
-        // 决定按钮只在详情面板里 —— 卡片不塞按钮，省下的高度留给步骤预览。
         Element planCard = doc.getElementById("ya-plan");
         if (planCard != null) {
             planCard.addEventListener("click", e -> {
@@ -250,12 +249,75 @@ final class ChatTranscriptView {
         PlanPanelController.captureChatDraft();
         UiPages.chatScreen = null;
         boundChatDoc = null;
+        measuredPort = null;
         focusPending = false;
-        scrollPending = false;
+        renderedPhotos = null;
+        renderDirty = false;
+        renderedText = "";
         logKey = "";
     }
 
-    /** 从输入框取内容发出去（Enter / 发送按钮都走这里）。 */
+    static String attachPhoto(String caption, byte[] png, PhotoAim aim) {
+        if (DRAFT.full()) return "一条消息最多附 4 张照片。";
+        List<String> protectedPaths = new ArrayList<>(PhotoStore.referencedPaths(YumoAiSession.history().snapshot()));
+        for (PhotoAttachment photo : DRAFT.photos()) protectedPaths.add(photo.imagePath());
+        String path = PhotoStore.save(YumoAiRuntime.gameDir(), png, protectedPaths);
+        if (path == null || path.isBlank()) return "照片未能保存，文字和已有照片仍在。";
+        if (!DRAFT.add(new PhotoAttachment(png, path, aim))) return "照片还在发送，请稍后再拍。";
+        ChatSessionController.draftInput = caption == null ? "" : caption;
+        ChatSessionController.errorText = null;
+        ChatSessionController.statusText = "按 Enter 发送，Esc 关闭";
+        return null;
+    }
+
+    private static void renderDraft(Document doc) {
+        Element tray = doc.getElementById("ya-attachments");
+        if (tray == null) return;
+        List<PhotoAttachment> photos = DRAFT.photos();
+        if (photos.equals(renderedPhotos)) return;
+        renderedPhotos = photos;
+        tray.setInlineStyleProperty("display", photos.isEmpty() ? "none" : "flex");
+        StringBuilder html = new StringBuilder();
+        for (int i = 0; i < photos.size(); i++) {
+            html.append("<div class=\"ya-attachment\"><img src=\"")
+                    .append(photos.get(i).imagePath()).append("\" alt=\"照片 ").append(i + 1)
+                    .append("\"><button class=\"ya-remove\" id=\"ya-remove-").append(i)
+                    .append("\" title=\"移除照片 ").append(i + 1).append("\"><span>×</span></button></div>");
+        }
+        tray.setInnerHTML(html.toString());
+        for (int i = 0; i < photos.size(); i++) {
+            PhotoAttachment photo = photos.get(i);
+            Element remove = doc.getElementById("ya-remove-" + i);
+            if (remove != null) remove.addEventListener("click", e -> {
+                e.preventDefault();
+                if (!DRAFT.remove(photo)) return;
+                ChatSessionController.statusText = "按 Enter 发送，Esc 关闭";
+                ChatSessionController.errorText = null;
+                renderChat(doc);
+                focusPending = true;
+            });
+        }
+        Element button = doc.getElementById("ya-photo");
+        if (button != null) button.setTextContent(photos.isEmpty() ? "拍照" : DRAFT.full() ? "已满" : "再拍");
+    }
+
+    static void restoreComposer(String text) {
+        Document doc = chatDoc();
+        Element field = doc == null ? null : doc.getElementById("ya-input");
+        String current = field == null ? ChatSessionController.draftInput : field.getValue();
+        if (current != null && !current.isEmpty() && !text.equals(current)) {
+            text = text.isEmpty() ? current : text + " " + current;
+        }
+        ChatSessionController.draftInput = text;
+        if (field != null) {
+            field.setValue(text);
+            if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
+                editable.setSelectionRange(text.length(), text.length(), "none");
+            }
+        }
+        focusPending = true;
+    }
+
     static void sendFromInput() {
         Document doc = chatDoc();
         if (doc == null) {
@@ -266,7 +328,7 @@ final class ChatTranscriptView {
             return;
         }
         String text = input.getValue();
-        if (text == null || text.isBlank()) {
+        if (DRAFT.empty() && (text == null || text.isBlank())) {
             setStatus(doc, "先说点什么吧。");
             return;
         }
@@ -274,8 +336,21 @@ final class ChatTranscriptView {
             setStatus(doc, "上一句还没答完，等它说完。");
             return;
         }
-        input.setValue("");
+        if (!DRAFT.empty()) {
+            YumoAi.sendPhotos(text, DRAFT.photos(), null, null);
+            return;
+        }
+        clearComposer();
+        YumoAi.chat(text, null);
+    }
+
+    static void clearComposer() {
         ChatSessionController.draftInput = "";
+        Document doc = chatDoc();
+        Element input = doc == null ? null : doc.getElementById("ya-input");
+        if (input == null) return;
+        input.setValue("");
+        focusPending = true;
         // AUI 的 Element#setValue 只换 value、不挪光标：发完这一句光标还停在上句的长度上，
         // 下次打字 insertText 会做 value.substring(0, cursor) 直接抛
         // StringIndexOutOfBoundsException（Range [0, N) out of bounds for length 0）崩客户端。
@@ -283,13 +358,11 @@ final class ChatTranscriptView {
         if (input instanceof com.sighs.apricityui.element.AbstractText editable) {
             editable.setSelectionRange(0, 0, "none");
         }
-        // 交给统一入口：它会通知本类更新 pending/live 状态，回调走 null 就行。
-        com.yumo233.yumoai.YumoAi.chat(text, null);
     }
 
     static void setStatus(Document doc, String text) {
         Element status = doc.getElementById("ya-status");
-        if (status != null) {
+        if (status != null && !java.util.Objects.equals(status.getTextContent(), text)) {
             status.setTextContent(text == null ? "" : text);
         }
     }
@@ -301,6 +374,8 @@ final class ChatTranscriptView {
      * 流式增长的那一条单独按 id 更新，不会闪。</p>
      */
     private static void renderChat(Document doc) {
+        renderDirty = false;
+        renderDraft(doc);
         Element log = doc.getElementById("ya-log");
         if (log == null) {
             return;
@@ -308,47 +383,48 @@ final class ChatTranscriptView {
         List<YumoAiHistory.Entry> snapshot = YumoAiSession.history().snapshot();
         // 指纹里必须带上工具记录（条数 + 每行状态）：工具结束时历史没动，
         // 不把记录算进去的话 DOM 不会重建，那一行就永远停在「进行中」。
-        // 覆盖层形态也算进指纹：窗口拉大/缩小换了形态（例如 modal-small 只留最近 2 轮）时要重画。
+        // 覆盖层形态也算进指纹：窗口拉大/缩小换了形态时要重画。
         String form = AuiViewportCompensation.appliedForm(doc);
         // 照片的可用空间也在指纹里：它变了照片就该重算尺寸（G-AICORE-57）。
-        PhotoSizing photos = photoSizing(log);
+        measuredPort = ScrollLayout.metrics(log).port();
+        PhotoSizing photos = photoSizing(measuredPort);
         // 气泡宽度同理（G-AICORE-65）：内联 width 是 Java 算的，消息区宽度变了就得重画。
-        BubbleSizing bubbles = bubbleSizing(log);
-        if (!photos.measured() || !bubbles.measured()) {
-            // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
-            photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
-        }
-        String key = ChatLogHtml.key(snapshot, ChatSessionController.pendingUser, ChatSessionController.pendingImage, ChatSessionController.errorText, TOOL_LOG, photos, bubbles)
+        BubbleSizing bubbles = bubbleSizing(log, (int) Math.floor(measuredPort.width()));
+        String key = ChatLogHtml.key(snapshot, ChatSessionController.pendingUser, String.join("\u0003", ChatSessionController.pendingImages), ChatSessionController.errorText, TOOL_LOG, photos, bubbles)
                 + "\u0002" + (form == null ? "" : form);
-        if (!key.equals(logKey)) {
+        boolean rebuilt = !key.equals(logKey);
+        if (rebuilt) {
             logKey = key;
-            rebuildLog(doc, log, snapshot, ChatSessionController.liveText, photos, bubbles);
+            rebuildLog(log, snapshot, ChatSessionController.liveText, photos, bubbles);
         }
 
         // 流式中那一句：有 id 就更新文本，没有就整块重写（新建元素的
         // setTextContent 不可靠，见 rebuildLog 的注释）。
         Element live = doc.getElementById("ya-live");
-        if (!ChatSessionController.liveText.isEmpty()) {
+        if (!ChatSessionController.liveText.isEmpty() && !rebuilt && !renderedText.equals(ChatSessionController.liveText)) {
             if (live == null) {
-                rebuildLog(doc, log, snapshot, ChatSessionController.liveText, photos, bubbles);
+                rebuildLog(log, snapshot, ChatSessionController.liveText, photos, bubbles);
                 live = doc.getElementById("ya-live");
             } else {
                 live.setInnerHTML(ChatLogHtml.bubbleText(ChatSessionController.liveText));
             }
             // 流式气泡的长度每帧都在变：宽度也得跟着重算，否则它会一直停在
             // 第一次量到的那个宽度上（短的时候窄，后面挤成一条细长条）。
-            applyLiveWidth(live, bubbles, ChatSessionController.liveText);
-        } else if (live != null) {
+            if (live != null) applyLiveWidth(live, bubbles, ChatSessionController.liveText);
+        } else if (live != null && ChatSessionController.liveText.isEmpty()) {
             // 说完了：内容已经在历史里重画过了，这条临时气泡收掉。
             doc.removeElement(live);
         }
 
-        setStatus(doc, ChatSessionController.statusText);
+        renderedText = ChatSessionController.liveText;
+        String status = ChatSessionController.statusText;
+        if (!renderedText.isEmpty() && ChatSessionController.busy) status = "正在回复…";
+        if (!DRAFT.empty() && ChatSessionController.errorText == null) {
+            status = DRAFT.photos().size() + " / " + PhotoDraft.LIMIT + " 张待发送  ·  可继续编辑";
+        }
+        setStatus(doc, status);
         PlanPanelController.renderPlanCard(doc);
-        scrollLogToBottom();
-        scrollPending = true;
     }
-
 
     /**
      * 一次性把整块消息区写成 HTML 串（拼装逻辑在 {@link ChatLogHtml}，那边是纯函数、有单测）。
@@ -360,15 +436,13 @@ final class ChatTranscriptView {
      * 的小空方块；流式那条之所以看着正常，是因为它每帧都在已挂载节点上重新 setTextContent。
      * {@code setInnerHTML} 走的是把 HTML 解析成子树再整体替换，只有一次改动，实测正常。</p>
      */
-    private static void rebuildLog(Document doc, Element log, List<YumoAiHistory.Entry> snapshot,
+    private static void rebuildLog(Element log, List<YumoAiHistory.Entry> snapshot,
                                    String liveText, PhotoSizing photos, BubbleSizing bubbles) {
-        List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
-        // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
-        List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
-        log.setInnerHTML(ChatLogHtml.build(shown, ChatSessionController.pendingUser, ChatSessionController.pendingImage, ChatSessionController.errorText, liveText, tools,
-                EMPTY_HINT, photos, bubbles));
+        // 空间变小时仍可滚回旧消息，工具记录的位置也和历史保持一致。
+        log.setInnerHTML(ChatLogHtml.buildWithPhotos(snapshot, ChatSessionController.pendingUser,
+                ChatSessionController.pendingImages, ChatSessionController.errorText, liveText,
+                TOOL_LOG.entries(), EMPTY_HINT, photos, bubbles));
     }
-
 
     /**
      * 气泡宽度（GUI px）：按消息区<b>内容</b>宽算出两侧的上限，再配一把文本度量。
@@ -379,38 +453,20 @@ final class ChatTranscriptView {
      * 那边取 {@code CssLength.numberValue()}，{@code width: 68%} 会变成 68px 的窄条，
      * 所以要在 Java 这侧折成裸 px 再下发。</p>
      *
-     * <p>度量用 Minecraft 自己的字体宽度，跟 AUI 的 {@code Client.getDefaultFontWidth}
-     * （{@code ceil(font.width(text))}）是同一套，差一两个像素由 {@link BubbleSizing#WIDTH_SLACK} 兜。</p>
-     *
-     * @return 日志区还没排版（量回 0）时返回 {@link BubbleSizing#NONE}
+     * <p>按聊天区实际字体逐行量宽。原版 9px 和沙盘主题 13px 的文字宽度不同。
+     * 使用只读的 measureLine，避免改写滚动区缓存中的文字。</p>
      */
-    private static BubbleSizing bubbleSizing(Element log) {
-        Box padding = Box.of(log);
-        int content = (int) Math.floor(log.getClientWidth() - padding.getPaddingHorizontal());
+    private static BubbleSizing bubbleSizing(Element log, int content) {
         int selfMax = BubbleSizing.maxWidthFor(ChatLogHtml.BUBBLE_WIDTH_RATIO, content);
         int otherMax = BubbleSizing.maxWidthFor(ChatLogHtml.OTHER_BUBBLE_WIDTH_RATIO, content);
-        return BubbleSizing.of(selfMax, otherMax, ChatTranscriptView::measureTextWidth);
-    }
-
-    /**
-     * 一段文字不折行时最宽那一行占多少像素（多行取最长行）。
-     *
-     * <p>取整口径跟 AUI 的 {@code getDefaultFontWidth} 一致：逐行 {@code ceil} 再取最大，
-     * 不是先取最大再 ceil —— 两者会差 1px，而 1px 就够让最后一个字掉到下一行。</p>
-     */
-    private static int measureTextWidth(String text) {
-        if (text == null || text.isEmpty()) {
-            return 0;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.font == null) {
-            return 0;
-        }
-        int widest = 0;
-        for (String line : text.split("\n", -1)) {
-            widest = Math.max(widest, (int) Math.ceil(mc.font.width(line)));
-        }
-        return widest;
+        return BubbleSizing.of(selfMax, otherMax, value -> {
+            Text font = Text.of(log);
+            double widest = 0;
+            for (String line : value.split("\n", -1)) {
+                widest = Math.max(widest, Text.measureLine(font, line));
+            }
+            return (int) Math.ceil(widest);
+        });
     }
 
     /**
@@ -424,56 +480,52 @@ final class ChatTranscriptView {
         live.setInlineStyleProperty("width", width > 0 ? width + "px" : "");
     }
 
-    /**
-     * 照片可用空间（GUI px）：气泡最宽能有多宽（日志区<b>内容</b>宽的 68%）× 日志区可视高（60%）。
-     *
-     * <p>为什么要真量：面板宽高跟着窗口和覆盖层预算形态变（{@code --ya-ov-w/--ya-ov-h}、
-     * {@code calc(100vw - 16px)}），写死 360×250 只是默认值，小窗下就错得离谱。
-     * {@code getClientWidth/getClientHeight} 是 CSSOM 的 padding box，和 CSS 里
-     * {@code max-width:68%} 的百分比基数（内容盒）只差一圈 10px 内边距，扣掉即对齐。</p>
-     *
-     * <p>只量<b>容器</b>不量图片本身：图片盒是我们的产物，量它就成了「按渲染反查高度」，
-     * 晚一帧还和内容指纹打架（主人明确不要这条路）。</p>
-     *
-     * @return 量不到（面板刚开、还没排版，或宽高为 0）时返回 {@link PhotoSizing#NONE}
-     */
-    private static PhotoSizing photoSizing(Element log) {
-        Box padding = Box.of(log);
-        int maxWidth = (int) Math.floor(
-                ChatLogHtml.BUBBLE_WIDTH_RATIO * (log.getClientWidth() - padding.getPaddingHorizontal()));
-        int maxHeight = (int) Math.floor(
-                ChatLogHtml.LOG_HEIGHT_RATIO * (log.getClientHeight() - padding.getPaddingVertical()));
+    /** 滚动视窗已扣除内边距、边框和滚动条，两种气泡使用同一份已排版的尺寸。 */
+    private static PhotoSizing photoSizing(Size port) {
+        int maxWidth = (int) Math.floor(ChatLogHtml.BUBBLE_WIDTH_RATIO * port.width());
+        int maxHeight = (int) Math.floor(ChatLogHtml.LOG_HEIGHT_RATIO * port.height());
         return PhotoSizing.of(maxWidth, maxHeight,
                 path -> PhotoStore.sizeOf(YumoAiRuntime.gameDir(), path));
     }
 
-    /**
-     * 小号对话框只留最近几轮对话：按预算高度分档，不认形态名（预算表加档不用改这里）。
-     * 一轮按「用户 + AI」两条算：高度 &lt; 170 留 2 轮（4 条），&lt; 140 留 1 轮（2 条）。
-     */
-    private static List<YumoAiHistory.Entry> trimForForm(Document doc, List<YumoAiHistory.Entry> snapshot) {
-        AuiViewportCompensation.Plan plan = AuiViewportCompensation.appliedPlan(doc);
-        if (plan == null) {
-            return snapshot;
-        }
-        int keep = plan.height() < 140 ? 2 : plan.height() < 170 ? 4 : Integer.MAX_VALUE;
-        if (snapshot.size() <= keep) {
-            return snapshot;
-        }
-        return new ArrayList<>(snapshot.subList(snapshot.size() - keep, snapshot.size()));
+    static void followNewTurn() { SCROLL.follow(); }
+
+    static void streamChanged() { renderDirty = true; }
+
+    static void beforeFrame() {
+        if (renderDirty) renderChatNow();
     }
 
-    /** 把消息区滚到最底（每次现取元素，不缓存）。 */
-    private static void scrollLogToBottom() {
-        Document doc = chatDoc();
-        if (doc == null) {
-            return;
-        }
+    static void afterFrame() {
+        Document doc = boundChatDoc;
+        if (doc == null || !doc.isActive()) return;
         Element log = doc.getElementById("ya-log");
-        if (log == null) {
-            return;
+        if (log == null) return;
+        double target = log.getTargetScrollTop();
+        Size area = ScrollLayout.metrics(log).port();
+        // 初始布局、停靠和附件栏切换都可能改变可视区域。等下一帧与新文字一起排版。
+        if (area.width() > 0 && area.height() > 0 && !area.equals(measuredPort)) renderDirty = true;
+        double port = area.height();
+        double next = SCROLL.update(log.scrollHeight, port, target, log.isScrollbarInteractionActive());
+        if (next != target) log.setScrollTop(next);
+        // 固定行高，按钮切换时不改变消息区高度或用户正在看的行。
+        boolean show = port > 0 && !SCROLL.following() && log.scrollHeight > port + 0.5;
+        if (show != latestVisible) {
+            latestVisible = show;
+            Element latest = doc.getElementById("ya-latest");
+            if (latest != null) latest.setInlineStyleProperty("display", show ? "block" : "none");
         }
-        log.scrollTo(0, log.scrollHeight);
+    }
+
+    static boolean page(int direction) {
+        Document doc = chatDoc();
+        Element log = doc == null ? null : doc.getElementById("ya-log");
+        if (log == null || log.getClientHeight() <= 0) return false;
+        double port = ScrollLayout.metrics(log).port().height();
+        if (port <= 0 || log.scrollHeight <= port) return false;
+        double target = log.getTargetScrollTop() + direction * port * 0.85;
+        log.setScrollTop(Math.clamp(target, 0, log.scrollHeight - port));
+        return true;
     }
 
     /** HUD 里那一行的文字：纯图条目用「[照片]」占位，别让「你：」后面空着。 */
@@ -492,7 +544,7 @@ final class ChatTranscriptView {
         return one.length() > LINE_MAX_CHARS ? one.substring(0, LINE_MAX_CHARS) + "…" : one;
     }
 
-    /** 面板：延迟聚焦 / 延迟滚动（客户端 tick 里调）。 */
+    /** 面板：延迟聚焦（客户端 tick 里调）。 */
     static void flushPending() {
         if (focusPending) {
             focusPending = false;
@@ -500,18 +552,6 @@ final class ChatTranscriptView {
             if (input != null) {
                 input.focus();
             }
-        }
-        if (scrollPending) {
-            scrollPending = false;
-            scrollLogToBottom();
-        }
-    }
-
-    /** 照片尺寸等版面：面板刚开的那几帧量不到日志区高矮，照片就没写显式尺寸。 */
-    static void tickPhotoSizeRetry() {
-        if (photoSizeRetry > 0) {
-            photoSizeRetry--;
-            renderChatNow();
         }
     }
 

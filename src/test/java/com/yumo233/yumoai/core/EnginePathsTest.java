@@ -105,6 +105,8 @@ class EnginePathsTest {
         Files.delete(models.resolve("a.gguf"));
         touch(models.resolve("b-model.gguf"));
         touch(models.resolve("z-model.gguf"));
+        touch(models.resolve("MMPROJ-F16.gguf"));
+        assertEquals("MMPROJ-F16.gguf", EnginePaths.resolveMmproj(home, "MMPROJ-F16.gguf").getFileName().toString());
         touch(models.resolve("readme.txt"));
 
         assertEquals("b-model.gguf", EnginePaths.resolveModel(home, "").getFileName().toString());

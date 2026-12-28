@@ -1,5 +1,7 @@
 package com.yumo233.yumoai.core;
 
+import java.util.List;
+
 import com.anthropic.models.messages.MessageParam;
 import com.yumo233.yumoai.ChatTurn;
 
@@ -11,7 +13,8 @@ final class PromptComposer {
 
     /** 系统提示 = 基础提示（+ 世界状态等）+ 本次请求的附加段落。 */
     static String systemPrompt(UserTurn turn) {
-        return composeSystemPrompt(YumoAiSession.resolveSystemPrompt(turn.chatTurn()), turn.extraSystem());
+        String base = YumoAiSession.resolveSystemPrompt(turn.chatTurn(), turn.imagePaths().size());
+        return composeSystemPrompt(base, turn.extraSystem());
     }
 
     /**
@@ -61,9 +64,18 @@ final class PromptComposer {
      * @param chatTurn    这一轮的类型（普通对话 / 拍照轮）和玩家说的话，上下文来源按它计算
      * @param photoMessage 带图的 user 消息；{@code null} = 纯文字
      * @param extraSystem 只进请求体的系统提示附加段
-     * @param imagePath   截图落盘的相对路径，历史里按它画照片
+     * @param imagePaths  截图落盘的相对路径，按发送顺序排列
+     * @param requiresVision 换节点时也必须确认视觉能力
      */
     record UserTurn(String historyText, ChatTurn chatTurn, MessageParam photoMessage, String extraSystem,
-                    String imagePath) {
+                    List<String> imagePaths, boolean requiresVision) {
+        UserTurn(String historyText, ChatTurn chatTurn, MessageParam photoMessage, String extraSystem,
+                 String imagePath) {
+            this(historyText, chatTurn, photoMessage, extraSystem, YumoAiHistory.pathsOf(imagePath), false);
+        }
+
+        String imagePath() {
+            return imagePaths.isEmpty() ? null : imagePaths.getFirst();
+        }
     }
 }

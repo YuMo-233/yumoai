@@ -1,5 +1,6 @@
 package com.yumo233.yumoai;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -345,7 +346,7 @@ public final class YumoAi {
      * 同 {@link #sendPhoto(String, byte[], String, ChatCallbacks)}，额外带上这张照片拍的是哪儿。
      *
      * <p>坐标会进 {@link ChatTurn}，注册的 {@link ContextSource} 按它决定要不要描述那块地形。
-     * 默认聊天面板的拍照按钮走的是这一条；模组没有坐标就传 {@link PhotoAim#none()}。</p>
+     * 模组没有坐标就传 {@link PhotoAim#none()}。聊天面板用 {@link #sendPhotos} 发送已确认的草稿。</p>
      *
      * @param aim 取景坐标，{@code null} 按「没打到地面」算
      */
@@ -379,6 +380,19 @@ public final class YumoAi {
                 aim == null ? PhotoAim.none() : aim);
     }
 
+    /** 发送 1 到 4 张已保存的截图与一段文字。要求当前节点支持视觉。 */
+    public static ChatHandle sendPhotos(String text, List<PhotoAttachment> photos, String extraContext,
+                                        ChatCallbacks callbacks) {
+        ChatCallbacks cb = callbacks == null ? new ChatCallbacks() { } : callbacks;
+        if (!isClient()) {
+            cb.onError("AI 对话只能在客户端用，服务端没有界面也没有引擎。");
+            return CancelledHandle.INSTANCE;
+        }
+        String userText = text == null ? "" : text;
+        return YumoAiClient.sendPhotos(userText, photos, extraContext, wrapCallbacks(cb),
+                paths -> YumoAiUi.notePhotosSent(userText, paths));
+    }
+
     /**
      * 由客户端本帧画面拍一张 PNG，拍照流程内部用（截图前会先把取景框藏起来）。
      *
@@ -393,10 +407,10 @@ public final class YumoAi {
     static String degradedNotice(String imagePath) {
         boolean saved = imagePath != null && !imagePath.isBlank();
         if (!saved) {
-            return "当前模型看不了图，截图也没存下，就把你说的这句话发过去了。";
+            return "当前模型看不了图，截图也没存下，这轮只发文字。";
         }
         return "当前模型看不了图，截图已存下（第 " + PhotoStore.savedCount()
-                + " 张）；已经把画面描述和你说的话一起发过去了。";
+                + " 张）；这轮只发文字。";
     }
 
     /**

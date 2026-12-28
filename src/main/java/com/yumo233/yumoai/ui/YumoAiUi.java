@@ -92,6 +92,18 @@ public final class YumoAiUi {
     }
 
     /** 玩家刚发出一条消息（可能带截图）。 */
+    public static void notePhotosSent(String text, List<String> paths) {
+        ChatSessionController.notePhotosSent(text, paths);
+    }
+
+    public static String attachPhoto(String caption, byte[] png, com.yumo233.yumoai.PhotoAim aim) {
+        return ChatTranscriptView.attachPhoto(caption, png, aim);
+    }
+
+    public static int draftPhotoCount() {
+        return ChatSessionController.DRAFT.photos().size();
+    }
+
     public static void noteUserSent(String text, String imagePath) {
         ChatSessionController.noteUserSent(text, imagePath);
     }
@@ -269,6 +281,15 @@ public final class YumoAiUi {
 
     // ================================================================== 聊天面板
 
+    /** AUI 会在首次布局后复用只含 BODY 的命中缓存。只在点击前失效，沿用它的原生派发。 */
+    public static void beforePointerDown() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof ChatScreen screen) {
+            Document doc = screen.getLinkedDocument();
+            if (doc != null && doc.isActive()) doc.markHitTestDirtyAll();
+        }
+    }
+
     public static final class ChatScreen extends ApricityScreen {
 
         public ChatScreen() {
@@ -285,6 +306,13 @@ public final class YumoAiUi {
         }
 
         @Override
+        public void render(net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partialTick) {
+            ChatTranscriptView.beforeFrame();
+            super.render(graphics, x, y, partialTick);
+            ChatTranscriptView.afterFrame();
+        }
+
+        @Override
         public boolean isPauseScreen() {
             // 不暂停世界：否则单机里聊天时世界会冻住，流式文字也不刷新。
             return false;
@@ -292,6 +320,9 @@ public final class YumoAiUi {
 
         @Override
         public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+                if (ChatTranscriptView.page(keyCode == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1)) return true;
+            }
             if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
                 YumoAiUi.sendFromInput();
                 return true;
@@ -305,6 +336,13 @@ public final class YumoAiUi {
                 return true;
             }
             return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+
+        @Override
+        public void onClose() {
+            // ApricityScreen.onClose 会先移除文档，等到 removed 时已读不到最后的编辑。
+            PlanPanelController.captureChatDraft();
+            super.onClose();
         }
 
         @Override

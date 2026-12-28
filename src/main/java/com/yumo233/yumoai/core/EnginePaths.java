@@ -203,7 +203,7 @@ public final class EnginePaths {
         return direct;
     }
 
-    /** 列出目录下的 {@code .gguf}（按名字自然排序）。目录不存在返回空表。 */
+    /** 只列出语言模型，配套的 mmproj 由独立设置项加载。 */
     public static List<String> listModels(Path modelsDir) {
         List<String> out = new ArrayList<>();
         if (modelsDir == null || !Files.isDirectory(modelsDir)) {
@@ -213,6 +213,7 @@ public final class EnginePaths {
             stream.filter(Files::isRegularFile)
                     .map(p -> p.getFileName().toString())
                     .filter(n -> n.toLowerCase(Locale.ROOT).endsWith(".gguf"))
+                    .filter(n -> !n.toLowerCase(Locale.ROOT).startsWith("mmproj"))
                     .sorted(Comparator.naturalOrder())
                     .forEach(out::add);
         } catch (IOException | RuntimeException ignored) {

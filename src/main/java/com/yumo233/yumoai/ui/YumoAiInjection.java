@@ -133,6 +133,7 @@ public final class YumoAiInjection {
         }
 
         Position gui = new Position(guiX, guiY);
+        YumoAiUi.beforePointerDown();
         Position docPoint = doc.guiToDocumentPosition(gui);
         Element target = doc.hitTest(docPoint);
         boolean interactive = target != null && isInteractive(target);

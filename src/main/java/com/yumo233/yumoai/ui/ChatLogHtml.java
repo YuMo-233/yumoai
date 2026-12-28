@@ -144,6 +144,19 @@ public final class ChatLogHtml {
                                String emptyHint,
                                PhotoSizing photos,
                                BubbleSizing bubbles) {
+        List<String> paths = pendingImage == null || pendingImage.isBlank() ? List.of() : List.of(pendingImage);
+        return buildWithPhotos(snapshot, pendingUser, paths, errorText, liveText, tools, emptyHint, photos, bubbles);
+    }
+
+    static String buildWithPhotos(List<YumoAiHistory.Entry> snapshot,
+                               String pendingUser,
+                               List<String> pendingImages,
+                               String errorText,
+                               String liveText,
+                               List<ToolCallLog.Entry> tools,
+                               String emptyHint,
+                               PhotoSizing photos,
+                               BubbleSizing bubbles) {
         PhotoSizing sizing = photos == null ? PhotoSizing.NONE : photos;
         BubbleSizing widths = bubbles == null ? BubbleSizing.NONE : bubbles;
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
@@ -153,7 +166,7 @@ public final class ChatLogHtml {
         List<ToolCallLog.Entry> tail = new ArrayList<>();
         StringBuilder sb = new StringBuilder(256);
 
-        if (size == 0 && pendingUser == null && pendingImage == null && errorText == null
+        if (size == 0 && pendingUser == null && pendingImages.isEmpty() && errorText == null
                 && records.isEmpty() && (liveText == null || liveText.isEmpty())) {
             sb.append("<div class=\"ya-empty\">").append(emptyHint == null ? "" : emptyHint).append("</div>");
         }
@@ -165,7 +178,7 @@ public final class ChatLogHtml {
                 sb.append("<div class=\"ya-time\">").append(formatTime(e.timeMillis)).append("</div>");
             }
             if (e.user) {
-                appendUserBubbleHtml(sb, e.text, e.imagePath, sizing, widths);
+                appendUserBubbleHtml(sb, e.text, e.imagePaths, sizing, widths);
             } else {
                 appendBubbleHtml(sb, "ya-other", e.text, widths);
             }
@@ -175,8 +188,8 @@ public final class ChatLogHtml {
                 tail.add(record);
             }
         }
-        if (pendingUser != null || pendingImage != null) {
-            appendUserBubbleHtml(sb, pendingUser, pendingImage, sizing, widths);
+        if (pendingUser != null || !pendingImages.isEmpty()) {
+            appendUserBubbleHtml(sb, pendingUser, pendingImages, sizing, widths);
         }
         for (ToolCallLog.Entry record : tail) {
             sb.append(record.html());
@@ -252,7 +265,7 @@ public final class ChatLogHtml {
         List<YumoAiHistory.Entry> history = snapshot == null ? List.of() : snapshot;
         StringBuilder images = new StringBuilder();
         for (YumoAiHistory.Entry e : history) {
-            images.append('\u0002').append(e.imagePath == null ? "" : e.imagePath);
+            images.append('\u0002').append(String.join("\u0003", e.imagePaths));
         }
         String lastText = history.isEmpty() ? "" : history.get(history.size() - 1).text;
         return history.size()
@@ -307,27 +320,36 @@ public final class ChatLogHtml {
      * AUI 1.3.2 不会替 {@code height:auto} 解固有比例，只靠 CSS 会画成扁条。
      * 读不到原图尺寸时就不写——宁可尺寸由样式表兜，也不编一个比例。</p>
      */
-    private static void appendUserBubbleHtml(StringBuilder sb, String text, String imagePath,
+    private static void appendUserBubbleHtml(StringBuilder sb, String text, List<String> paths,
                                              PhotoSizing photos, BubbleSizing bubbles) {
-        if (imagePath == null || imagePath.isBlank()) {
+        if (paths.isEmpty()) {
             appendBubbleHtml(sb, "ya-self", text, bubbles);
             return;
         }
-        PhotoSizing.Box box = photos == null ? null : photos.box(imagePath);
-        sb.append("<div class=\"ya-row ya-self\">")
-                .append("<div class=\"ya-bubble ya-photo-bubble\">")
-                .append("<img class=\"ya-photo\" src=\"")
-                .append(YumoAiInlineHtml.toHtml(imagePath))
-                .append("\" alt=\"照片加载失败\"");
-        if (box != null) {
-            sb.append(" style=\"").append(box.inlineStyle()).append('"');
+        sb.append("<div class=\"ya-row ya-self\"><div class=\"ya-bubble ya-photo-bubble\">");
+        boolean pairs = paths.size() > 1 && photos != null && photos.maxWidth() >= 48;
+        PhotoSizing cell = pairs ? photos.halfRow() : photos;
+        int widest = pairs ? photos.maxWidth() : 0;
+        for (int i = 0; i < paths.size(); i++) {
+            if (pairs && i % 2 == 0) {
+                sb.append("<div class=\"ya-photo-pair\" style=\"width:").append(widest).append("px\">");
+            }
+            String imagePath = paths.get(i);
+            PhotoSizing.Box box = cell == null ? null : cell.box(imagePath);
+            sb.append("<img class=\"ya-photo\" src=\"")
+                    .append(YumoAiInlineHtml.toHtml(imagePath)).append("\" alt=\"照片加载失败\"");
+            if (box != null) {
+                widest = Math.max(widest, box.width());
+                sb.append(" style=\"").append(box.inlineStyle()).append('"');
+            }
+            sb.append('>');
+            if (pairs && (i % 2 == 1 || i == paths.size() - 1)) sb.append("</div>");
         }
-        sb.append('>');
         String caption = text == null ? "" : text;
         if (!caption.isEmpty()) {
             // 照片气泡自己没写宽度（宽度由图片撑开），caption 不钉宽度就会按日志整行宽折、跑出图片右边。
             // 有图尺寸就跟图同宽，量不到就退回气泡上限（G-AICORE-65）。
-            int captionWidth = box != null ? box.width() : bubbleWidth(bubbles, caption, true);
+            int captionWidth = widest > 0 ? widest : bubbleWidth(bubbles, caption, true);
             sb.append("<div class=\"ya-photo-caption\"");
             if (captionWidth > 0) {
                 sb.append(" style=\"width:").append(captionWidth).append("px\"");

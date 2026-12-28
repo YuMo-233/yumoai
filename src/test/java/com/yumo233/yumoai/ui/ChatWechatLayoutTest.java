@@ -122,6 +122,8 @@ class ChatWechatLayoutTest {
         String photoBubble = blockAfter(css, "#ya-log .ya-bubble.ya-photo-bubble {", CHAT_CSS);
         assertNotNull(photoBubble, "chat.css 里要有 #ya-log .ya-bubble.ya-photo-bubble 规则块");
         assertTrue(photoBubble.contains("padding: 0"), "图片气泡内边距归零：" + photoBubble);
+        assertTrue(photoBubble.contains("flex-direction: column"), "图片与文案应分别占高");
+        assertFalse(photoBubble.contains("overflow: hidden"), "多行文案的末尾应保持可见");
 
         String caption = blockAfter(css, "#ya-log .ya-photo-caption {", CHAT_CSS);
         assertNotNull(caption, "chat.css 里要有 #ya-log .ya-photo-caption 规则块");

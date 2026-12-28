@@ -95,7 +95,10 @@ public final class YumoAiClientSetup {
         // 界面上的「拍照」按钮 → 关面板 → 取景框 → 左键拍 → 回面板 → 发图，
         // 全部在 PhotoModeClient 里，玩法模组不用自己写界面。
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,
-                (InputEvent.MouseButton.Pre event) -> PhotoModeClient.onMouseButton(event));
+                (InputEvent.MouseButton.Pre event) -> {
+                    if (event.getAction() == org.lwjgl.glfw.GLFW.GLFW_PRESS) YumoAiUi.beforePointerDown();
+                    PhotoModeClient.onMouseButton(event);
+                });
         NeoForge.EVENT_BUS.addListener((InputEvent.Key event) -> PhotoModeClient.onKeyInput(event));
         NeoForge.EVENT_BUS.addListener((InputEvent.Key event) -> VoiceKeys.onKeyInput(event));
         NeoForge.EVENT_BUS.addListener(EventPriority.HIGHEST,

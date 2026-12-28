@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import com.anthropic.models.messages.Base64ImageSource;
 import com.anthropic.models.messages.ContentBlockParam;
@@ -11,13 +12,77 @@ import com.anthropic.models.messages.MessageParam;
 import com.anthropic.models.messages.TextBlockParam;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.PhotoAim;
+import com.yumo233.yumoai.PhotoAttachment;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiConfig;
+import com.yumo233.yumoai.model.NodeStatus;
 
 /** 把一次拍照请求装配成 {@code MessageParam}（含降级文案）。 */
 final class PhotoTurnBuilder {
 
     private PhotoTurnBuilder() {
+    }
+
+    static YumoAiClient.Request sendPhotos(String text, List<PhotoAttachment> photos, String extraContext,
+                                          YumoAiClient.Listener listener, Consumer<List<String>> onStarted,
+                                          Supplier<NodeStatus> nodeSelector) {
+        if (photos == null || photos.isEmpty() || photos.size() > PhotoAttachment.MAX_PER_MESSAGE) {
+            return reject(listener, "一次可以发送 1 到 4 张截图。");
+        }
+        List<PhotoAttachment> attachments = new ArrayList<>(photos);
+        for (PhotoAttachment photo : attachments) {
+            if (photo == null || photo.png() == null || photo.png().length == 0) {
+                return reject(listener, "有截图没有拍到，请重新拍摄后再发。");
+            }
+            if (photo.imagePath() == null || photo.imagePath().isBlank()) {
+                return reject(listener, "有截图没有保存，请重新拍摄后再发。");
+            }
+        }
+        NodeStatus node = nodeSelector.get();
+        if (node == null || !node.available()) {
+            return reject(listener, "当前没有可用模型，无法发送图片。");
+        }
+        VisionCapability.State vision = VisionCapability.probeFor(node);
+        if (vision != VisionCapability.State.YES) {
+            return reject(listener, vision == VisionCapability.State.NO
+                    ? "当前模型不支持看图，请切换到支持图片的模型。"
+                    : "还未确认当前模型的视觉能力，请稍后重试。");
+        }
+
+        PromptComposer.UserTurn turn;
+        try {
+            turn = photosTurn(text, attachments, extraContext);
+        } catch (RuntimeException e) {
+            YumoAiMod.LOGGER.warn("[yumoai-ai] 组装截图消息失败", e);
+            return reject(listener, "截图处理失败，再试一次。");
+        }
+        YumoAiClient.Request request = ConversationRunner.submitToNode(turn, node, listener);
+        onStarted.accept(turn.imagePaths());
+        return request;
+    }
+
+    private static YumoAiClient.Request reject(YumoAiClient.Listener listener, String reason) {
+        YumoAiClient.Request request = new YumoAiClient.Request();
+        request.markDone();
+        YumoAiClient.onClient(() -> listener.onError(reason));
+        return request;
+    }
+
+    static PromptComposer.UserTurn photosTurn(String text, List<PhotoAttachment> attachments, String extraContext) {
+        String userText = text == null ? "" : text;
+        List<String> paths = attachments.stream().map(PhotoAttachment::imagePath).toList();
+        MessageParam message = buildPhotosMessage(userText, attachments, extraContext);
+        StringBuilder aims = new StringBuilder();
+        if (attachments.size() > 1) {
+            for (int i = 0; i < attachments.size(); i++) {
+                PhotoAim aim = attachments.get(i).aim();
+                if (aim != null && aim.hasPoint()) {
+                    aims.append("第 ").append(i + 1).append(" 张截图的取景是").append(aim.text()).append("。\n");
+                }
+            }
+        }
+        return new PromptComposer.UserTurn(userText.isBlank() ? "" : userText,
+                ChatTurn.photo(attachments.getFirst().aim(), userText), message, aims.toString(), paths, true);
     }
 
     /**
@@ -163,20 +228,26 @@ final class PhotoTurnBuilder {
      * <p>text 块是「玩家说的话 + 换行 + 玩法模组给的世界信息」，都空时给一句默认的看看图。</p>
      */
     static MessageParam buildPhotoMessage(String text, byte[] png, String extraContext) {
-        String base64 = Base64.getEncoder().encodeToString(png);
-        Base64ImageSource source = Base64ImageSource.builder()
-                .data(base64)
-                .mediaType(Base64ImageSource.MediaType.IMAGE_PNG)
-                .build();
-        String body = text == null ? "" : text.trim();
+        return buildPhotosMessage(text == null ? "" : text.trim(),
+                List.of(new PhotoAttachment(png, null, PhotoAim.none())), extraContext);
+    }
+
+    private static MessageParam buildPhotosMessage(String text, List<PhotoAttachment> attachments, String extraContext) {
+        String body = text;
         if (extraContext != null && !extraContext.isBlank()) {
-            body = body.isEmpty() ? extraContext.trim() : body + "\n" + extraContext.trim();
+            body = body.isBlank() ? extraContext.trim() : body + "\n" + extraContext.trim();
         }
-        if (body.isEmpty()) {
-            body = "看看这张截图，说说看到了什么。";
+        if (body.isBlank()) {
+            body = attachments.size() == 1 ? "看看这张截图，说说看到了什么。" : "看看这些截图，说说看到了什么。";
         }
-        List<ContentBlockParam> blocks = new ArrayList<>(2);
-        blocks.add(ContentBlockParam.ofImage(source));
+        List<ContentBlockParam> blocks = new ArrayList<>(attachments.size() + 1);
+        for (PhotoAttachment photo : attachments) {
+            Base64ImageSource source = Base64ImageSource.builder()
+                    .data(Base64.getEncoder().encodeToString(photo.png()))
+                    .mediaType(Base64ImageSource.MediaType.IMAGE_PNG)
+                    .build();
+            blocks.add(ContentBlockParam.ofImage(source));
+        }
         blocks.add(ContentBlockParam.ofText(TextBlockParam.of(body)));
         return MessageParam.ofUserOfContentBlockParams(blocks);
     }

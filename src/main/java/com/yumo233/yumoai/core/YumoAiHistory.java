@@ -35,6 +35,8 @@ public final class YumoAiHistory {
          * 重新打开面板、滚动重建日志时照片还在（G-AICORE-45）。</p>
          */
         public final String imagePath;
+        /** 这一条里的所有图片路径，按发送顺序排列。 */
+        public final List<String> imagePaths;
         /**
          * 这条消息进来的时刻（{@link System#currentTimeMillis()}），只给聊天栏画时间分隔用。
          *
@@ -52,9 +54,14 @@ public final class YumoAiHistory {
         }
 
         public Entry(boolean user, String text, String imagePath, long timeMillis) {
+            this(user, text, pathsOf(imagePath), timeMillis);
+        }
+
+        private Entry(boolean user, String text, List<String> imagePaths, long timeMillis) {
             this.user = user;
             this.text = text == null ? "" : text;
-            this.imagePath = imagePath == null || imagePath.isBlank() ? null : imagePath;
+            this.imagePaths = List.copyOf(imagePaths);
+            this.imagePath = this.imagePaths.isEmpty() ? null : this.imagePaths.getFirst();
             this.timeMillis = timeMillis;
         }
 
@@ -64,7 +71,7 @@ public final class YumoAiHistory {
          */
         public String modelText() {
             if (text.isEmpty() && imagePath != null && user) {
-                return PHOTO_PLACEHOLDER;
+                return imagePaths.size() == 1 ? PHOTO_PLACEHOLDER : "[发了" + imagePaths.size() + "张截图]";
             }
             return text;
         }
@@ -91,12 +98,22 @@ public final class YumoAiHistory {
      * <p>只给测试 / 回放用：时间分隔按「上一条与本条相差多少」画，测试得能造出确定的间隔。</p>
      */
     public void addUser(String text, String imagePath, long timeMillis) {
-        boolean hasText = text != null && !text.isBlank();
-        boolean hasImage = imagePath != null && !imagePath.isBlank();
-        if (!hasText && !hasImage) {
+        addUserWithImages(text, pathsOf(imagePath), timeMillis);
+    }
+
+    public void addUserWithImages(String text, List<String> imagePaths) {
+        addUserWithImages(text, imagePaths, System.currentTimeMillis());
+    }
+
+    private void addUserWithImages(String text, List<String> imagePaths, long timeMillis) {
+        if ((text == null || text.isBlank()) && imagePaths.isEmpty()) {
             return;
         }
-        entries.add(new Entry(true, text, imagePath, timeMillis));
+        entries.add(new Entry(true, text, imagePaths, timeMillis));
+    }
+
+    static List<String> pathsOf(String imagePath) {
+        return imagePath == null || imagePath.isBlank() ? List.of() : List.of(imagePath);
     }
 
     public void addAssistant(String text) {
@@ -108,7 +125,7 @@ public final class YumoAiHistory {
         if (text == null || text.isEmpty()) {
             return;
         }
-        entries.add(new Entry(false, text, null, timeMillis));
+        entries.add(new Entry(false, text, List.of(), timeMillis));
     }
 
     /** 清空。 */

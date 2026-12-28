@@ -360,9 +360,9 @@ final class HudController {
         for (YumoAiHistory.Entry e : YumoAiSession.history().snapshot()) {
             all.add((e.user ? "你：" : "AI：") + ChatTranscriptView.oneLine(ChatTranscriptView.displayText(e)));
         }
-        if (ChatSessionController.pendingUser != null || ChatSessionController.pendingImage != null) {
+        if (ChatSessionController.pendingUser != null || !ChatSessionController.pendingImages.isEmpty()) {
             String body = ChatSessionController.pendingUser != null
-                    ? ChatTranscriptView.oneLine(ChatSessionController.pendingUser) : "[一张照片]";
+                    ? ChatTranscriptView.oneLine(ChatSessionController.pendingUser) : "[照片 × " + ChatSessionController.pendingImages.size() + "]";
             all.add("你：" + body);
         }
         if (!ChatSessionController.liveText.isEmpty()) {

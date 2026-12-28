@@ -23,7 +23,7 @@ import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * 拍照模式的客户端总控：把「点按钮 → 关面板 → 取景 → 左键拍 → 回面板 → 发图」串起来。
+ * 拍照模式的客户端总控：把「点按钮 → 关面板 → 取景 → 左键拍 → 回面板 → 编辑草稿」串起来。
  *
  * <p>这是 yumoai 自己的默认能力，任何装了本模组的玩法模组都能直接用，不需要自己写界面。
  * 事件由 {@code YumoAiClientSetup} 在客户端初始化时挂上（见 {@code init}）。</p>
@@ -38,7 +38,7 @@ import org.lwjgl.glfw.GLFW;
  *       ——{@code RenderGuiLayerEvent.Post} 是每个命名层各发一次，不挑层一帧会画好几遍；</li>
  *   <li>{@link #onRenderFrame}：这一帧画完了才真截图。左键那一下先把 {@link #hidingOverlay} 置真，
  *       本帧的取景框就不画，所以照片里不会有框和自己；</li>
- *   <li>截完立刻把原版 HUD 恢复成快门前的值、退出模式、把聊天面板重新叫出来，再 {@code YumoAi.sendPhoto}。</li>
+ *   <li>截完立刻把原版 HUD 恢复成快门前的值、退出模式、把聊天面板重新叫出来，照片留在输入框旁等待确认。</li>
  * </ol>
  *
  * <p>Esc 的处理分两半：原版在没界面时按 Esc 会 {@code pauseGame} 弹暂停菜单，而
@@ -64,7 +64,7 @@ public final class PhotoModeClient {
     private static boolean pendingEnter;
     /** 该把聊天面板叫回来了（截图完 / 右键退 / Esc 退）。 */
     private static boolean reopenChat;
-    /** 点「拍照」那一刻输入框里的字，随照片一起发。 */
+    /** 点「拍照」那一刻输入框里的字，随照片留在草稿里。 */
     private static String pendingCaption = "";
     /** 按下快门那一刻定下来的取景坐标。 */
     private static PhotoAim pendingAim;
@@ -93,7 +93,7 @@ public final class PhotoModeClient {
      * 免得面板布局跳来跳去）。真正的切屏留到下一个 tick 做 —— 现在是 AUI 的点击回调里，
      * 当场换界面容易撞上半初始化的文档。</p>
      *
-     * @param caption 输入框里已经打好的字，随照片一起发；可以是空串
+     * @param caption 输入框里已经打好的字，随照片留在草稿里；可以是空串
      */
     public static void requestPhoto(String caption) {
         requestPhoto(caption, new ChatCallbacks() { });
@@ -103,7 +103,7 @@ public final class PhotoModeClient {
      * 同 {@link #requestPhoto(String)}，额外带一个回调：取景 / 截图失败时调它的
      * {@link ChatCallbacks#onPhotoFailed(String)}。发起点（默认界面）靠它拿到失败原因。
      *
-     * @param caption   输入框里已经打好的字，随照片一起发；可以是空串
+     * @param caption   输入框里已经打好的字，随照片留在草稿里；可以是空串
      * @param callbacks 失败通知回调；传 {@code null} 当空实现
      */
     public static void requestPhoto(String caption, ChatCallbacks callbacks) {
@@ -293,11 +293,12 @@ public final class PhotoModeClient {
             callbacks.onPhotoFailed(result.problem());
             return;
         }
-        YumoAiMod.LOGGER.info("[yumoai-ai] 照片已发送：PNG {} 字节，取景 {}。",
-                result.png().length, aim.text());
-        // 聊天栏只放玩家自己写的话；取景坐标走 PhotoAim → ChatTurn → 各上下文来源，
-        // 不进气泡（照片本身由 yumoai 落盘并在气泡里画成图）。
-        YumoAi.sendPhoto(caption, result.png(), null, aim, new ChatCallbacks() { });
+        String problem = com.yumo233.yumoai.ui.YumoAiUi.attachPhoto(caption, result.png(), aim);
+        if (problem != null) {
+            callbacks.onPhotoFailed(problem);
+            return;
+        }
+        YumoAiMod.LOGGER.info("[yumoai-ai] 截图已加入草稿，PNG {} 字节。", result.png().length);
     }
 
     // ================================================================== 内部
@@ -310,10 +311,6 @@ public final class PhotoModeClient {
         YumoAiMod.LOGGER.info("[yumoai-ai] 快门 HUD：hideGui before={} during=true", hideGuiBefore);
         SHUTTER_HUD.hideForShutter(hideGuiBefore);
         hidingOverlay = true;
-        hudWasVisible = YumoAi.isHudVisible();
-        if (hudWasVisible) {
-            YumoAi.setHudVisible(false);
-        }
     }
 
     /**

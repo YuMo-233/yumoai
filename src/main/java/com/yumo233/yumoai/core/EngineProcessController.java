@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.yumo233.yumoai.PhotoAttachment;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.model.NodeKey;
@@ -31,9 +32,14 @@ final class EngineProcessController {
      *
      * <p>Qwen-VL 系列在动态分辨率下每图至少 1024 tokens 才能正常做定位类任务；引擎自己
      * 加载 mmproj 时也会打这条提示（{@code --image-min-tokens 1024}）。上限仍用模型默认
-     * （约 4096），截图长边已经限到 1024px，单图实际也就一千 tokens 上下，8192 上下文放得下。</p>
+     * （约 4096），截图长边已经限到 1024px，每张通常占一千多个 token。</p>
      */
     private static final int IMAGE_MIN_TOKENS = 1024;
+
+    /** 只给本地视觉引擎单独留照片空间。历史预算保持不变，防止旧对话占用这部分。 */
+    static int contextSize(boolean vision) {
+        return YumoAiClient.CONTEXT_SIZE + (vision ? PhotoAttachment.MAX_PER_MESSAGE * IMAGE_MIN_TOKENS : 0);
+    }
 
     private static volatile YumoAiRuntime.State state = YumoAiRuntime.State.NOT_STARTED;
 
@@ -162,8 +168,9 @@ final class EngineProcessController {
             cmd.add(apiKey);
             cmd.add("--parallel");
             cmd.add(Integer.toString(sharing ? YumoAiHardwareConfig.shareMaxSlots() : 1));
+            Path mmproj = EngineHome.mmprojPath();
             cmd.add("-c");
-            cmd.add(Integer.toString(YumoAiClient.CONTEXT_SIZE));
+            cmd.add(Integer.toString(contextSize(mmproj != null)));
             cmd.add("-ngl");
             cmd.add("99");
             cmd.add("-t");
@@ -171,7 +178,6 @@ final class EngineProcessController {
             cmd.add("-a");
             cmd.add(EngineModelCatalog.modelAlias());
             // 配了视觉投影才带 --mmproj；没配就还是纯文本模型，请求里也不会有图。
-            Path mmproj = EngineHome.mmprojPath();
             if (mmproj != null) {
                 cmd.add("--mmproj");
                 cmd.add(mmproj.toAbsolutePath().toString());

@@ -117,9 +117,7 @@ public final class PhotoStore {
     public static List<String> referencedPaths(List<YumoAiHistory.Entry> entries) {
         List<String> out = new ArrayList<>();
         for (YumoAiHistory.Entry e : entries == null ? List.<YumoAiHistory.Entry>of() : entries) {
-            if (e.imagePath != null && !e.imagePath.isBlank()) {
-                out.add(e.imagePath);
-            }
+            out.addAll(e.imagePaths);
         }
         return out;
     }
