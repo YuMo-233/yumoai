@@ -342,6 +342,13 @@ final class ChatTranscriptView {
             YumoAi.sendPhotos(text, DRAFT.photos(), null, null);
             return;
         }
+        String local = YumoAiUi.handleLocalText(text);
+        if (local != null) {
+            clearComposer();
+            ChatSessionController.statusText = local;
+            renderChatNow();
+            return;
+        }
         clearComposer();
         YumoAi.chat(text, null);
     }

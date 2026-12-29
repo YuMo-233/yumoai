@@ -33,6 +33,20 @@ class PlanCardTest {
     private static final String DETAIL_PAGE = "/yumoai-ai/pages/plan-detail.html";
     private static final String CSS = "/yumoai-ai/pages/chat.css";
 
+    @Test
+    void localOrderKeepsOrdinaryChatAndCanBeRemoved() {
+        assertNull(YumoAiUi.handleLocalText("就地扎营"));
+        try {
+            YumoAiUi.setLocalTextHandler(text -> "就地扎营".equals(text) ? "待确认" : null);
+            assertNull(YumoAiUi.handleLocalText("这里能扎营吗"));
+            assertNull(YumoAiUi.handleLocalText("  "));
+            assertEquals("待确认", YumoAiUi.handleLocalText("就地扎营"));
+        } finally {
+            YumoAiUi.setLocalTextHandler(null);
+        }
+        assertNull(YumoAiUi.handleLocalText("就地扎营"));
+    }
+
     @AfterEach
     void tearDown() {
         YumoAiTools.setPlanConfirmHandler(null);

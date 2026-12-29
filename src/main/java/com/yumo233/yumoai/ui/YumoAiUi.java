@@ -235,6 +235,21 @@ public final class YumoAiUi {
         ChatTranscriptView.onChatScreenGone();
     }
 
+    private static java.util.function.Function<String, String> localTextHandler;
+
+    /**
+     * 让当前游戏在聊天窗口发送纯文字之前识别明确的本地命令。
+     * 返回 null 继续普通聊天，返回状态文字则由游戏负责显示结果，本轮不请求模型。
+     * 传 null 解除注册。带照片的消息、计划修改和程序接口不经过这里。
+     */
+    public static void setLocalTextHandler(java.util.function.Function<String, String> handler) {
+        localTextHandler = handler;
+    }
+
+    static String handleLocalText(String text) {
+        return localTextHandler == null || text == null || text.isBlank() ? null : localTextHandler.apply(text);
+    }
+
     /** 从输入框发一句。 */
     static void sendFromInput() {
         ChatTranscriptView.sendFromInput();
