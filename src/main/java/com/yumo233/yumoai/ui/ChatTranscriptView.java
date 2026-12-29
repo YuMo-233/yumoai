@@ -145,6 +145,8 @@ final class ChatTranscriptView {
             return;
         }
         boundChatDoc = doc;
+        // 新文档的计划节点还是空的。保留未决计划，重新填充卡片内容。
+        PlanPanelController.planKey = "";
         renderedPhotos = null;
         SCROLL.follow();
         logKey = "";
