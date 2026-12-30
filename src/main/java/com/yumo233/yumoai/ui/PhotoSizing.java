@@ -85,6 +85,11 @@ public final class PhotoSizing {
         return new PhotoSizing(maxWidth, maxHeight, source);
     }
 
+    /** 多图按两列排，先扣掉列间距，再保留原图比例。 */
+    PhotoSizing halfRow() {
+        return of((maxWidth - 3) / 2, maxHeight, source);
+    }
+
     /** 图片可用宽；未量出来时为 0。 */
     public int maxWidth() {
         return maxWidth;

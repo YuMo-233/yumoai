@@ -304,7 +304,15 @@ final class RequestAssembler {
     private static long approxChars(List<MessageParam> messages) {
         long chars = 0;
         for (MessageParam message : messages) {
-            chars += String.valueOf(message).length();
+            List<ContentBlockParam> blocks = message.content().contentBlockParams().orElse(List.of());
+            if (blocks.stream().noneMatch(ContentBlockParam::isImage)) {
+                chars += String.valueOf(message).length();
+                continue;
+            }
+            // 图片的 base64 是传输格式，不是模型输入中的文字。按本机每张图约 1024 token 估算。
+            for (ContentBlockParam block : blocks) {
+                chars += block.isImage() ? Math.round(1024 * 1.6d) : String.valueOf(block).length();
+            }
         }
         return chars;
     }

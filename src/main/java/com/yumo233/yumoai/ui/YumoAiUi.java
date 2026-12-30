@@ -92,6 +92,18 @@ public final class YumoAiUi {
     }
 
     /** 玩家刚发出一条消息（可能带截图）。 */
+    public static void notePhotosSent(String text, List<String> paths) {
+        ChatSessionController.notePhotosSent(text, paths);
+    }
+
+    public static String attachPhoto(String caption, byte[] png, com.yumo233.yumoai.PhotoAim aim) {
+        return ChatTranscriptView.attachPhoto(caption, png, aim);
+    }
+
+    public static int draftPhotoCount() {
+        return ChatSessionController.DRAFT.photos().size();
+    }
+
     public static void noteUserSent(String text, String imagePath) {
         ChatSessionController.noteUserSent(text, imagePath);
     }
@@ -223,6 +235,21 @@ public final class YumoAiUi {
         ChatTranscriptView.onChatScreenGone();
     }
 
+    private static java.util.function.Function<String, String> localTextHandler;
+
+    /**
+     * 让当前游戏在聊天窗口发送纯文字之前识别明确的本地命令。
+     * 返回 null 继续普通聊天，返回状态文字则由游戏负责显示结果，本轮不请求模型。
+     * 传 null 解除注册。带照片的消息、计划修改和程序接口不经过这里。
+     */
+    public static void setLocalTextHandler(java.util.function.Function<String, String> handler) {
+        localTextHandler = handler;
+    }
+
+    static String handleLocalText(String text) {
+        return localTextHandler == null || text == null || text.isBlank() ? null : localTextHandler.apply(text);
+    }
+
     /** 从输入框发一句。 */
     static void sendFromInput() {
         ChatTranscriptView.sendFromInput();
@@ -269,6 +296,15 @@ public final class YumoAiUi {
 
     // ================================================================== 聊天面板
 
+    /** AUI 会在首次布局后复用只含 BODY 的命中缓存。只在点击前失效，沿用它的原生派发。 */
+    public static void beforePointerDown() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof ChatScreen screen) {
+            Document doc = screen.getLinkedDocument();
+            if (doc != null && doc.isActive()) doc.markHitTestDirtyAll();
+        }
+    }
+
     public static final class ChatScreen extends ApricityScreen {
 
         public ChatScreen() {
@@ -305,6 +341,13 @@ public final class YumoAiUi {
                 return true;
             }
             return super.keyPressed(keyCode, scanCode, modifiers);
+        }
+
+        @Override
+        public void onClose() {
+            // ApricityScreen.onClose 会先移除文档，等到 removed 时已读不到最后的编辑。
+            PlanPanelController.captureChatDraft();
+            super.onClose();
         }
 
         @Override

@@ -259,10 +259,14 @@ public final class YumoAiSession {
      * @return 拼好的系统提示词，永不为 null
      */
     public static String resolveSystemPrompt(ChatTurn turn) {
+        return resolveSystemPrompt(turn, 1);
+    }
+
+    static String resolveSystemPrompt(ChatTurn turn, int photoCount) {
         ChatTurn t = turn == null ? ChatTurn.chat("") : turn;
         String base = baseSystemPrompt();
         String plan = planRuleText();
-        String photo = photoTurnText(t);
+        String photo = photoTurnText(t, photoCount);
         List<String> extras = sourceTexts(t);
         if (plan == null && photo == null && extras.isEmpty()) {
             return base;
@@ -292,9 +296,12 @@ public final class YumoAiSession {
     }
 
     /** 拍照轮的小节；普通对话轮返回 null（这一句不能漏进普通对话）。 */
-    private static String photoTurnText(ChatTurn turn) {
+    private static String photoTurnText(ChatTurn turn, int photoCount) {
         if (!turn.isPhoto()) {
             return null;
+        }
+        if (photoCount > 1) {
+            return "本轮玩家发送了 " + photoCount + " 张截图，图片按发送顺序排列。";
         }
         PhotoAim aim = turn.aim();
         if (aim == null || !aim.hasPoint()) {

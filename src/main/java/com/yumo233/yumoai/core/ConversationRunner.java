@@ -141,6 +141,16 @@ final class ConversationRunner {
         }
     }
 
+    /** 照片在调用方确认了节点的视觉能力，直接在该节点发起这轮。 */
+    static YumoAiClient.Request submitToNode(PromptComposer.UserTurn turn, NodeStatus node,
+                                             YumoAiClient.Listener listener) {
+        YumoAiClient.Request req = new YumoAiClient.Request();
+        long generation = YumoAiSession.generation();
+        long id = SEQ.incrementAndGet();
+        startOnNode(req, id, turn, generation, node, listener);
+        return req;
+    }
+
     /** 完全不碰本机引擎，直接用借到的节点开跑。 */
     private static void startBorrowed(YumoAiClient.Request req, long id, PromptComposer.UserTurn turn,
                                       long generation, YumoAiClient.Listener listener) {
@@ -152,6 +162,11 @@ final class ConversationRunner {
             }
             return;
         }
+        startOnNode(req, id, turn, generation, node, listener);
+    }
+
+    private static void startOnNode(YumoAiClient.Request req, long id, PromptComposer.UserTurn turn,
+                                    long generation, NodeStatus node, YumoAiClient.Listener listener) {
         YumoAiClient.activeId = id;
         req.bind(id);
         YumoAiClient.Listener inner = wrap(req, id, turn, generation, listener);
@@ -179,7 +194,7 @@ final class ConversationRunner {
                 req.markDone();
                 // 观测用：这轮回复真的落进历史时才记一条，日志里能直接看出「有没有非空回复」。
                 YumoAiMod.LOGGER.info("[yumoai-ai] 本轮回复 {} 字（截断={}）", full.length(), truncated);
-                YumoAiSession.history().addUser(turn.historyText(), turn.imagePath());
+                YumoAiSession.history().addUserWithImages(turn.historyText(), turn.imagePaths());
                 YumoAiSession.history().addAssistant(full);
                 listener.onDone(full, truncated);
             }
@@ -262,6 +277,10 @@ final class ConversationRunner {
                 YumoAiClient.onClient(() -> listener.onError(YumoAiClient.NO_CAPACITY_FAILOVER));
                 return;
             }
+            if (turn.requiresVision() && VisionCapability.confirmFor(next) != VisionCapability.State.YES) {
+                YumoAiClient.onClient(() -> listener.onError("备用节点的视觉能力未确认，这轮图片发送未完成。"));
+                return;
+            }
             switched++;
             YumoAiMod.LOGGER.warn("[yumoai-ai] {} 已下线（{}），换到 {}", current.describe(), dead.reason(), next.describe());
             current = next;
@@ -289,7 +308,7 @@ final class ConversationRunner {
 
             // 用历史的一份副本当本次请求体：这一轮没成功就不算数。
             YumoAiHistory history = YumoAiSession.history().copy();
-            history.addUser(turn.historyText(), turn.imagePath());
+            history.addUserWithImages(turn.historyText(), turn.imagePaths());
             // 数 token 要走当前节点（借来的算力在别人机器上），失败自动退回字符估算。
             history.trim(msgs -> NodeRouting.countTokens(node, msgs), YumoAiClient.HISTORY_BUDGET);
 

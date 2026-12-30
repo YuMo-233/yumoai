@@ -10,6 +10,8 @@ import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Box;
+import com.yumo233.yumoai.PhotoAim;
+import com.yumo233.yumoai.PhotoAttachment;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiToolObserver;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
@@ -44,7 +46,7 @@ final class ChatTranscriptView {
     static {
         // 记录插在哪：历史里已经有多少条 + 待发的那句用户消息占不占位。
         TOOL_LOG.setAnchorSource(() ->
-                YumoAiSession.history().size() + (ChatSessionController.pendingUser == null && ChatSessionController.pendingImage == null ? 0 : 1));
+                YumoAiSession.history().size() + (ChatSessionController.pendingUser == null && ChatSessionController.pendingImages.isEmpty() ? 0 : 1));
     }
 
     /** 模组自己的工具观察者：记一行，然后把消息区重画一遍。 */
@@ -88,6 +90,8 @@ final class ChatTranscriptView {
     static Document boundChatDoc;
     /** 打开面板后要先把焦点塞进输入框，等下一帧 AUI 布局完成再做。 */
     static boolean focusPending;
+    private static final PhotoDraft DRAFT = ChatSessionController.DRAFT;
+    private static List<PhotoAttachment> renderedPhotos;
     /** 内容变了要滚到底，但布局可能还没算完，所以下一帧再滚一次。 */
     static boolean scrollPending;
     /** 上一次渲染 log 用的「内容指纹」，变了才重建 DOM。 */
@@ -144,6 +148,9 @@ final class ChatTranscriptView {
             return;
         }
         boundChatDoc = doc;
+        // 新文档的计划节点还是空的。保留未决计划，重新填充卡片内容。
+        PlanPanelController.planKey = "";
+        renderedPhotos = null;
         logKey = "";
 
         Element send = doc.getElementById("ya-send");
@@ -161,37 +168,23 @@ final class ChatTranscriptView {
             });
         }
 
-        // 拍照：把输入框里已经打好的字带走，关面板去取景（真正的切屏在下一个 tick 做，
-        // 见 PhotoModeClient.requestPhoto —— 现在还在 AUI 的点击派发里）。
-        // 清空输入框 + 压光标这套和 sendFromInput 一样，理由见那边。
         Element photo = doc.getElementById("ya-photo");
         if (photo != null) {
             photo.addEventListener("click", e -> {
                 e.preventDefault();
-                if (ChatSessionController.busy) {
-                    setStatus(doc, "上一句还没答完，等它说完。");
+                if (ChatSessionController.busy || DRAFT.full()) {
+                    setStatus(doc, DRAFT.full() ? "最多 4 张，移除一张后可继续拍。" : "请等当前回复结束再拍。");
                     return;
                 }
-                Element field = doc.getElementById("ya-input");
-                String typed = field == null ? "" : field.getValue();
-                if (field != null) {
-                    field.setValue("");
-                    if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
-                        editable.setSelectionRange(0, 0, "none");
-                    }
-                }
-                ChatSessionController.draftInput = "";
-                PhotoModeClient.requestPhoto(typed, new com.yumo233.yumoai.ChatCallbacks() {
-                    @Override
-                    public void onPhotoFailed(String humanMessage) {
-                        ChatSessionController.noteFailed(humanMessage);
+                PlanPanelController.captureChatDraft();
+                PhotoModeClient.requestPhoto(ChatSessionController.draftInput, new com.yumo233.yumoai.ChatCallbacks() {
+                    @Override public void onPhotoFailed(String problem) {
+                        ChatSessionController.noteFailed(problem);
                     }
                 });
             });
         }
 
-        // 计划卡：整张卡（摘要、行内「展开」、节点链预览、状态行）都能点开详情面板。
-        // 决定按钮只在详情面板里 —— 卡片不塞按钮，省下的高度留给步骤预览。
         Element planCard = doc.getElementById("ya-plan");
         if (planCard != null) {
             planCard.addEventListener("click", e -> {
@@ -251,11 +244,72 @@ final class ChatTranscriptView {
         UiPages.chatScreen = null;
         boundChatDoc = null;
         focusPending = false;
+        renderedPhotos = null;
         scrollPending = false;
         logKey = "";
     }
 
-    /** 从输入框取内容发出去（Enter / 发送按钮都走这里）。 */
+    static String attachPhoto(String caption, byte[] png, PhotoAim aim) {
+        if (DRAFT.full()) return "一条消息最多附 4 张照片。";
+        List<String> protectedPaths = new ArrayList<>(PhotoStore.referencedPaths(YumoAiSession.history().snapshot()));
+        for (PhotoAttachment photo : DRAFT.photos()) protectedPaths.add(photo.imagePath());
+        String path = PhotoStore.save(YumoAiRuntime.gameDir(), png, protectedPaths);
+        if (path == null || path.isBlank()) return "照片未能保存，文字和已有照片仍在。";
+        if (!DRAFT.add(new PhotoAttachment(png, path, aim))) return "照片还在发送，请稍后再拍。";
+        ChatSessionController.draftInput = caption == null ? "" : caption;
+        ChatSessionController.errorText = null;
+        ChatSessionController.statusText = "按 Enter 发送，Esc 关闭";
+        return null;
+    }
+
+    private static void renderDraft(Document doc) {
+        Element tray = doc.getElementById("ya-attachments");
+        if (tray == null) return;
+        List<PhotoAttachment> photos = DRAFT.photos();
+        if (photos.equals(renderedPhotos)) return;
+        renderedPhotos = photos;
+        tray.setInlineStyleProperty("display", photos.isEmpty() ? "none" : "flex");
+        StringBuilder html = new StringBuilder();
+        for (int i = 0; i < photos.size(); i++) {
+            html.append("<div class=\"ya-attachment\"><img src=\"")
+                    .append(photos.get(i).imagePath()).append("\" alt=\"照片 ").append(i + 1)
+                    .append("\"><button class=\"ya-remove\" id=\"ya-remove-").append(i)
+                    .append("\" title=\"移除照片 ").append(i + 1).append("\"><span>×</span></button></div>");
+        }
+        tray.setInnerHTML(html.toString());
+        for (int i = 0; i < photos.size(); i++) {
+            PhotoAttachment photo = photos.get(i);
+            Element remove = doc.getElementById("ya-remove-" + i);
+            if (remove != null) remove.addEventListener("click", e -> {
+                e.preventDefault();
+                if (!DRAFT.remove(photo)) return;
+                ChatSessionController.statusText = "按 Enter 发送，Esc 关闭";
+                ChatSessionController.errorText = null;
+                renderChat(doc);
+                focusPending = true;
+            });
+        }
+        Element button = doc.getElementById("ya-photo");
+        if (button != null) button.setTextContent(photos.isEmpty() ? "拍照" : DRAFT.full() ? "已满" : "再拍");
+    }
+
+    static void restoreComposer(String text) {
+        Document doc = chatDoc();
+        Element field = doc == null ? null : doc.getElementById("ya-input");
+        String current = field == null ? ChatSessionController.draftInput : field.getValue();
+        if (current != null && !current.isEmpty() && !text.equals(current)) {
+            text = text.isEmpty() ? current : text + " " + current;
+        }
+        ChatSessionController.draftInput = text;
+        if (field != null) {
+            field.setValue(text);
+            if (field instanceof com.sighs.apricityui.element.AbstractText editable) {
+                editable.setSelectionRange(text.length(), text.length(), "none");
+            }
+        }
+        focusPending = true;
+    }
+
     static void sendFromInput() {
         Document doc = chatDoc();
         if (doc == null) {
@@ -266,7 +320,7 @@ final class ChatTranscriptView {
             return;
         }
         String text = input.getValue();
-        if (text == null || text.isBlank()) {
+        if (DRAFT.empty() && (text == null || text.isBlank())) {
             setStatus(doc, "先说点什么吧。");
             return;
         }
@@ -274,8 +328,28 @@ final class ChatTranscriptView {
             setStatus(doc, "上一句还没答完，等它说完。");
             return;
         }
-        input.setValue("");
+        if (!DRAFT.empty()) {
+            YumoAi.sendPhotos(text, DRAFT.photos(), null, null);
+            return;
+        }
+        String local = YumoAiUi.handleLocalText(text);
+        if (local != null) {
+            clearComposer();
+            ChatSessionController.statusText = local;
+            renderChatNow();
+            return;
+        }
+        clearComposer();
+        YumoAi.chat(text, null);
+    }
+
+    static void clearComposer() {
         ChatSessionController.draftInput = "";
+        Document doc = chatDoc();
+        Element input = doc == null ? null : doc.getElementById("ya-input");
+        if (input == null) return;
+        input.setValue("");
+        focusPending = true;
         // AUI 的 Element#setValue 只换 value、不挪光标：发完这一句光标还停在上句的长度上，
         // 下次打字 insertText 会做 value.substring(0, cursor) 直接抛
         // StringIndexOutOfBoundsException（Range [0, N) out of bounds for length 0）崩客户端。
@@ -283,13 +357,11 @@ final class ChatTranscriptView {
         if (input instanceof com.sighs.apricityui.element.AbstractText editable) {
             editable.setSelectionRange(0, 0, "none");
         }
-        // 交给统一入口：它会通知本类更新 pending/live 状态，回调走 null 就行。
-        com.yumo233.yumoai.YumoAi.chat(text, null);
     }
 
     static void setStatus(Document doc, String text) {
         Element status = doc.getElementById("ya-status");
-        if (status != null) {
+        if (status != null && !java.util.Objects.equals(status.getTextContent(), text)) {
             status.setTextContent(text == null ? "" : text);
         }
     }
@@ -301,6 +373,7 @@ final class ChatTranscriptView {
      * 流式增长的那一条单独按 id 更新，不会闪。</p>
      */
     private static void renderChat(Document doc) {
+        renderDraft(doc);
         Element log = doc.getElementById("ya-log");
         if (log == null) {
             return;
@@ -318,7 +391,7 @@ final class ChatTranscriptView {
             // 版面还没算出来：留几 tick 再量，量到了指纹变化会触发重画。
             photoSizeRetry = PHOTO_SIZE_RETRY_TICKS;
         }
-        String key = ChatLogHtml.key(snapshot, ChatSessionController.pendingUser, ChatSessionController.pendingImage, ChatSessionController.errorText, TOOL_LOG, photos, bubbles)
+        String key = ChatLogHtml.key(snapshot, ChatSessionController.pendingUser, String.join("\u0003", ChatSessionController.pendingImages), ChatSessionController.errorText, TOOL_LOG, photos, bubbles)
                 + "\u0002" + (form == null ? "" : form);
         if (!key.equals(logKey)) {
             logKey = key;
@@ -343,7 +416,12 @@ final class ChatTranscriptView {
             doc.removeElement(live);
         }
 
-        setStatus(doc, ChatSessionController.statusText);
+        String status = ChatSessionController.statusText;
+        if (!ChatSessionController.liveText.isEmpty() && ChatSessionController.busy) status = "正在回复…";
+        if (!DRAFT.empty() && ChatSessionController.errorText == null) {
+            status = DRAFT.photos().size() + " / " + PhotoDraft.LIMIT + " 张待发送  ·  可继续编辑";
+        }
+        setStatus(doc, status);
         PlanPanelController.renderPlanCard(doc);
         scrollLogToBottom();
         scrollPending = true;
@@ -365,7 +443,8 @@ final class ChatTranscriptView {
         List<YumoAiHistory.Entry> shown = trimForForm(doc, snapshot);
         // 小号对话框只留最近几轮：裁剪后工具记录的 anchor 对不上，干脆不带（CSS 那边也整行隐藏）。
         List<ToolCallLog.Entry> tools = shown.size() == snapshot.size() ? TOOL_LOG.entries() : List.of();
-        log.setInnerHTML(ChatLogHtml.build(shown, ChatSessionController.pendingUser, ChatSessionController.pendingImage, ChatSessionController.errorText, liveText, tools,
+        log.setInnerHTML(ChatLogHtml.buildWithPhotos(shown, ChatSessionController.pendingUser,
+                ChatSessionController.pendingImages, ChatSessionController.errorText, liveText, tools,
                 EMPTY_HINT, photos, bubbles));
     }
 

@@ -6,9 +6,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yumo233.yumoai.model.NodeStatus;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +65,17 @@ public final class VisionCapability {
     static final long REPROBE_INTERVAL_MS = 10_000L;
 
     private static final Object LOCK = new Object();
+    private static final long NODE_CAPABILITY_TTL_MS = 60_000L;
+    private static final ConcurrentHashMap<Endpoint, NodeProbe> NODE_PROBES = new ConcurrentHashMap<>();
+
+    private record Endpoint(String baseUrl, String apiKey) {
+        static Endpoint of(NodeStatus node) {
+            return new Endpoint(keyOf(node.baseUrl()), node.apiKey());
+        }
+    }
+
+    private record NodeProbe(State state, long refreshAfterMs) {
+    }
 
     private static volatile State state = State.UNKNOWN;
 
@@ -92,6 +105,7 @@ public final class VisionCapability {
         synchronized (LOCK) {
             state = State.UNKNOWN;
             probedKey = "";
+            NODE_PROBES.clear();
         }
     }
 
@@ -254,6 +268,62 @@ public final class VisionCapability {
         return vision.asBoolean() ? State.YES : State.NO;
     }
 
+    /** 拍照发送前确认真实目标节点的视觉能力。查不到时在后台查，调用方可以稍后重试。 */
+    static State probeFor(NodeStatus node) {
+        Endpoint endpoint = Endpoint.of(node);
+        synchronized (LOCK) {
+            if (node.source() == NodeStatus.Source.LOCAL && endpoint.baseUrl().equals(probedKey)) {
+                return state;
+            }
+        }
+        long now = System.currentTimeMillis();
+        NodeProbe probe = NODE_PROBES.get(endpoint);
+        if (probe != null && now < probe.refreshAfterMs()) {
+            return probe.state();
+        }
+        NodeProbe pending = new NodeProbe(State.UNKNOWN, Long.MAX_VALUE);
+        boolean started = probe == null ? NODE_PROBES.putIfAbsent(endpoint, pending) == null
+                : NODE_PROBES.replace(endpoint, probe, pending);
+        if (started) {
+            Thread worker = new Thread(() -> {
+                NodeProbe result = fetchCapability(endpoint);
+                NODE_PROBES.replace(endpoint, pending, result);
+            }, "yumoai-ai-node-vision-probe");
+            worker.setDaemon(true);
+            worker.start();
+        }
+        return State.UNKNOWN;
+    }
+
+    /** 发送线程换节点时，可以等备用节点答复，避免把图交给不支持视觉的节点。 */
+    static State confirmFor(NodeStatus node) {
+        Endpoint endpoint = Endpoint.of(node);
+        NodeProbe cached = NODE_PROBES.get(endpoint);
+        if (cached != null && cached.state() != State.UNKNOWN
+                && System.currentTimeMillis() < cached.refreshAfterMs()) {
+            return cached.state();
+        }
+        NodeProbe result = fetchCapability(endpoint);
+        if (cached == null) {
+            NODE_PROBES.putIfAbsent(endpoint, result);
+        } else {
+            NODE_PROBES.replace(endpoint, cached, result);
+        }
+        return result.state();
+    }
+
+    private static NodeProbe fetchCapability(Endpoint endpoint) {
+        State result;
+        try {
+            Props props = fetcher.fetch(endpoint.baseUrl(), endpoint.apiKey());
+            result = props == null ? State.UNKNOWN : parseProps(props.status(), props.body());
+        } catch (RuntimeException ex) {
+            result = State.UNKNOWN;
+        }
+        long ttl = result == State.UNKNOWN ? REPROBE_INTERVAL_MS : NODE_CAPABILITY_TTL_MS;
+        return new NodeProbe(result, System.currentTimeMillis() + ttl);
+    }
+
     /** 拍照前的判定：能看图返回 null，看不了返回一句降级说明（不是拦截）。 */
     public static String guardMessage() {
         return canSeeImages() ? null : DEGRADED_NOTICE;
@@ -274,11 +344,11 @@ public final class VisionCapability {
     private static Props httpFetch(String baseUrl, String apiKey) {
         String url = keyOf(baseUrl) + "/props";
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(PROBE_TIMEOUT)
-                    .header("x-api-key", apiKey == null ? "" : apiKey)
-                    .GET()
-                    .build();
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(PROBE_TIMEOUT).GET();
+            if (apiKey != null && !apiKey.isBlank()) {
+                request.header("x-api-key", apiKey).header("Authorization", "Bearer " + apiKey);
+            }
+            HttpRequest req = request.build();
             HttpClient client = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofSeconds(2))
                     .version(HttpClient.Version.HTTP_1_1)

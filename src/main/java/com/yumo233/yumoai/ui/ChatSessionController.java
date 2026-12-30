@@ -1,5 +1,7 @@
 package com.yumo233.yumoai.ui;
 
+import java.util.List;
+
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
 import com.yumo233.yumoai.core.YumoAiClient;
 import com.yumo233.yumoai.core.YumoAiRuntime;
@@ -25,8 +27,9 @@ final class ChatSessionController {
 
     /** 玩家刚发出、还没回的话。成功后才进历史，所以要先单独显示。 */
     static String pendingUser;
-    /** 玩家刚发出那张截图的相对路径；没有图就是 null。 */
-    static String pendingImage;
+    /** 本条消息的截图相对路径，按附件顺序排列。 */
+    static List<String> pendingImages = List.of();
+    static final PhotoDraft DRAFT = new PhotoDraft();
     /** 本轮已经收到的累计文本（流式，逐字变长）。 */
     static String liveText = "";
     /** 最近一次错误，中文人话。 */
@@ -61,8 +64,6 @@ final class ChatSessionController {
         // 三种时机都靠这一句收口，zoom 没变时不会被重新布局。
         AuiViewportCompensation.tick(mc);
 
-        // 照片尺寸等版面：面板刚开的那几帧量不到日志区高矮，照片就没写显式尺寸。
-        // 这里只负责多催几轮，量到之后指纹变了 DOM 自己会重画（见 photoSizing）。
         ChatTranscriptView.tickPhotoSizeRetry();
 
         // 只读探针的自动模式（同理：环境变量 / -D / run/ 下的开关文件），默认关，不产生日志。
@@ -134,9 +135,20 @@ final class ChatSessionController {
      * 没图（截图落盘失败）且没写字时退回原来的「发了一张截图」占位。</p>
      */
     public static void noteUserSent(String text, String imagePath) {
-        boolean hasImage = imagePath != null && !imagePath.isBlank();
+        startTurn(text, imagePath == null || imagePath.isBlank() ? List.of() : List.of(imagePath));
+    }
+
+    static void notePhotosSent(String text, List<String> paths) {
+        if (DRAFT.accepted(text, paths)) {
+            ChatTranscriptView.clearComposer();
+        }
+        startTurn(text, paths);
+    }
+
+    private static void startTurn(String text, List<String> paths) {
+        pendingImages = List.copyOf(paths);
+        boolean hasImage = !paths.isEmpty();
         String caption = text == null ? "" : text;
-        pendingImage = hasImage ? imagePath : null;
         pendingUser = hasImage ? (caption.isEmpty() ? null : caption)
                 : (caption.isEmpty() ? "[发了一张截图]" : caption);
         liveText = "";
@@ -157,12 +169,13 @@ final class ChatSessionController {
 
     /** 本轮正常结束：历史里已经有这一对了，清掉临时状态。 */
     public static void noteFinished() {
+        DRAFT.finished();
         pendingUser = null;
-        pendingImage = null;
+        pendingImages = List.of();
         liveText = "";
         errorText = null;
         busy = false;
-        statusText = "说完了。Enter 继续说。";
+        statusText = "按 Enter 发送，Esc 关闭";
         ChatTranscriptView.logKey = "";
         ChatTranscriptView.renderChatNow();
     }
@@ -170,11 +183,13 @@ final class ChatSessionController {
     /** 本轮失败：不进历史，弹一条红边提示。 */
     public static void noteFailed(String friendly) {
         pendingUser = null;
-        pendingImage = null;
+        pendingImages = List.of();
         liveText = "";
         errorText = friendly == null ? "出了点问题。" : friendly;
         busy = false;
-        statusText = "出错了，看下面那条红框。";
+        String retry = DRAFT.failed();
+        if (retry != null) ChatTranscriptView.restoreComposer(retry);
+        statusText = DRAFT.empty() ? "发送失败" : "未发送 · 照片和文字已保留";
         ChatTranscriptView.logKey = "";
         ChatTranscriptView.renderChatNow();
     }
@@ -227,8 +242,9 @@ final class ChatSessionController {
     }
 
     private static void resetChatState() {
+        DRAFT.clear();
         pendingUser = null;
-        pendingImage = null;
+        pendingImages = List.of();
         liveText = "";
         errorText = null;
         busy = false;
@@ -237,7 +253,7 @@ final class ChatSessionController {
         HudController.hudKey = "";
         // 聊天记录清空 = 工具记录也清空：那些行属于这副面板，留着会跟新对话对不上。
         ChatTranscriptView.TOOL_LOG.clear();
-        draftInput = "";
+        ChatTranscriptView.clearComposer();
         PlanCard.clear();
         PlanPanelController.planKey = "";
     }

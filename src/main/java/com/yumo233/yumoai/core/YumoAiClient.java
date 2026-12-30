@@ -7,6 +7,7 @@ import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
 import com.yumo233.yumoai.ChatHandle;
 import com.yumo233.yumoai.PhotoAim;
+import com.yumo233.yumoai.PhotoAttachment;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.model.NodeSelector;
 import com.yumo233.yumoai.model.NodeStatus;
@@ -33,7 +34,7 @@ public final class YumoAiClient {
     /** 一次回复最多输出多少 token，撞满就当作被截断。工具调用的 JSON 也要吃这个额度，512 太紧。 */
     public static final int MAX_TOKENS = 1024;
 
-    /** 上下文窗口，与引擎 -c 保持一致。 */
+    /** 文本上下文预算。视觉引擎另为图片预留空间。 */
     public static final int CONTEXT_SIZE = 8192;
 
     /** 历史最多占用的 token 数：上下文窗口的 85%。 */
@@ -230,6 +231,12 @@ public final class YumoAiClient {
     static Request sendPhoto(String text, byte[] png, String extraContext, Listener listener,
                              String configuredMmproj, String imagePath, PhotoAim aim) {
         return PhotoTurnBuilder.sendPhoto(text, png, extraContext, listener, configuredMmproj, imagePath, aim);
+    }
+
+    /** 把已保存的截图按顺序装在同一个用户回合里。 */
+    public static Request sendPhotos(String text, List<PhotoAttachment> photos, String extraContext,
+                                     Listener listener, Consumer<List<String>> onStarted) {
+        return PhotoTurnBuilder.sendPhotos(text, photos, extraContext, listener, onStarted, NodeRouting::resolveNode);
     }
 
     /** 截图这一轮在历史 / 聊天栏里留的文字。 */
