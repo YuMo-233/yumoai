@@ -145,9 +145,9 @@ public final class SenseVoiceOnnx implements SpeechRecognizer {
             System.arraycopy(lfr[i], 0, flat, i * dim, dim);
         }
         try (OnnxTensor x = OnnxTensor.createTensor(env, FloatBuffer.wrap(flat), new long[]{1L, frames, dim});
-                OnnxTensor xLength = OnnxTensor.createTensor(env, LongBuffer.wrap(new long[]{frames}), new long[]{1L});
-                OnnxTensor language = OnnxTensor.createTensor(env, IntBuffer.wrap(new int[]{languageId}), new long[]{1L});
-                OnnxTensor textNorm = OnnxTensor.createTensor(env, IntBuffer.wrap(new int[]{textNormId}), new long[]{1L})) {
+                OnnxTensor xLength = integerInput(INPUT_LEN, frames);
+                OnnxTensor language = integerInput(INPUT_LANG, languageId);
+                OnnxTensor textNorm = integerInput(INPUT_NORM, textNormId)) {
             Map<String, OnnxTensor> inputs = new HashMap<>();
             inputs.put(INPUT_X, x);
             inputs.put(INPUT_LEN, xLength);
@@ -172,6 +172,19 @@ public final class SenseVoiceOnnx implements SpeechRecognizer {
                 return VoiceCtc.decode(logits, outFrames, vocab, blankId, tokens);
             }
         }
+    }
+
+    // 不同导出版本的长度与控制参数可能分别使用 int32 或 int64。
+    private OnnxTensor integerInput(String name, int value) throws ai.onnxruntime.OrtException {
+        var node = session.getInputInfo().get(name);
+        if (node == null || !(node.getInfo() instanceof TensorInfo info)) {
+            throw new IllegalStateException("语音模型缺少输入 " + name);
+        }
+        return switch (info.type) {
+            case INT32 -> OnnxTensor.createTensor(env, IntBuffer.wrap(new int[]{value}), new long[]{1L});
+            case INT64 -> OnnxTensor.createTensor(env, LongBuffer.wrap(new long[]{value}), new long[]{1L});
+            default -> throw new IllegalStateException("语音模型输入类型不支持 " + name + " " + info.type);
+        };
     }
 
     @Override

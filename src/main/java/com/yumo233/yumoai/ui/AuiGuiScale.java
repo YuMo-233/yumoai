@@ -34,7 +34,7 @@ public final class AuiGuiScale {
     public static final double MAX_COMPENSATION_ZOOM = 4.0d;
 
     // Keep host-sized reading panes independent of the Minecraft hotbar scale.
-    static double readingZoom(int guiScale, int height) {
+    public static double readingZoom(int guiScale, int height) {
         double pixels = Math.clamp(height / 864.0, 1.0, 3.0);
         return pixels / Math.clamp(guiScale, 1, AUI_MAX_DOCUMENT_GUI_SCALE);
     }
