@@ -289,6 +289,15 @@ public final class YumoAi {
     // ================================================================== 工具调用
 
     /**
+     * 为之后发起的对话开启严格工具回执。默认关闭。
+     * 开启后暂存每段模型文字，只有不含工具调用的完整回复才会显示。
+     * 遇到工具失败或超时即停止本轮并显示真实回执，回执也会进入会话历史。
+     */
+    public static void setStrictToolResults(boolean enabled) {
+        YumoAiTools.setStrictToolResults(enabled);
+    }
+
+    /**
      * 注册一个工具，模型在对话里就能调用它。
      *
      * <p>参数是 {@link com.yumo233.yumoai.api.ApiTool}；名字全局唯一（snake_case），

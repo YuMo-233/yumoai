@@ -43,7 +43,8 @@ final class ChatMemoryPanel {
     private boolean restoreChatScroll;
 
     static boolean isOpen(Document doc) {
-        return doc != null && doc.body != null && doc.body.getClassList().contains("ya-show-memory");
+        return doc != null && doc.body != null && (doc.body.getClassList().contains("ya-show-memory")
+                || doc.body.getClassList().contains("ya-show-work"));
     }
 
     boolean isOpen() {

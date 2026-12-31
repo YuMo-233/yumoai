@@ -15,6 +15,7 @@
         <div class="ya-header">
             <div class="ya-title">Yumo AI</div>
             <div class="ya-header-actions">
+                <button id="ya-work-open" type="button" class="button button-small button-tertiary ya-memory-button">计划</button>
                 <button id="ya-memory-open" type="button" class="button button-small button-tertiary">记忆</button>
                 <button id="ya-close" class="button button-small button-tertiary">关闭</button>
             </div>
@@ -44,6 +45,16 @@
             <button id="ya-voice" type="button" class="button button-small" title="边说边看，点输入框停止并编辑">语音</button>
             <button id="ya-photo" class="button button-small">拍照</button>
             <button id="ya-send" class="button">发送</button>
+        </div>
+    </div>
+    <div id="ya-work-panel" class="ya-panel ya-memory-panel">
+        <div class="ya-header">
+            <div class="ya-title" id="ya-work-title">国事计划</div>
+            <button type="button" class="button ya-memory-button" id="ya-work-back">返回问策</button>
+        </div>
+        <div class="ya-memory-body">
+            <div class="ya-memory-scroll" id="ya-work-list"></div>
+            <div id="ya-work-note" class="ya-memory-note"></div>
         </div>
     </div>
     <div id="ya-memory-panel" class="ya-panel ya-memory-panel">

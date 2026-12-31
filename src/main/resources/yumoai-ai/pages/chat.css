@@ -216,6 +216,12 @@ body.ya-screen {
     width: min(440px, 60vw, calc(100vw - 16px));
 }
 
+#ya-work-open { display: none; }
+body.ya-show-work #ya-work-panel { display: flex; }
+.ya-work-row { display: flex; flex-direction: column; flex: 0 0 auto; padding: 4px; gap: 4px; background: var(--ya-panel-bg, var(--ya-chat-bg)); }
+.ya-work-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.ya-work-heading { color: var(--ya-accent); font-size: 14px; font-weight: 600; }
+body.ya-show-work #ya-chat-panel,
 body.ya-show-memory #ya-chat-panel { display: none; }
 body.ya-show-memory #ya-memory-panel { display: flex; }
 

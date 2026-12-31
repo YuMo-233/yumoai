@@ -35,9 +35,9 @@ final class ConversationRunner {
     record Dead(String reason) {
     }
 
-    private record Scope(long generation, long epoch) {
+    private record Scope(long generation, long epoch, boolean strictToolResults) {
         static Scope capture() {
-            return new Scope(YumoAiSession.generation(), ChatMemory.epoch());
+            return new Scope(YumoAiSession.generation(), ChatMemory.epoch(), YumoAiTools.strictToolResults());
         }
 
         boolean current() {
@@ -359,6 +359,7 @@ final class ConversationRunner {
             // 远端节点可能槽满排队：5 秒还没出字就切文案，60 秒由读超时兜底。
             java.util.concurrent.ScheduledExecutorService queueWatch = StreamPump.queueWatcher(id, node, listener);
 
+            boolean strictToolResults = scope.strictToolResults();
             StringBuilder acc = new StringBuilder();
             // lambda / 循环里要用，所以放进数组（不能是可变局部变量）。
             boolean[] truncated = { false };
@@ -384,7 +385,7 @@ final class ConversationRunner {
                 }
 
                 RequestAssembler.RoundResult round = RequestAssembler.streamRound(
-                        id, node, params, listener, acc, truncated, queueWatch);
+                        id, node, params, listener, acc, truncated, !strictToolResults, queueWatch);
                 if (round == null || !scope.current(id)) {
                     return null;
                 }
@@ -392,8 +393,13 @@ final class ConversationRunner {
                     return round.dead();
                 }
                 if (round.calls().isEmpty()) {
-                    finish(acc, truncated[0], listener);
+                    finish(acc.toString(), truncated[0], strictToolResults, listener);
                     return null;
+                }
+                if (strictToolResults) {
+                    // 含工具调用的模型文字只供下一次模型请求使用。
+                    acc.setLength(0);
+                    truncated[0] = false;
                 }
                 if (toolRounds >= YumoAiTools.MAX_TOOL_ROUNDS) {
                     YumoAiMod.LOGGER.warn("[yumoai-ai] 工具往返超过 {} 轮，停下", YumoAiTools.MAX_TOOL_ROUNDS);
@@ -430,6 +436,10 @@ final class ConversationRunner {
 
                     YumoAiTools.Outcome out = outcome;
                     YumoAiClient.onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
+                    if (strictToolResults && !out.ok) {
+                        finishToolFailure(name, out.text, listener);
+                        return null;
+                    }
                     if (out.confirmationPlan != null) {
                         // 确认卡由宿主准备完成后直接派发，多工具批次在这里停下。
                         BooleanSupplier isCurrent = () -> scope.current(id);
@@ -437,6 +447,10 @@ final class ConversationRunner {
                             return null;
                         }
                         YumoAiTools.Outcome submitted = YumoAiTools.submitPreparedPlan(out.confirmationPlan, isCurrent);
+                        if (strictToolResults && !submitted.ok) {
+                            finishToolFailure(YumoAiTools.PLAN_TOOL_NAME, submitted.text, listener);
+                            return null;
+                        }
                         YumoAiClient.onClient(() -> {
                             if (!isCurrent.getAsBoolean()) {
                                 return;
@@ -450,7 +464,7 @@ final class ConversationRunner {
                         return null;
                     }
                     if (planTool && out.ok) {
-                        finish(acc, truncated[0], listener);
+                        finish(acc.toString(), truncated[0], strictToolResults, listener);
                         return null;
                     }
                     results.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
@@ -505,9 +519,22 @@ final class ConversationRunner {
         }
     }
 
-    private static void finish(StringBuilder acc, boolean truncated, YumoAiClient.Listener listener) {
-        String full = acc.toString();
-        YumoAiClient.onClient(() -> listener.onDone(full, truncated));
+    private static void finishToolFailure(String name, String detail, YumoAiClient.Listener listener) {
+        String reason = shorten(detail);
+        if (reason.isEmpty()) {
+            reason = "工具没有提供失败原因";
+        }
+        String full = "工具「" + shorten(name) + "」未能确认成功（" + reason + "）。本轮已停止继续调用工具。";
+        finish(full, false, true, listener);
+    }
+
+    private static void finish(String full, boolean truncated, boolean publishFinal, YumoAiClient.Listener listener) {
+        YumoAiClient.onClient(() -> {
+            if (publishFinal && !full.isEmpty()) {
+                listener.onDelta(full);
+            }
+            listener.onDone(full, truncated);
+        });
     }
 
     // ------------------------------------------------------------------ 错误翻译

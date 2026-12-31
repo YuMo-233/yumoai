@@ -127,9 +127,9 @@ final class RequestAssembler {
         }
     }
 
-    /** 流式读一轮，文本照常 onDelta；工具调用把 input_json_delta 拼成完整 JSON。 */
+    /** 流式读一轮；工具调用把 input_json_delta 拼成完整 JSON。 */
     static RoundResult streamRound(long id, NodeStatus node, MessageCreateParams params,
-            YumoAiClient.Listener listener, StringBuilder acc, boolean[] truncated,
+            YumoAiClient.Listener listener, StringBuilder acc, boolean[] truncated, boolean publishDeltas,
             java.util.concurrent.ScheduledExecutorService queueWatch) {
         Map<Long, BlockBuilder> blocks = new LinkedHashMap<>();
         java.util.concurrent.atomic.AtomicReference<StreamResponse<RawMessageStreamEvent>> streamRef =
@@ -176,8 +176,10 @@ final class RequestAssembler {
                             acc.append(chunk);
                             blockAt(blocks, index).text.append(chunk);
                             StreamPump.stopWatcher(queueWatch);
-                            String snapshot = acc.toString();
-                            YumoAiClient.postDelta(() -> listener.onDelta(snapshot));
+                            if (publishDeltas) {
+                                String snapshot = acc.toString();
+                                YumoAiClient.postDelta(() -> listener.onDelta(snapshot));
+                            }
                         }
                     } else if (delta.isInputJson()) {
                         String part = delta.asInputJson().partialJson();

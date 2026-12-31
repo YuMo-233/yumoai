@@ -364,6 +364,7 @@ final class ChatTranscriptView {
         }
         String local = YumoAiUi.handleLocalText(text);
         if (local != null) {
+            ChatSessionController.errorText = null;
             clearComposer();
             ChatSessionController.statusText = local;
             renderChatNow();

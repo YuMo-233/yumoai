@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
@@ -25,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -290,6 +292,132 @@ class LocalStreamKeepAliveTest {
         }
     }
 
+    @Test
+    void strictModeUsesFailureReceiptForDeltaCompletionAndHistory() throws Exception {
+        assertStrictFailure(reply -> reply.fail("目标已经不存在"), "目标已经不存在");
+    }
+
+    @Test
+    void strictModeUsesTimeoutReceiptForDeltaCompletionAndHistory() throws Exception {
+        assertStrictFailure(reply -> { }, "工具超时，没在规定时间内回话");
+    }
+
+    private void assertStrictFailure(Consumer<ApiToolReply> runTool, String expectedReason) throws Exception {
+        String name = "strict_test_action";
+        var skippedCalls = new AtomicInteger();
+        YumoAiSession.clear();
+        YumoAi.registerTool(testTool(name, runTool));
+        YumoAi.registerTool(testTool("strict_test_second_action", reply -> {
+            skippedCalls.incrementAndGet();
+            reply.ok("{}");
+        }));
+        YumoAi.setStrictToolResults(true);
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                if (messageRequests.incrementAndGet() == 1) {
+                    writeText(out, "已全部完成。");
+                    writeTool(out, 1, name);
+                    writeTool(out, 2, "strict_test_second_action");
+                } else {
+                    writeText(out, "执行成功。");
+                }
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+
+            Recorder rec = new Recorder();
+            ConversationRunner.submitToNode(turn(), NodeStatus.local(baseUrl(server), KEY), rec);
+            assertTrue(rec.finished.await(25, TimeUnit.SECONDS), "工具回执应结束本轮");
+            assertNull(rec.error.get());
+            String full = rec.done.get();
+            assertNotNull(full);
+            assertEquals("工具「" + name + "」未能确认成功（" + expectedReason + "）。本轮已停止继续调用工具。", full);
+            assertEquals(full, rec.lastDelta.get());
+            assertEquals(1, rec.deltas.get(), "只能发布程序生成的失败回执");
+            assertEquals(full, YumoAiSession.history().lastAssistant());
+            assertEquals(1, messageRequests.get(), "失败后不再调用模型");
+            assertEquals(0, skippedCalls.get(), "失败后跳过同批的其余工具");
+        } finally {
+            YumoAi.setStrictToolResults(false);
+            YumoAi.unregisterTool(name);
+            YumoAi.unregisterTool("strict_test_second_action");
+            YumoAiSession.clear();
+        }
+    }
+
+    @Test
+    void strictModePublishesFinalReplyAfterSuccessfulTool() throws Exception {
+        String name = "strict_test_action";
+        YumoAi.registerTool(testTool(name, reply -> reply.ok("{}")));
+        YumoAi.setStrictToolResults(true);
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                if (messageRequests.incrementAndGet() == 1) {
+                    writeText(out, "我先检查一下。");
+                    writeTool(out, 1, name);
+                } else {
+                    writeText(out, "已确认完成。");
+                }
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), NodeStatus.local(baseUrl(server), KEY), rec));
+            assertNull(rec.error.get());
+            assertEquals("已确认完成。", rec.done.get());
+            assertEquals(rec.done.get(), rec.lastDelta.get());
+            assertEquals(1, rec.deltas.get());
+            assertEquals(2, messageRequests.get());
+        } finally {
+            YumoAi.setStrictToolResults(false);
+            YumoAi.unregisterTool(name);
+        }
+    }
+
+    private static ApiTool testTool(String name, Consumer<ApiToolReply> execute) {
+        return new ApiTool() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String description() {
+                return "测试工具回执";
+            }
+
+            @Override
+            public String inputSchemaJson() {
+                return "{\"type\":\"object\"}";
+            }
+
+            @Override
+            public void execute(String inputJson, ApiToolReply reply) {
+                execute.accept(reply);
+            }
+        };
+    }
+
+    private static void writeText(OutputStream out, String text) throws IOException {
+        writeSse(out, "content_block_start", TEXT_BLOCK_START);
+        writeSse(out, "content_block_delta", textDelta(0, text));
+        writeSse(out, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":0}");
+    }
+
+    private static void writeTool(OutputStream out, int index, String name) throws IOException {
+        writeSse(out, "content_block_start", """
+                {"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"toolu_%d","name":"%s","input":{}}}
+                """.formatted(index, index, name).strip());
+        writeSse(out, "content_block_stop", "{\"type\":\"content_block_stop\",\"index\":" + index + "}");
+    }
+
     // ------------------------------------------------------------------ 取消
 
     @Test
@@ -463,6 +591,7 @@ class LocalStreamKeepAliveTest {
         final AtomicReference<String> toolName = new AtomicReference<>();
         final AtomicReference<String> toolJson = new AtomicReference<>();
         final AtomicInteger deltas = new AtomicInteger();
+        final CountDownLatch finished = new CountDownLatch(1);
 
         @Override
         public void onDelta(String accumulated) {
@@ -473,11 +602,13 @@ class LocalStreamKeepAliveTest {
         @Override
         public void onDone(String full, boolean truncated) {
             done.set(full);
+            finished.countDown();
         }
 
         @Override
         public void onError(String friendly) {
             error.set(friendly);
+            finished.countDown();
         }
 
         @Override

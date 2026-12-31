@@ -59,6 +59,8 @@ public final class YumoAiTools {
     /** 工具名 → 工具；按注册顺序。所有读写都在 {@code this} 上同步。 */
     private static final Map<String, ApiTool> TOOLS = new LinkedHashMap<>();
 
+    private static volatile boolean strictToolResults;
+
     private static volatile ApiPlanListener planListener;
 
     /** 工具过程观察者；null 表示没人要看，执行路径不会多做事。 */
@@ -234,6 +236,14 @@ public final class YumoAiTools {
     }
 
     // ------------------------------------------------------------------ 执行
+
+    public static void setStrictToolResults(boolean enabled) {
+        strictToolResults = enabled;
+    }
+
+    static boolean strictToolResults() {
+        return strictToolResults;
+    }
 
     /** 工具执行结果：给模型看的文本 + 成功与否。 */
     public static final class Outcome {

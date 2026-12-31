@@ -169,6 +169,13 @@ public final class YumoAiUi {
         }
     }
 
+    public static void discardPendingPlan(ApiPlan expected) {
+        if (expected != null && PlanCard.current() == expected && PlanCard.canDecide()) {
+            PlanCard.clear();
+            refreshChat();
+        }
+    }
+
     /** 取消当前计划。 */
     public static void cancelCurrentPlan() {
         PlanPanelController.cancelCurrentPlan();
@@ -335,6 +342,7 @@ public final class YumoAiUi {
     public static final class ChatScreen extends ApricityScreen {
 
         private final ChatMemoryPanel memory = new ChatMemoryPanel();
+        private final ChatWorkPanel work = new ChatWorkPanel();
 
         public ChatScreen() {
             super(SCREEN_PATH);
@@ -353,11 +361,12 @@ public final class YumoAiUi {
         @Override
         public void render(net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partialTick) {
             memory.bind(getLinkedDocument());
+            work.frame(getLinkedDocument());
             memory.beforeFrame();
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
             memory.afterFrame();
-            if (!memory.isOpen()) {
+            if (!memory.isOpen() && !work.open()) {
                 ChatTranscriptView.afterFrame();
                 ChatTranscriptView.drawCaret(graphics);
             }
@@ -388,6 +397,13 @@ public final class YumoAiUi {
 
         @Override
         public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (work.open()) {
+                if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+                    work.back();
+                    return true;
+                }
+                return super.keyPressed(keyCode, scanCode, modifiers);
+            }
             if (memory.isOpen()) {
                 if (keyCode == GLFW.GLFW_KEY_ESCAPE) memory.back();
                 else if (keyCode != GLFW.GLFW_KEY_ENTER && keyCode != GLFW.GLFW_KEY_KP_ENTER) {
