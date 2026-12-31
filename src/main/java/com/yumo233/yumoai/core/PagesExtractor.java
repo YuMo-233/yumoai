@@ -10,7 +10,7 @@ import java.nio.file.StandardCopyOption;
 import com.yumo233.yumoai.YumoAiMod;
 
 /**
- * 页面资源解包：把 jar 里的 html/css/version.txt 按 sha1 增量同步到游戏目录下的 apricity/yumoai/ai。
+ * 页面资源解包：把 jar 里的 html/css/version.txt 按内容增量同步到游戏目录下的 apricity/yumoai/ai。
  */
 final class PagesExtractor {
     private static final String PAGES_RES_PREFIX = "yumoai-ai/pages/";
@@ -39,7 +39,7 @@ final class PagesExtractor {
         String jarVersion = readTextResource(PAGES_RES_PREFIX + VERSION_FILE);
         String localVersion = readTextFile(dest.resolve(VERSION_FILE));
 
-        // 判据要「逐文件内容 sha1」为主、version.txt 为辅：只比版本号不够，
+        // 判据要「逐文件内容」为主、version.txt 为辅：只比版本号不够，
         // 上一轮真机就是 pages/version.txt 忘了跟着改（停在 8），
         // 于是 run/apricity/yumoai/ai/ 里的旧 CSS 一直没被覆盖，HUD 宽度实测还是 380。
         int changed = 0;
@@ -74,24 +74,41 @@ final class PagesExtractor {
         return copyResource(resource, target);
     }
 
-    /**
-     * 只在内容不同才覆盖：返回 1 表示这次真的写了。
-     *
-     * <p>用 sha1 比较（页面文件最大几 KB，成本可忽略），这样改了 CSS / HTML 但漏改
-     * {@code version.txt} 的分支也能自愈，不会出现「改了样式真机却还读旧副本」。</p>
-     */
-    private static int syncResource(String resource, Path target) {
+    // 页面先带上固定样式。用户的 theme.css 保持外链，换肤与手工重载仍读取运行目录。
+    private static String styledPage(String page) {
+        String ore = readTextResource("assets/apricityui/apricity/apricityui/theme/ore/ore.css");
+        if (ore != null) {
+            // 内联后，字体路径不再相对于原来的 ore.css。
+            page = inline(page, "/apricityui/theme/ore/ore.css",
+                    ore.replace("url(\"fonts/", "url(\"/apricityui/theme/ore/fonts/"));
+        }
+        for (String name : new String[] {"chat.css", "config.css"}) {
+            if (page.contains("href=\"" + name + "\"")) {
+                page = inline(page, name, readTextResource(PAGES_RES_PREFIX + name));
+            }
+        }
+        return page;
+    }
+
+    private static String inline(String page, String href, String css) {
+        if (css == null || css.isBlank()) return page;
+        return page.replace("<link rel=\"stylesheet\" href=\"" + href + "\">",
+                "<style>\n" + css + "\n</style>");
+    }
+
+    static int syncResource(String resource, Path target) {
         try {
             byte[] want = readResourceBytes(resource);
-            if (want == null) {
-                return 0;
+            if (want == null) return 0;
+            if (resource.endsWith(".html")) {
+                want = styledPage(new String(want, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
             }
-            if (Files.isRegularFile(target)
-                    && sha1(Files.readAllBytes(target)) == sha1(want)
-                    && Files.size(target) == want.length) {
-                return 0;
-            }
-            return copyResource(resource, target);
+            if (Files.isRegularFile(target) && Files.size(target) == want.length
+                    && java.util.Arrays.equals(Files.readAllBytes(target), want)) return 0;
+            Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+            Files.write(tmp, want);
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+            return 1;
         } catch (IOException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 同步 {} 失败：{}", resource, e.toString());
             return 0;
@@ -107,22 +124,6 @@ final class PagesExtractor {
         } catch (IOException e) {
             return null;
         }
-    }
-
-    private static String sha1(byte[] bytes) {
-        try {
-            return toHex(java.security.MessageDigest.getInstance("SHA-1").digest(bytes));
-        } catch (Exception e) {
-            return Integer.toHexString(bytes.hashCode());
-        }
-    }
-
-    private static String toHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) {
-            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
-        }
-        return sb.toString();
     }
 
     private static int copyResource(String resource, Path target) {
