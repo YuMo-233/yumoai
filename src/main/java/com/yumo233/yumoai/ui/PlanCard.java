@@ -24,6 +24,7 @@ final class PlanCard {
     /** 计划状态。文案直接给玩家看，别出现英文。 */
     enum Status {
         PENDING("待确认"),
+        CONFIRMING("正在确认"),
         CONFIRMED("已确认"),
         CANCELLED("已取消"),
         FAILED("处理失败");
@@ -35,10 +36,11 @@ final class PlanCard {
         }
     }
 
-    /** 「就这么干」的三种结局。 */
+    /** 玩家确认计划的结果。 */
     enum ConfirmOutcome {
         NO_PLAN,
-        NO_HANDLER,
+        FAILED,
+        BLOCKED,
         ACCEPTED
     }
 
@@ -60,12 +62,28 @@ final class PlanCard {
     /** 状态文案；没计划时返回空串。 */
     static String statusText() {
         Status now = status();
+        if (now == Status.PENDING && !current.confirmationProblem().isEmpty()) {
+            return "仅供参考";
+        }
         return now == null ? "" : now.text;
     }
 
-    /** 还能不能点「就这么干 / 算了」。 */
+    static String detailStatusText() {
+        String text = statusText();
+        if (current != null && (status == Status.PENDING || status == Status.FAILED)
+                && !current.confirmationProblem().isEmpty()) {
+            return text + "。" + current.confirmationProblem();
+        }
+        return text;
+    }
+
+    /** 当前计划还能取消或修订。 */
     static boolean canDecide() {
         return current != null && status == Status.PENDING;
+    }
+
+    static boolean canConfirm() {
+        return canDecide() && current.confirmationProblem().isEmpty();
     }
 
     /** 收到新计划：换成它，状态回到「待确认」。 */
@@ -79,15 +97,22 @@ final class PlanCard {
 
     /** 玩家点了「就这么干」。 */
     static ConfirmOutcome confirm() {
-        if (current == null || status != Status.PENDING) {
+        if (!canDecide()) {
             return ConfirmOutcome.NO_PLAN;
         }
-        if (!YumoAiTools.confirmPlan(current)) {
-            status = Status.FAILED;
-            return ConfirmOutcome.NO_HANDLER;
+        if (!canConfirm()) {
+            return ConfirmOutcome.BLOCKED;
         }
-        status = Status.CONFIRMED;
-        return ConfirmOutcome.ACCEPTED;
+        ApiPlan plan = current;
+        status = Status.CONFIRMING;
+        boolean accepted = YumoAiTools.confirmPlan(plan);
+        if (current == plan && status == Status.CONFIRMING) {
+            status = accepted ? Status.CONFIRMED : Status.FAILED;
+        }
+        if (accepted) {
+            return ConfirmOutcome.ACCEPTED;
+        }
+        return plan.confirmationProblem().isEmpty() ? ConfirmOutcome.FAILED : ConfirmOutcome.BLOCKED;
     }
 
     /** 玩家点了「算了」：状态改「已取消」，计划留着给玩家看个回执。 */
@@ -202,8 +227,7 @@ final class PlanCard {
 
     /** 状态行；没计划时返回空串。 */
     static String statusHtml() {
-        Status now = status();
-        return now == null ? "" : "<span class=\"ya-plan-state\">" + now.text + "</span>";
+        return current == null ? "" : "<span class=\"ya-plan-state\">" + statusText() + "</span>";
     }
 
     /** 风险行；没风险返回空串。 */

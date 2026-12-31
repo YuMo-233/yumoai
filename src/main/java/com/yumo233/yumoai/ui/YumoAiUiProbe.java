@@ -45,7 +45,7 @@ final class YumoAiUiProbe {
     private static final List<String> CHAT_SELECTORS = List.of(
             ".ya-panel", "#ya-log", "#ya-status", ".ya-input-row", "#ya-input", "#ya-send", "#ya-close",
             // 拍照键：云端场景要点它的矩形中心，也顺带验证它没被压成两行。
-            "#ya-photo",
+            "#ya-photo", "#ya-voice",
             // 工具记录行：只要有一条就能量；没有记录时 state=absent（门禁得先跑过工具调用）。
             "#ya-log .ya-tool",
             // 空历史引导语：G-TINY-06 要量它有没有被日志区的 overflow-x 裁掉（w ≤ 面板 w - 12）。
@@ -462,7 +462,8 @@ final class YumoAiUiProbe {
                     guiWidth,
                     guiHeight,
                     viewport == null ? -1.0d : viewport.zoom(),
-                    Math.abs(width - guiWidth) <= 1 && Math.abs(height - guiHeight) <= 1,
+                    viewport != null && Math.abs(width * viewport.renderScale() - guiWidth) <= 2
+                            && Math.abs(height * viewport.renderScale() - guiHeight) <= 2,
                     plan == null ? "-" : plan.form(),
                     plan == null ? "-" : plan.width() + "x" + plan.height(),
                     plan == null ? "-" : plan.bodyClass(),

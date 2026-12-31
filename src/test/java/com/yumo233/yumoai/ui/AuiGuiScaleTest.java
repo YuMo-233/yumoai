@@ -18,6 +18,19 @@ import org.junit.jupiter.api.Test;
 class AuiGuiScaleTest {
 
     @Test
+    void readingPanePreservesTypeAndAvailableLinesAcrossGuiScales() {
+        for (int height : new int[]{720, 864, 1080, 1440, 2160}) {
+            double pixels = Math.max(1.0, height / 864.0);
+            for (int scale : new int[]{1, 2, 3, 5, 6}) {
+                double zoom = AuiGuiScale.readingZoom(scale, height);
+                assertTrue(zoom >= 0.2 && zoom <= 4);
+                assertEquals(pixels, Math.min(scale, 5) * zoom, 1e-6);
+            }
+        }
+        assertEquals(16.25, 13 * 3 * AuiGuiScale.readingZoom(3, 1080), 1e-6);
+    }
+
+    @Test
     @DisplayName("G21：1/3/5 档不补偿，zoom 恒为 1.0")
     void upToAuiCeilingIsIdentity() {
         assertEquals(1.0d, AuiGuiScale.compensatingZoom(1), 1.0e-9);

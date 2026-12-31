@@ -35,16 +35,19 @@ final class PlanPanelController {
         PlanCard.show(plan);
         planKey = "";
         ChatTranscriptView.logKey = "";
+        PlanDetailScreen.refreshOpen();
         ChatTranscriptView.renderChatNow();
     }
 
     /** 玩家在详情面板点了「执行计划」：把计划交给注册的确认处理方。 */
     public static void confirmCurrentPlan() {
+        ApiPlan plan = PlanCard.current();
         PlanCard.ConfirmOutcome outcome = PlanCard.confirm();
         switch (outcome) {
             case NO_PLAN -> ChatSessionController.statusText = "现在没有可执行的计划（可能已经处理过了）。";
-            case NO_HANDLER -> ChatSessionController.statusText = "这份计划没人接手（没注册执行处理方）。";
-            case ACCEPTED -> ChatSessionController.statusText = "开始执行计划了。";
+            case FAILED -> ChatSessionController.statusText = "计划没有启动，请重新下令。";
+            case BLOCKED -> ChatSessionController.statusText = plan.confirmationProblem();
+            case ACCEPTED -> ChatSessionController.statusText = "已确认，等待处理结果。";
         }
         planKey = "";
         ChatTranscriptView.logKey = "";

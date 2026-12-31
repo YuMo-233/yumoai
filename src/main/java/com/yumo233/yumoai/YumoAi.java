@@ -440,7 +440,8 @@ public final class YumoAi {
      * 设置「就这么干」处理方：玩家在计划卡片上点确认时，把那份 {@link ApiPlan} 原样交给它。
      *
      * <p>模组在这里真正执行计划（发命令、改世界都行）。在客户端线程上同步调用，
-     * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消，取消后点确认不会有任何动作。</p>
+     * 如果决定不提交动作，请用 {@link ApiPlan#blockConfirmation(String)} 给出原因。
+     * 抛异常会被记日志吞掉，不影响界面。传 {@code null} 取消处理方。</p>
      */
     public static void setPlanConfirmHandler(Consumer<ApiPlan> handler) {
         YumoAiTools.setPlanConfirmHandler(handler);

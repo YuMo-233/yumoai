@@ -203,16 +203,16 @@ public final class YumoAiTools {
      *
      * <p>在调用方线程上同步执行（界面点击时就是客户端线程），处理方抛异常会被记日志吞掉。</p>
      *
-     * @return 真的交出去了返回 true；没挂处理方或处理方出错返回 false
+     * @return 处理方接受后返回 true；参考计划、处理方拒绝、缺失或出错时返回 false
      */
     public static boolean confirmPlan(ApiPlan plan) {
         Consumer<ApiPlan> handler = planConfirmHandler;
-        if (handler == null || plan == null) {
+        if (handler == null || plan == null || !plan.confirmationProblem().isEmpty()) {
             return false;
         }
         try {
             handler.accept(plan);
-            return true;
+            return plan.confirmationProblem().isEmpty();
         } catch (Throwable t) {
             LOGGER.warn("计划确认处理方抛异常", t);
             return false;
@@ -373,8 +373,10 @@ public final class YumoAiTools {
 
         @Override
         public String description() {
-            return "把一份干活计划交给游戏。玩家让你做一件多步骤的事时，先想清楚再调这个工具，"
-                    + "不要直接动手；把 summary、3~6 个 steps、risk 填好。交完这一轮就结束。"
+            return "提交一份给玩家看的计划。如果计划要执行游戏动作，且游戏提供专用工具，"
+                    + "请先按游戏的指引准备动作并等工具返回成功，"
+                    + "然后再提交计划。计划正文只供展示，不能代替准备动作。"
+                    + "把 summary、3~6 个 steps、risk 填好；提交会结束本轮，不会继续调用工具。"
                     + SPOKEN_RULE;
         }
 

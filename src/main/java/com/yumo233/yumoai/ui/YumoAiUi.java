@@ -209,6 +209,11 @@ public final class YumoAiUi {
         HudController.setHudVisible(visible);
     }
 
+    /** 供自带阅读面板主题的宿主启用，HUD 和设置仍跟随游戏缩放。 */
+    public static void useReadingPaneScale() {
+        AuiViewportCompensation.readingPanes = true;
+    }
+
     public static boolean isHudVisible() {
         return HudController.isHudVisible();
     }
@@ -325,12 +330,26 @@ public final class YumoAiUi {
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
             ChatTranscriptView.afterFrame();
+            ChatTranscriptView.drawCaret(graphics);
         }
 
         @Override
         public boolean isPauseScreen() {
             // 不暂停世界：否则单机里聊天时世界会冻住，流式文字也不刷新。
             return false;
+        }
+
+        @Override
+        public boolean charTyped(char character, int modifiers) {
+            // 原生字符已由 AUI 提前消费。外部工具也可直接调用 Screen.charTyped。
+            Document doc = getLinkedDocument();
+            if (doc != null && doc.isActive() && character >= 32 && character != 127
+                    && doc.getFocusedElement() instanceof com.sighs.apricityui.element.AbstractText field
+                    && field == doc.getElementById("ya-input") && field.canEditText()) {
+                field.insertText(String.valueOf(character));
+                return true;
+            }
+            return super.charTyped(character, modifiers);
         }
 
         @Override

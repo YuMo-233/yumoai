@@ -75,6 +75,13 @@ public final class PlanDetailScreen extends ApricityScreen {
         return mc != null && mc.screen instanceof PlanDetailScreen;
     }
 
+    static void refreshOpen() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.screen instanceof PlanDetailScreen existing) {
+            existing.refresh();
+        }
+    }
+
     @Override
     protected void init() {
         super.init();
@@ -142,6 +149,7 @@ public final class PlanDetailScreen extends ApricityScreen {
         if (exec != null) {
             // 执行计划：走原来「就这么干」的确认路径（交给注册的处理方）。
             exec.addEventListener("click", e -> {
+                e.preventDefault();
                 YumoAiUi.confirmCurrentPlan();
                 refresh();
             });
@@ -160,15 +168,17 @@ public final class PlanDetailScreen extends ApricityScreen {
             onClose();
             return;
         }
-        setHtml(doc, "ya-detail-status", "当前状态：" + PlanCard.statusText());
+        Element status = doc.getElementById("ya-detail-status");
+        if (status != null) {
+            status.setTextContent("当前状态：" + PlanCard.detailStatusText());
+        }
         setHtml(doc, "ya-detail-summary", PlanCard.summaryText(plan));
         setHtml(doc, "ya-detail-chain", PlanCard.chainHtml(plan));
         setHtml(doc, "ya-detail-risk", PlanCard.riskHtml(plan));
 
-        boolean decide = PlanCard.canDecide();
-        setDisabled(doc, "ya-detail-exec", !decide);
-        setDisabled(doc, "ya-detail-cancel", !decide);
-        setDisabled(doc, "ya-detail-revise", false);
+        setDisabled(doc, "ya-detail-exec", !PlanCard.canConfirm());
+        setDisabled(doc, "ya-detail-cancel", !PlanCard.canDecide());
+        setDisabled(doc, "ya-detail-revise", !PlanCard.canDecide());
     }
 
     private static void setHtml(Document doc, String id, String html) {

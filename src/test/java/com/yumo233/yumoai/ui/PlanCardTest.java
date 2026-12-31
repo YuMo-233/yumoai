@@ -218,8 +218,12 @@ class PlanCardTest {
     @DisplayName("执行计划：只调一次处理器，状态变「已确认」，之后不能再点")
     void confirmCallsHandlerOnceAndLocksThePlan() {
         AtomicInteger calls = new AtomicInteger();
-        YumoAiTools.setPlanConfirmHandler(p -> calls.incrementAndGet());
         ApiPlan p = plan("攒兵", "", "一", "a");
+        YumoAiTools.setPlanConfirmHandler(received -> {
+            assertSame(p, received);
+            assertSame(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm());
+            calls.incrementAndGet();
+        });
         PlanCard.show(p);
 
         assertSame(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm());
@@ -251,10 +255,40 @@ class PlanCardTest {
     @DisplayName("没人接手执行：状态「处理失败」，计划留着")
     void confirmWithoutHandlerMarksFailed() {
         PlanCard.show(plan("攒兵", "", "一", "a"));
-        assertSame(PlanCard.ConfirmOutcome.NO_HANDLER, PlanCard.confirm());
+        assertSame(PlanCard.ConfirmOutcome.FAILED, PlanCard.confirm());
         assertEquals("处理失败", PlanCard.statusText());
         assertNotNull(PlanCard.current());
         assertFalse(PlanCard.canDecide());
+    }
+
+    @Test
+    void submittedAdvisoryPlanCanBeRevisedButCannotCallTheHandler() {
+        String reason = "这轮没有准备可提交的动作。";
+        AtomicInteger calls = new AtomicInteger();
+        YumoAiTools.setPlanListener(p -> p.blockConfirmation(reason));
+        YumoAiTools.setPlanCardListener(PlanCard::show);
+        YumoAiTools.setPlanConfirmHandler(p -> calls.incrementAndGet());
+
+        assertTrue(YumoAiTools.submitPlan(plan("发展科技", "", "增产", "先查看粮仓").toJson()).ok);
+        assertEquals("仅供参考", PlanCard.statusText());
+        assertTrue(PlanCard.detailStatusText().contains(reason));
+        assertTrue(PlanCard.canDecide(), "参考计划仍可取消或修改");
+        assertFalse(PlanCard.canConfirm());
+        assertSame(PlanCard.ConfirmOutcome.BLOCKED, PlanCard.confirm());
+        assertEquals(0, calls.get());
+        assertEquals("", ApiPlan.parse(PlanCard.current().toJson()).confirmationProblem());
+    }
+
+    @Test
+    void handlerCanRefuseAPlanAndGiveTheCardAReason() {
+        String reason = "军队的目标城已经易主。";
+        YumoAiTools.setPlanConfirmHandler(p -> p.blockConfirmation(reason));
+        PlanCard.show(plan("出兵", "", "核对目的地", "再下令"));
+
+        assertTrue(PlanCard.canConfirm());
+        assertSame(PlanCard.ConfirmOutcome.BLOCKED, PlanCard.confirm());
+        assertEquals("处理失败。" + reason, PlanCard.detailStatusText());
+        assertFalse(PlanCard.canConfirm());
     }
 
     @Test

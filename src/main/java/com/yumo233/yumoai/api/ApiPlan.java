@@ -2,6 +2,7 @@ package com.yumo233.yumoai.api;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -15,8 +16,8 @@ import com.yumo233.yumoai.plan.PlanText;
 /**
  * 模型交出来的一份「计划」。
  *
- * <p>这是第一批只做通道的那一半：模型通过内置工具 {@code submit_plan} 把计划交出来，
- * {@link ApiPlanListener} 收到结构化数据。执行、确认卡片、条件待办都还没做。</p>
+ * <p>模型通过内置工具 {@code submit_plan} 交计划，{@link ApiPlanListener} 可以在展示前
+ * 标记这份计划是否有可执行的动作。</p>
  *
  * <p>字段都是 public 的，玩法模组直接读就行：</p>
  * <pre>{@code
@@ -44,6 +45,22 @@ public class ApiPlan {
 
     /** 一行风险提示；没有风险就写「没什么特别的风险」。 */
     public String risk = "";
+
+    private String confirmationProblem = "";
+
+    /** 当前不能提交动作的原因。只有客户端处理方能设置，计划 JSON 不包含它。 */
+    public String confirmationProblem() {
+        return confirmationProblem;
+    }
+
+    /** 在展示前标记参考计划，或在确认处理方拒绝提交时给出具体原因。 */
+    public void blockConfirmation(String reason) {
+        String text = Objects.requireNonNull(reason).strip();
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException("需要说明为什么不能提交计划。");
+        }
+        confirmationProblem = text;
+    }
 
     /** 一步。 */
     public static final class Step {

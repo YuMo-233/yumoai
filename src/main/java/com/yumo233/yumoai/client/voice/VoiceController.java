@@ -2,133 +2,171 @@ package com.yumo233.yumoai.client.voice;
 
 import com.yumo233.yumoai.config.YumoAiConfig;
 import com.yumo233.yumoai.core.EnginePaths;
-import com.yumo233.yumoai.ui.YumoAiUi;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
 import net.neoforged.fml.loading.FMLPaths;
 
-/**
- * 按住说话的总控：录音（渲染线程）→ 单线程后台识别 → L0 纠错 → 填入聊天输入框。
- *
- * <p>识别线程固定一个守护线程，模型按需加载后复用；模型缺失或加载失败只给中文提示，不崩不卡。</p>
- */
+/** 面板麦克风的录音和识别状态，所有界面回调都在客户端线程执行。 */
 public final class VoiceController {
 
-    private static final ExecutorService ASR_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "yumoai-voice-asr");
-        t.setDaemon(true);
-        return t;
-    });
+    public enum State { IDLE, RECORDING, TRANSCRIBING }
 
-    private static AudioCapture capture;
-    private static volatile boolean busy;
+    private static final ExecutorService CAPTURE_EXECUTOR = worker("yumoai-voice-capture");
+    private static final ExecutorService ASR_EXECUTOR = worker("yumoai-voice-asr");
+
+    // current 和 Session.state 由客户端线程独占。识别器和纠错器只在识别线程上使用。
+    private static Session current;
     private static SpeechRecognizer recognizer;
     private static L0Corrector corrector;
 
     private VoiceController() {
     }
 
-    public static void onPress() {
-        if (busy || capture != null) {
-            return;
-        }
-        if (!YumoAiConfig.voiceEnabled()) {
-            YumoAiUi.showVoiceMessage("语音识别在配置里关了：把 config/yumoai-client.toml 里的 voice.enabled 改成 true 再试。");
-            return;
-        }
-        Path modelDir = modelDir();
-        if (modelDir == null) {
-            YumoAiUi.showVoiceMessage("现在拿不到游戏目录，用不了语音识别。");
-            return;
-        }
-        if (VoicePaths.findModelFile(modelDir) == null
-                || !Files.isRegularFile(modelDir.resolve(VoicePaths.TOKENS_FILE))) {
-            YumoAiUi.showVoiceMessage(VoicePaths.missingModelHint(modelDir));
-            return;
-        }
-        AudioCapture next = new AudioCapture();
-        if (!next.start()) {
-            YumoAiUi.showVoiceMessage(next.error());
-            return;
-        }
-        capture = next;
-        actionBar("正在听你说话…松开语音键结束");
+    public static State state() {
+        return current == null ? State.IDLE : current.state;
     }
 
-    public static void onRelease() {
-        AudioCapture current = capture;
-        if (current == null) {
+    /**
+     * 从客户端线程调用。第一次点按存下本次的回调，第二次点按结束录音。
+     * 点按时同步通知状态，录音和识别结果在后台处理后回到客户端线程。
+     */
+    public static void toggle(Consumer<State> onState, Consumer<VoicePipeline.Result> onResult) {
+        switch (state()) {
+            case IDLE -> {
+                Session session = new Session(Minecraft.getInstance(), onState, onResult);
+                current = session;
+                CAPTURE_EXECUTOR.execute(() -> record(session));
+                session.onState.accept(session.state);
+            }
+            case RECORDING -> {
+                current.state = State.TRANSCRIBING;
+                current.capture.stop();
+                current.onState.accept(current.state);
+            }
+            case TRANSCRIBING -> { }
+        }
+    }
+
+    /** 从客户端线程取消本次录音和识别，已排队的回调也会失效。 */
+    public static void cancel() {
+        Session session = current;
+        if (session == null) {
             return;
         }
-        capture = null;
-        byte[] pcm = current.stop();
-        float[] samples = AudioCapture.toFloat16k(pcm, current.sampleRateUsed());
-        if (samples.length < VoicePipeline.MIN_SAMPLES) {
-            actionBar("");
-            YumoAiUi.showVoiceMessage("没听清（录音太短）。按住语音键说完一句话再松开。");
+        current = null;
+        session.cancelled = true;
+        session.capture.cancel();
+        CAPTURE_EXECUTOR.execute(() -> closeRecording(session.pendingPcm.getAndSet(null)));
+    }
+
+    private static void record(Session session) {
+        if (session.cancelled) {
             return;
         }
-        actionBar("正在识别语音…");
-        busy = true;
-        ASR_EXECUTOR.execute(() -> {
-            try {
-                SpeechRecognizer rec = recognizer();
-                L0Corrector corr = corrector();
-                VoicePipeline.Result result = VoicePipeline.process(samples, rec, corr);
-                actionBarLater("");
-                if (result.ok()) {
-                    YumoAiUi.submitVoiceText(result.text());
-                } else {
-                    YumoAiUi.showVoiceMessage(result.error());
-                }
-            } catch (Throwable t) {
-                actionBarLater("");
-                YumoAiUi.showVoiceMessage("语音识别失败：" + describe(t));
-            } finally {
-                busy = false;
+        FileChannel pcm = null;
+        try {
+            Path dir = checkedModelDir();
+            pcm = AudioCapture.openTemporaryPcm();
+            float rate = session.capture.record(pcm);
+            if (!session.cancelled) {
+                session.pendingPcm.set(pcm);
+                pcm = null;
+                ASR_EXECUTOR.execute(() -> transcribe(session, dir, rate));
+            }
+        } catch (IOException e) {
+            finish(session, VoicePipeline.failure("暂存录音失败，请检查系统临时目录或磁盘空间。"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            finish(session, VoicePipeline.failure("录音中断了，再点麦克风试一次。"));
+        } catch (RuntimeException | LinkageError e) {
+            String message = e.getMessage();
+            finish(session, VoicePipeline.failure(message == null || message.isBlank()
+                    ? "录音失败，再点麦克风试一次。" : message));
+        } finally {
+            closeRecording(pcm);
+        }
+    }
+
+    private static void transcribe(Session session, Path dir, float rate) {
+        VoicePipeline.Result result;
+        try (FileChannel pcm = session.pendingPcm.getAndSet(null)) {
+            if (pcm == null || session.cancelled) {
+                return;
+            }
+            result = VoicePipeline.processRecording(pcm, rate, () -> recognizer(dir),
+                    VoiceController::corrector, () -> session.cancelled);
+        } catch (IOException e) {
+            result = VoicePipeline.processingFailure(e);
+        }
+        if (result != null) {
+            finish(session, result);
+        }
+    }
+
+    private static void finish(Session session, VoicePipeline.Result result) {
+        if (session.cancelled) {
+            return;
+        }
+        session.client.execute(() -> {
+            if (current != session) {
+                return;
+            }
+            session.state = State.IDLE;
+            session.onState.accept(State.IDLE);
+            if (current == session) {
+                current = null;
+                session.onResult.accept(result);
             }
         });
     }
 
-    private static Path modelDir() {
+    private static Path checkedModelDir() {
+        if (!YumoAiConfig.voiceEnabled()) {
+            throw new IllegalStateException("语音识别在配置里关了，请在 config/yumoai-client.toml 里启用 voice.enabled。");
+        }
+        Path dir;
         try {
             Path home = EnginePaths.resolveHome(
                     FMLPaths.GAMEDIR.get(),
                     YumoAiConfig.engineDir(),
                     System.getenv(EnginePaths.ENV_HOME));
-            return VoicePaths.resolveModelDir(home, YumoAiConfig.voiceModelDir());
-        } catch (Throwable t) {
-            return null;
+            dir = VoicePaths.resolveModelDir(home, YumoAiConfig.voiceModelDir());
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("现在拿不到游戏目录，用不了语音识别。", e);
         }
+        if (VoicePaths.findModelFile(dir) == null || !Files.isRegularFile(dir.resolve(VoicePaths.TOKENS_FILE))) {
+            throw new IllegalStateException(VoicePaths.missingModelHint(dir));
+        }
+        return dir;
     }
 
-    private static synchronized SpeechRecognizer recognizer() {
+    private static SpeechRecognizer recognizer(Path dir) {
         if (recognizer == null) {
-            Path dir = modelDir();
-            if (dir == null) {
-                throw new IllegalStateException("现在拿不到游戏目录，用不了语音识别。");
-            }
             recognizer = SenseVoiceOnnx.open(dir, YumoAiConfig.voiceThreads());
         }
         return recognizer;
     }
 
-    private static synchronized L0Corrector corrector() {
+    private static L0Corrector corrector() {
         if (corrector == null) {
             Path lexiconDir = null;
             try {
                 lexiconDir = VoicePaths.resolveLexiconDir(FMLPaths.CONFIGDIR.get());
                 VoiceLexicon.ensureDefaultFiles(lexiconDir);
-            } catch (Throwable ignored) {
+            } catch (IOException | RuntimeException ignored) {
             }
             VoiceLexicon lexicon;
             try {
                 lexicon = VoiceLexicon.load(lexiconDir);
-            } catch (Throwable t) {
+            } catch (IOException | RuntimeException e) {
                 lexicon = VoiceLexicon.builtin();
             }
             corrector = new L0Corrector(PinyinTable.loadDefault(), lexicon);
@@ -136,27 +174,36 @@ public final class VoiceController {
         return corrector;
     }
 
-    /** 后台线程用：回到客户端线程再写动作栏。 */
-    private static void actionBarLater(String text) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc != null) {
-            mc.execute(() -> actionBar(text));
+    private static void closeRecording(FileChannel pcm) {
+        if (pcm != null) {
+            try {
+                pcm.close();
+            } catch (IOException ignored) {
+            }
         }
     }
 
-    private static void actionBar(String text) {
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null || mc.player == null) {
-            return;
-        }
-        try {
-            mc.player.displayClientMessage(Component.literal(text == null ? "" : text), true);
-        } catch (Throwable ignored) {
-        }
+    private static ExecutorService worker(String name) {
+        return Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, name);
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
-    private static String describe(Throwable t) {
-        String msg = t.getMessage();
-        return msg == null || msg.isBlank() ? t.getClass().getSimpleName() : msg;
+    private static final class Session {
+        final AudioCapture capture = new AudioCapture();
+        final AtomicReference<FileChannel> pendingPcm = new AtomicReference<>();
+        final Executor client;
+        final Consumer<State> onState;
+        final Consumer<VoicePipeline.Result> onResult;
+        State state = State.RECORDING;
+        volatile boolean cancelled;
+
+        Session(Executor client, Consumer<State> onState, Consumer<VoicePipeline.Result> onResult) {
+            this.client = client;
+            this.onState = onState;
+            this.onResult = onResult;
+        }
     }
 }

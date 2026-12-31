@@ -2,9 +2,11 @@ package com.yumo233.yumoai.client.voice;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.io.IOException;
+import java.nio.channels.FileChannel;
 import org.junit.jupiter.api.Test;
 
-/** PCM 字节 → 16 kHz float 的纯函数转换；不打开任何音频设备。 */
+/** PCM 转换与录音启动前取消，无需音频设备。 */
 class AudioCaptureTest {
 
     private static byte[] pcm16(short... values) {
@@ -39,5 +41,15 @@ class AudioCaptureTest {
         assertEquals(0, AudioCapture.toFloat16k(new byte[0], 16000f).length);
         assertEquals(0, AudioCapture.toFloat16k(null, 16000f).length);
         assertEquals(2, AudioCapture.toFloat16k(new byte[]{1, 2, 3, 4, 5}, 16000f).length);
+    }
+
+    @Test
+    void cancellingBeforeCaptureStartsLeavesNoAudio() throws IOException, InterruptedException {
+        AudioCapture capture = new AudioCapture();
+        capture.cancel();
+        try (FileChannel pcm = AudioCapture.openTemporaryPcm()) {
+            assertEquals(AudioCapture.TARGET_RATE, capture.record(pcm));
+            assertEquals(0, pcm.size());
+        }
     }
 }

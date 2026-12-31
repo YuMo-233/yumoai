@@ -114,7 +114,7 @@ public final class YumoAiConfig {
         b.push("voice");
 
         VOICE_ENABLED = b
-                .comment("语音识别总开关（按住语音键说话，松开后识别结果填进聊天输入框）")
+                .comment("语音识别总开关（点击语音开始录音，再点停止后转成可编辑的文字）")
                 .define("enabled", true);
         VOICE_MODEL_DIR = b
                 .comment("语音识别模型目录，只写相对引擎目录的路径（写绝对路径会退回默认值）",

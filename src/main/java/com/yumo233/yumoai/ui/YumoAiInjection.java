@@ -19,8 +19,7 @@ import net.minecraft.client.Minecraft;
  * <p>为什么需要这一层：界面是 AUI 自己用 HTML 画的，输入框和按钮都<b>不在</b>原版
  * {@code Screen} 的控件树里。所以</p>
  * <ul>
- *   <li>合成文本走 {@code Screen#charTyped} 进不来——那个回调压根没被重写（见
- *       {@code ApricityScreen}），字符到不了页面；</li>
+ *   <li>聊天页支持聚焦时的 {@code Screen#charTyped}，这里还可整段注入并主动聚焦；</li>
  *   <li>合成点击走 {@code Screen#mouseClicked} 也点不到——AUI 的点击链路只认真实光标
  *       （{@code Operation.onMouseDown} 用 {@code getMousePositionDirectly()} 取坐标，
  *       没有坐标入参），所以必须自己 hitTest + 自己派发 DOM 事件。</li>

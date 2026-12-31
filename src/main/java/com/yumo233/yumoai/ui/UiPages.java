@@ -173,14 +173,13 @@ final class UiPages {
             if (doc != null) {
                 Element input = doc.getElementById("ya-input");
                 if (input != null) {
-                    String existing = input.getValue();
-                    String base = existing == null ? "" : existing;
-                    String merged = base.isEmpty() ? clean : base + clean;
-                    input.setValue(merged);
-                    if (input instanceof com.sighs.apricityui.element.AbstractText t) {
-                        t.setSelectionRange(merged.length(), merged.length(), "none");
+                    if (input instanceof com.sighs.apricityui.element.AbstractText field) {
+                        field.insertText(clean);
+                    } else {
+                        input.setValue(java.util.Objects.toString(input.getValue(), "") + clean);
                     }
-                    ChatSessionController.draftInput = merged;
+                    input.focus();
+                    ChatSessionController.draftInput = input.getValue();
                     ChatSessionController.statusText = "语音识别完成，确认或修改后按 Enter 发送。";
                     ChatTranscriptView.setStatus(doc, ChatSessionController.statusText);
                     return;

@@ -5,7 +5,9 @@ import java.util.List;
 
 import org.lwjgl.glfw.GLFW;
 
+import com.sighs.apricityui.element.AbstractText;
 import com.sighs.apricityui.event.Event;
+import com.yumo233.yumoai.client.voice.VoiceController;
 import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
@@ -144,6 +146,7 @@ final class ChatTranscriptView {
             focusPending = true;
             return;
         }
+        if (boundChatDoc != null) VoiceController.cancel();
         boundChatDoc = doc;
         // 新文档的计划节点还是空的。保留未决计划，重新填充卡片内容。
         PlanPanelController.planKey = "";
@@ -159,6 +162,36 @@ final class ChatTranscriptView {
                 e.preventDefault();
                 SCROLL.follow();
                 focusPending = true;
+            });
+        }
+        Element voice = doc.getElementById("ya-voice");
+        if (voice != null) {
+            voice.addEventListener("click", e -> {
+                e.preventDefault();
+                VoiceController.toggle(state -> {
+                    if (doc != boundChatDoc) return;
+                    voice.setTextContent(switch (state) {
+                        case RECORDING -> "停止";
+                        case TRANSCRIBING -> "识别中";
+                        case IDLE -> "语音";
+                    });
+                    if (state == VoiceController.State.RECORDING) voice.getClassList().add("recording");
+                    else voice.getClassList().remove("recording");
+                    for (String id : List.of("ya-send", "ya-photo", "ya-voice")) {
+                        Element button = doc.getElementById(id);
+                        if (button == null) continue;
+                        boolean enabled = state == VoiceController.State.IDLE
+                                || (button == voice && state == VoiceController.State.RECORDING);
+                        if (enabled) button.removeAttribute("disabled");
+                        else button.setAttribute("disabled", "true");
+                    }
+                    setStatus(doc, ChatSessionController.statusText);
+                }, result -> {
+                    if (doc != boundChatDoc || !doc.isActive()) return;
+                    if (result.ok()) UiPages.submitVoiceText(result.text());
+                    else UiPages.showVoiceMessage(result.error());
+                    focusPending = true;
+                });
             });
         }
         Element send = doc.getElementById("ya-send");
@@ -216,6 +249,13 @@ final class ChatTranscriptView {
                 if (!(e instanceof KeyEvent ke) || ke.repeat) {
                     return;
                 }
+                // 外部输入法可能只在事件里带修饰键，实时查询键盘时已经松开。
+                if (input instanceof AbstractText field && ((ke.keyCode == GLFW.GLFW_KEY_V && (ke.controlKey || ke.metaKey))
+                        || (ke.keyCode == GLFW.GLFW_KEY_INSERT && ke.shiftKey))) {
+                    e.preventDefault();
+                    field.insertText(Minecraft.getInstance().keyboardHandler.getClipboard(), "insertFromPaste");
+                    return;
+                }
                 boolean enter = ke.keyCode == GLFW.GLFW_KEY_ENTER || ke.keyCode == GLFW.GLFW_KEY_KP_ENTER;
                 boolean escape = ke.keyCode == GLFW.GLFW_KEY_ESCAPE;
                 if (!enter && !escape) {
@@ -247,10 +287,12 @@ final class ChatTranscriptView {
 
     /** 面板被关掉（Esc / 点关闭 / 切到别的界面）时清状态。 */
     static void onChatScreenGone() {
+        VoiceController.cancel();
         // 关面板前把没发出去的字留住：切到计划详情再回来，玩家打得一半的话还在。
         PlanPanelController.captureChatDraft();
         UiPages.chatScreen = null;
         boundChatDoc = null;
+        caretValue = null;
         measuredPort = null;
         focusPending = false;
         renderedPhotos = null;
@@ -321,6 +363,7 @@ final class ChatTranscriptView {
     }
 
     static void sendFromInput() {
+        if (VoiceController.state() != VoiceController.State.IDLE) return;
         Document doc = chatDoc();
         if (doc == null) {
             return;
@@ -370,6 +413,11 @@ final class ChatTranscriptView {
     }
 
     static void setStatus(Document doc, String text) {
+        text = switch (VoiceController.state()) {
+            case RECORDING -> "正在录音 · 点击停止转成文字，关闭面板取消";
+            case TRANSCRIBING -> "正在本地识别语音…";
+            case IDLE -> text;
+        };
         Element status = doc.getElementById("ya-status");
         if (status != null && !java.util.Objects.equals(status.getTextContent(), text)) {
             status.setTextContent(text == null ? "" : text);
@@ -500,6 +548,39 @@ final class ChatTranscriptView {
     static void followNewTurn() { SCROLL.follow(); }
 
     static void streamChanged() { renderDirty = true; }
+
+    private static String caretValue;
+    private static int caretEnd;
+    private static double caretAdvance;
+
+    // AUI 原生光标只有 0.7 CSS px，且在首字符左侧。按相同半秒节奏加粗，避免缩放后消失。
+    static void drawCaret(net.minecraft.client.gui.GuiGraphics graphics) {
+        Document doc = boundChatDoc;
+        if (doc == null || !doc.isActive() || System.currentTimeMillis() % 1000 >= 500
+                || !(doc.getFocusedElement() instanceof AbstractText field) || field.hasSelection()
+                || field != doc.getElementById("ya-input")) return;
+        var rect = field.getBoundingClientRect();
+        if (rect.width < 10 || rect.height < 8) return;
+        String value = java.util.Objects.toString(field.getValue(), "");
+        int end = Math.clamp(field.getCursor(), 0, value.length());
+        // 长段听写只在文本或插入点变化时重新测量。
+        if (caretEnd != end || !value.equals(caretValue)) {
+            caretEnd = end;
+            caretValue = value;
+            caretAdvance = end == 0 ? 0 : Text.measureLine(Text.of(field), value.substring(0, end));
+        }
+        double inset = com.sighs.apricityui.layout.Box.of(field).getPaddingLeft();
+        int x = (int) Math.round(Math.clamp(rect.left + inset + caretAdvance - field.scrollLeft, rect.left, rect.right - 2));
+        int top = (int) Math.round(rect.top + 3);
+        float scale = doc.getViewport().renderScale();
+        graphics.pose().pushPose();
+        try {
+            graphics.pose().scale(scale, scale, 1);
+            graphics.fill(x, top, x + 2, (int) Math.round(rect.bottom - 3), Text.getFontColor(field) | 0xff000000);
+        } finally {
+            graphics.pose().popPose();
+        }
+    }
 
     static void beforeFrame() {
         if (renderDirty) renderChatNow();

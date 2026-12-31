@@ -21,8 +21,8 @@ import net.minecraft.client.Minecraft;
  * <p>AUI 的 gui 模式文档档位封顶 5 档，实际档位更高时页面会偏小；
  * 这里在文档创建 / 资源重载 / 运行期改档位之后，统一给文档设一次
  * {@code Document.setViewportZoom(...)}（{@code Document.java} 里会立刻 relayout），
- * 让 1 CSS px 恒等于 1 个 GUI px：{@code min(档位,5) × zoom = 档位}，
- * 化简即 {@code CSS 视口 = round(窗口像素 / 实际档位)}。</p>
+ * 普通页面让 1 CSS px 等于 1 个 GUI px：{@code min(档位,5) × zoom = 档位}，
+ * 化简即 {@code CSS 视口 = round(窗口像素 / 实际档位)}。宿主可为聊天与计划启用阅读比例，按实际布局视口分配空间。</p>
  *
  * <p>尺寸侧：每 tick 按「窗口像素 ÷ 实际档位」算 GUI 视口，按页面 Kind 调
  * {@link OverlayBudget#budget}，把形态宽高<b>裸 px</b>（不带 calc/min/clamp ——
@@ -36,7 +36,7 @@ import net.minecraft.client.Minecraft;
  * 样式表在 {@code body.ya-*} 上定义的同名 token 会先被命中；只有 body 上的
  * <b>内联</b>声明能压过它（层叠顺序：样式表普通 → 内联普通 → 样式表 !important）。</p>
  *
- * <p>调用点在 {@link YumoAiUi#onClientTick} 每 tick 走一遍：文档只有 3 个，
+ * <p>调用点在 {@link YumoAiUi#onClientTick} 每 tick 走一遍：文档数固定，
  * 查表 + 比几个整数的开销可以忽略，换来的是「打开面板 / 页面重载 / 玩家改界面缩放」
  * 三种时机都不用单独挂钩子。</p>
  */
@@ -52,9 +52,9 @@ final class AuiViewportCompensation {
             YumoAiUi.SCREEN_PATH, OverlayBudget.Kind.MODAL,
             YumoAiUi.CONFIG_PATH, OverlayBudget.Kind.MODAL);
 
-    /** 要补偿的三个页面；路径和 {@link YumoAiUi} 里的常量保持一致。 */
+    /** 要补偿的页面；路径和 {@link YumoAiUi} 里的常量保持一致。 */
     private static final List<String> PAGES = List.of(
-            YumoAiUi.HUD_PATH, YumoAiUi.SCREEN_PATH, YumoAiUi.CONFIG_PATH);
+            YumoAiUi.HUD_PATH, YumoAiUi.SCREEN_PATH, YumoAiUi.CONFIG_PATH, PlanDetailScreen.PATH);
 
     /**
      * 每个文档上一次打日志的 zoom：只在「第一次见到」和「zoom 变了」时打，
@@ -64,6 +64,8 @@ final class AuiViewportCompensation {
 
     /** 每个文档上一次真正下发的形态；形态与尺寸都没变就完全不碰 DOM。 */
     private static final Map<Document, Plan> APPLIED = new WeakHashMap<>();
+
+    static boolean readingPanes;
 
     private AuiViewportCompensation() {
     }
@@ -108,7 +110,7 @@ final class AuiViewportCompensation {
         double zoom = AuiGuiScale.compensatingZoom(guiScale);
         for (String path : PAGES) {
             for (Document doc : Document.get(path)) {
-                apply(doc, path, guiScale, zoom, viewportOf(mc, doc, guiScale));
+                apply(mc, doc, path, guiScale, zoom);
             }
         }
     }
@@ -120,7 +122,7 @@ final class AuiViewportCompensation {
             return;
         }
         int guiScale = currentGuiScale(mc);
-        apply(doc, path, guiScale, AuiGuiScale.compensatingZoom(guiScale), viewportOf(mc, doc, guiScale));
+        apply(mc, doc, path, guiScale, AuiGuiScale.compensatingZoom(guiScale));
     }
 
     /** 该文档最近一次实际下发的形态；探针与内容折叠读它。没下发过返回 {@code null}。 */
@@ -134,10 +136,12 @@ final class AuiViewportCompensation {
         return plan == null ? null : plan.form();
     }
 
-    private static void apply(Document doc, String path, int guiScale, double zoom, int[] viewport) {
+    private static void apply(Minecraft mc, Document doc, String path, int guiScale, double zoom) {
         if (doc == null || doc.isDisposed()) {
             return;
         }
+        boolean reading = readingPanes && (YumoAiUi.SCREEN_PATH.equals(path) || PlanDetailScreen.PATH.equals(path));
+        if (reading) zoom = AuiGuiScale.readingZoom(guiScale, mc.getWindow().getScreenHeight());
         ApricityViewport viewportState = doc.getViewport();
         double current = viewportState == null ? 1.0d : viewportState.zoom();
         if (Math.abs(current - zoom) > 0.000001d) {
@@ -149,7 +153,12 @@ final class AuiViewportCompensation {
             LOGGED_ZOOM.put(doc, zoom);
             log(path, guiScale, zoom, viewportState);
         }
-        applyBudget(doc, path, viewport[0], viewport[1]);
+        if (reading && viewportState != null) {
+            applyBudget(doc, path, viewportState.layoutWidth(), viewportState.layoutHeight());
+        } else {
+            int[] viewport = viewportOf(mc, doc, guiScale);
+            applyBudget(doc, path, viewport[0], viewport[1]);
+        }
     }
 
     /** 形态或尺寸变了才写变量 / 换形态类。 */
@@ -212,7 +221,7 @@ final class AuiViewportCompensation {
                 path,
                 guiScale,
                 zoom,
-                AuiGuiScale.guiPixelsPerCssPixel(guiScale),
+                Math.min(guiScale, AuiGuiScale.AUI_MAX_DOCUMENT_GUI_SCALE) * zoom,
                 viewport == null ? -1 : viewport.layoutWidth(),
                 viewport == null ? -1 : viewport.layoutHeight()));
     }

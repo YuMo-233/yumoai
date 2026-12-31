@@ -62,6 +62,8 @@ class PlanDetailWiringTest {
         String desc = YumoAiTools.find("submit_plan").description();
         assertTrue(desc.contains("人话"), desc);
         assertTrue(desc.contains("工具名"), desc);
+        assertTrue(desc.contains("等工具返回成功"), desc);
+        assertTrue(desc.contains("提交会结束本轮"), desc);
     }
 
     @Test
@@ -74,7 +76,8 @@ class PlanDetailWiringTest {
 
         String extra = YumoAiClient.revisionExtra(json);
         assertTrue(extra.contains(json), "计划原文得原样带过去：" + extra);
-        assertTrue(extra.contains("submit_plan"), extra);
+        assertTrue(extra.contains("重新准备动作"), extra);
+        assertTrue(extra.contains("等动作工具返回成功后再用 submit_plan"), extra);
 
         String composed = YumoAiClient.composeSystemPrompt("基础提示", extra);
         assertTrue(composed.startsWith("基础提示"), composed);
