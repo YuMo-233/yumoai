@@ -30,11 +30,15 @@
             <div class="ya-status-text">
                 <div id="ya-status" class="ya-status">按 Enter 发送，Esc 关闭</div>
             </div>
+            <button id="ya-tail" type="button" class="button button-small">替换末句</button>
             <button id="ya-latest" type="button">回到最新</button>
         </div>
         <div class="input-group ya-input-row">
-            <input id="ya-input" class="form-input" type="text" maxlength="2147483647" placeholder="输入想说的话，按 Enter 发送">
-            <button id="ya-voice" type="button" class="button button-small" title="点击听写，停顿自动转写，再点停止">语音</button>
+            <div class="ya-dictation">
+                <canvas id="ya-wave"></canvas>
+                <input id="ya-input" class="form-input" type="text" maxlength="2147483647" placeholder="输入想说的话，按 Enter 发送">
+            </div>
+            <button id="ya-voice" type="button" class="button button-small" title="边说边看，点输入框停止并编辑">语音</button>
             <button id="ya-photo" class="button button-small">拍照</button>
             <button id="ya-send" class="button">发送</button>
         </div>

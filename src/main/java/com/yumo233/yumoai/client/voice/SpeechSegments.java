@@ -9,6 +9,7 @@ final class SpeechSegments {
     static final int PAUSE_MS = 600;
     static final int PADDING_MS = 120;
     static final int MIN_VOICED_MS = 60;
+    static final int PREVIEW_MS = 800;
     static final float VOICE_LEVEL = 0.012f;
 
     @FunctionalInterface
@@ -17,24 +18,30 @@ final class SpeechSegments {
     }
 
     private final Consumer emit;
+    private final Consumer preview;
     private final byte[] pcm;
     private final int paddingBytes;
     private final int pauseBytes;
     private final int minVoicedBytes;
     private final int minBytes;
+    private final int previewIntervalBytes;
     private int buffered;
     private int voiced;
     private int quiet;
+    private int nextPreviewAt;
     private boolean continued;
 
-    SpeechSegments(int rate, Consumer emit) {
+    SpeechSegments(int rate, Consumer emit, Consumer preview) {
         this.emit = emit;
+        this.preview = preview;
         pcm = new byte[bytesFor(rate, VoicePipeline.MAX_SEGMENT_SECONDS * 1000)];
         paddingBytes = bytesFor(rate, PADDING_MS);
         pauseBytes = bytesFor(rate, PAUSE_MS);
         minVoicedBytes = bytesFor(rate, MIN_VOICED_MS);
         minBytes = (int) Math.ceil(VoicePipeline.MIN_SAMPLES * (rate / (double) AudioCapture.TARGET_RATE))
                 * AudioCapture.SAMPLE_BYTES;
+        previewIntervalBytes = bytesFor(rate, PREVIEW_MS);
+        nextPreviewAt = previewIntervalBytes;
     }
 
     void accept(byte[] audio, int bytes, float level) throws IOException {
@@ -66,6 +73,9 @@ final class SpeechSegments {
             boolean nextContinues = quiet < paddingBytes;
             flush();
             continued = nextContinues;
+        } else if (preview != null && voiced >= nextPreviewAt) {
+            nextPreviewAt += previewIntervalBytes;
+            preview.accept(pcm, buffered);
         }
     }
 
@@ -80,6 +90,7 @@ final class SpeechSegments {
         buffered = 0;
         voiced = 0;
         quiet = 0;
+        nextPreviewAt = previewIntervalBytes;
         continued = false;
     }
 

@@ -55,9 +55,19 @@ public final class VoiceController {
      */
     public static void toggle(Consumer<State> onState, Consumer<VoicePipeline.Result> onSegment,
             Consumer<VoicePipeline.Result> onFinished) {
+        toggle(onState, null, onSegment, onFinished);
+    }
+
+    /**
+     * 逐段模式下，onPreview 收到当前未定稿句子的全文，可传 null 关闭预览。
+     * onSegment 替换该句的预览。若该句预览过但未识别出定稿，成功的空文本表示清除预览。
+     * 客户端线程按序接收回调，第二次点按沿用第一次注册的回调。
+     */
+    public static void toggle(Consumer<State> onState, Consumer<String> onPreview,
+            Consumer<VoicePipeline.Result> onSegment, Consumer<VoicePipeline.Result> onFinished) {
         switch (state()) {
             case IDLE -> {
-                Session session = new Session(Minecraft.getInstance(), onState, onSegment, onFinished);
+                Session session = new Session(Minecraft.getInstance(), onState, onPreview, onSegment, onFinished);
                 current = session;
                 CAPTURE_EXECUTOR.execute(() -> record(session));
                 session.onState.accept(session.state);
@@ -128,7 +138,7 @@ public final class VoiceController {
     }
 
     private static void recordLive(Session session, Path dir) throws IOException, InterruptedException {
-        StreamingVoiceRecording live = new StreamingVoiceRecording();
+        StreamingVoiceRecording live = new StreamingVoiceRecording(session.onPreview != null);
         session.live = live;
         if (session.cancelled) {
             live.cancel();
@@ -142,6 +152,7 @@ public final class VoiceController {
         VoicePipeline.Result result;
         try (live) {
             result = live.transcribe(() -> recognizer(dir), VoiceController::corrector,
+                    session.onPreview == null ? null : text -> deliverPreview(session, text),
                     segment -> deliverSegment(session, segment));
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -156,7 +167,27 @@ public final class VoiceController {
         }
     }
 
+    private static void deliverPreview(Session session, String text) {
+        if (session.cancelled) {
+            return;
+        }
+        AtomicReference<String> slot = session.previewSlot;
+        if (slot.getAndSet(text) == null) {
+            session.client.execute(() -> {
+                String preview = slot.getAndSet(null);
+                if (preview != null && current == session && session.state == State.RECORDING) {
+                    session.onPreview.accept(preview);
+                }
+            });
+        }
+    }
+
     private static void deliverSegment(Session session, VoicePipeline.Result result) {
+        if (session.onPreview != null) {
+            // 让排队的预览失效，新句的预览使用新的位置并排在定稿回调之后。
+            session.previewSlot.set(null);
+            session.previewSlot = new AtomicReference<>();
+        }
         // 客户端线程忙时最多有一条段回调排队，磁盘继续接收录音。
         session.clientSlot.acquireUninterruptibly();
         if (session.cancelled) {
@@ -276,16 +307,20 @@ public final class VoiceController {
         final Semaphore clientSlot = new Semaphore(1);
         final Executor client;
         final Consumer<State> onState;
+        final Consumer<String> onPreview;
         final Consumer<VoicePipeline.Result> onSegment;
         final Consumer<VoicePipeline.Result> onFinished;
+        // 只有识别线程会更换位置，客户端线程只读取排队任务捕获的位置。
+        AtomicReference<String> previewSlot = new AtomicReference<>();
         State state = State.RECORDING;
         volatile boolean cancelled;
         volatile StreamingVoiceRecording live;
 
-        Session(Executor client, Consumer<State> onState, Consumer<VoicePipeline.Result> onSegment,
-                Consumer<VoicePipeline.Result> onFinished) {
+        Session(Executor client, Consumer<State> onState, Consumer<String> onPreview,
+                Consumer<VoicePipeline.Result> onSegment, Consumer<VoicePipeline.Result> onFinished) {
             this.client = client;
             this.onState = onState;
+            this.onPreview = onPreview;
             this.onSegment = onSegment;
             this.onFinished = onFinished;
         }

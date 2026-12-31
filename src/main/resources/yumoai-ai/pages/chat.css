@@ -505,7 +505,14 @@ body.ya-screen {
     border-radius: 16px;
 }
 
+.ya-dictation { position: relative; flex: 1 1 auto; min-width: 0; }
+#ya-wave {
+    position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    display: none; pointer-events: none;
+}
+#ya-tail { display: none; flex: 0 0 auto; height: 24px; padding: 0 6px; font-size: var(--ya-font); }
 #ya-input {
+    position: relative; width: 100%; box-sizing: border-box;
     flex: 1 1 auto;
     min-width: 0;
     padding: 0;

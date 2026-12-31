@@ -26,6 +26,18 @@ final class VoiceWaveform {
         if (Float.isFinite(level)) levels[cursor] = Math.max(levels[cursor], Math.clamp(level, 0f, 1f));
     }
 
+    void paint(java.awt.Graphics2D g, int w, int h, int pixelsWide, int pixelsHigh, int ink) {
+        g.setComposite(java.awt.AlphaComposite.Clear);
+        g.fillRect(0, 0, pixelsWide, pixelsHigh);
+        g.scale((double) pixelsWide / w, (double) pixelsHigh / h);
+        g.setComposite(java.awt.AlphaComposite.SrcOver);
+        g.setColor(new java.awt.Color((ink & 0xffffff) | 0x51000000, true));
+        for (int x = w - 5, age = 0; x >= 3; x -= 4) {
+            int bar = height(age++, h - 4);
+            g.fillRoundRect(x, (h - bar) / 2, 2, bar, 2, 2);
+        }
+    }
+
     int height(int age, int limit) {
         if (age >= levels.length || limit <= 1) return 1;
         float amplitude = levels[Math.floorMod(cursor - age, levels.length)];

@@ -63,6 +63,144 @@ class StreamingVoiceRecordingTest {
     }
 
     @Test
+    void previewCoversWholeOpenSentenceAndEmptyFinalClearsItBeforeTheNextPreview() throws Exception {
+        var delivered = new LinkedBlockingQueue<String>();
+        int interval = SpeechSegments.PREVIEW_MS;
+        int previewFrames = RATE * interval / 1000;
+        try (var worker = Executors.newSingleThreadExecutor(); var recording = new StreamingVoiceRecording(true)) {
+            var finished = worker.submit(() -> recording.transcribe(() -> samples -> {
+                if (samples[0] == FIRST / 32768f) {
+                    if (samples.length == previewFrames * 2) {
+                        assertEquals(SECOND / 32768f, samples[samples.length - 1]);
+                        return "首句全文";
+                    }
+                    return samples.length == previewFrames ? "首句开头" : " ";
+                }
+                assertEquals(TAIL / 32768f, samples[0]);
+                return samples.length == previewFrames ? "尾句预览" : "尾句定稿";
+            }, () -> null, text -> delivered.add("预览 " + text), segment -> {
+                assertTrue(segment.ok());
+                delivered.add("定稿 " + segment.text());
+            }));
+            try {
+                feed(recording, FIRST, interval);
+                assertEquals("预览 首句开头", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                feed(recording, SECOND, interval);
+                assertEquals("预览 首句全文", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                feed(recording, (short) 0, SpeechSegments.PAUSE_MS);
+                feed(recording, TAIL, interval);
+                assertEquals("定稿 ", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                assertEquals("预览 尾句预览", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+
+                feed(recording, TAIL, AudioCapture.WINDOW_MS);
+                recording.flush();
+                recording.endCapture(null);
+                assertTrue(finished.get(TIMEOUT_SECONDS, TimeUnit.SECONDS).ok());
+                assertEquals(List.of("定稿 尾句定稿"), List.copyOf(delivered));
+            } finally {
+                recording.cancel();
+            }
+        }
+    }
+
+    @Test
+    void busyRecognizerKeepsOnlyTheLatestPendingPreview() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var delivered = new LinkedBlockingQueue<String>();
+        int interval = SpeechSegments.PREVIEW_MS;
+        int previewFrames = RATE * interval / 1000;
+        try (var worker = Executors.newSingleThreadExecutor(); var recording = new StreamingVoiceRecording(true)) {
+            var finished = worker.submit(() -> recording.transcribe(() -> samples -> {
+                if (samples.length == previewFrames) {
+                    started.countDown();
+                    assertTrue(release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                }
+                return Integer.toString(samples.length);
+            }, () -> null, delivered::add, segment -> fail("还没切句")));
+            try {
+                feed(recording, FIRST, interval);
+                assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                feed(recording, FIRST, interval * 2);
+                release.countDown();
+                assertEquals(Integer.toString(previewFrames), delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                assertEquals(Integer.toString(previewFrames * 3), delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                recording.cancel();
+                assertNull(finished.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            } finally {
+                recording.cancel();
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void finalSegmentDropsInFlightPreviewAndRunsBeforeNextSentencePreview() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var delivered = new LinkedBlockingQueue<String>();
+        int interval = SpeechSegments.PREVIEW_MS;
+        int previewFrames = RATE * interval / 1000;
+        try (var worker = Executors.newSingleThreadExecutor(); var recording = new StreamingVoiceRecording(true)) {
+            var finished = worker.submit(() -> recording.transcribe(() -> samples -> {
+                if (samples[0] == SECOND / 32768f) {
+                    return "次句";
+                }
+                if (samples.length == previewFrames) {
+                    started.countDown();
+                    assertTrue(release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    return "已切句的预览";
+                }
+                return "首句";
+            }, () -> null, text -> delivered.add("预览 " + text),
+                    segment -> delivered.add("定稿 " + segment.text())));
+            try {
+                feed(recording, FIRST, interval);
+                assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                feed(recording, FIRST, interval);
+                feed(recording, (short) 0, SpeechSegments.PAUSE_MS);
+                feed(recording, SECOND, interval);
+                release.countDown();
+                assertEquals("定稿 首句", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                assertEquals("预览 次句", delivered.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                recording.cancel();
+                assertNull(finished.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            } finally {
+                recording.cancel();
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void cancellationDuringPreviewSkipsCallbacksAndQueuedFinal() throws Exception {
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var calls = new AtomicInteger();
+        try (var worker = Executors.newSingleThreadExecutor(); var recording = new StreamingVoiceRecording(true)) {
+            var finished = worker.submit(() -> recording.transcribe(() -> samples -> {
+                calls.incrementAndGet();
+                started.countDown();
+                assertTrue(release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                return "已取消";
+            }, () -> fail("取消后无需做纠错"), text -> fail("取消后不得预览"),
+                    segment -> fail("取消后不得回填")));
+            try {
+                feed(recording, FIRST, SpeechSegments.PREVIEW_MS);
+                assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                feed(recording, (short) 0, SpeechSegments.PAUSE_MS);
+                recording.cancel();
+                release.countDown();
+                assertNull(finished.get(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                assertEquals(1, calls.get());
+            } finally {
+                recording.cancel();
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     void cancellationDuringRecognitionDiscardsThatResultAndSkipsBufferedSegments() throws Exception {
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);

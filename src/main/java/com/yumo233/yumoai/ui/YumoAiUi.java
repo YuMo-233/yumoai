@@ -343,7 +343,6 @@ public final class YumoAiUi {
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
             ChatTranscriptView.afterFrame();
-            ChatTranscriptView.drawWaveform(graphics);
             ChatTranscriptView.drawCaret(graphics);
         }
 

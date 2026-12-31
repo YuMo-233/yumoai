@@ -164,41 +164,8 @@ final class ChatTranscriptView {
                 focusPending = true;
             });
         }
-        Element voice = doc.getElementById("ya-voice");
-        if (voice != null) {
-            voice.addEventListener("click", e -> {
-                e.preventDefault();
-                VoiceController.toggle(state -> {
-                    if (doc != boundChatDoc) return;
-                    voice.setTextContent(switch (state) {
-                        case RECORDING -> "停止";
-                        case TRANSCRIBING -> "识别中";
-                        case IDLE -> "语音";
-                    });
-                    if (state == VoiceController.State.RECORDING) {
-                        WAVE.reset();
-                        voice.getClassList().add("recording");
-                    }
-                    else voice.getClassList().remove("recording");
-                    for (String id : List.of("ya-send", "ya-photo", "ya-voice")) {
-                        Element button = doc.getElementById(id);
-                        if (button == null) continue;
-                        boolean enabled = state == VoiceController.State.IDLE
-                                || (button == voice && state == VoiceController.State.RECORDING);
-                        if (enabled) button.removeAttribute("disabled");
-                        else button.setAttribute("disabled", "true");
-                    }
-                    setStatus(doc, ChatSessionController.statusText);
-                }, result -> {
-                    if (doc != boundChatDoc || !doc.isActive()) return;
-                    UiPages.submitVoiceText(result.text());
-                }, result -> {
-                    if (doc != boundChatDoc || !doc.isActive()) return;
-                    UiPages.showVoiceMessage(result.ok() ? "听写完成，可编辑后发送。" : result.error());
-                    focusPending = true;
-                });
-            });
-        }
+        VoiceComposer.bind(doc);
+
         Element send = doc.getElementById("ya-send");
         if (send != null) {
             send.addEventListener("click", e -> {
@@ -242,7 +209,11 @@ final class ChatTranscriptView {
         Element input = doc.getElementById("ya-input");
         if (input != null) {
             // 点输入框就聚焦（AUI 一般自己会处理，这里兜个底）。
-            input.addEventListener("mousedown", e -> input.focus(), false);
+            input.addEventListener("mousedown", e -> {
+                VoiceComposer.takeOver();
+                input.focus();
+            }, false);
+            input.addEventListener("input", e -> VoiceComposer.checkEdit(), false);
             // 回车发送 / Esc 关闭，只能在 DOM 这层拦，不能靠 ChatScreen.keyPressed。
             // AUI 的 Operation.onKeyPressed 挂在 ScreenEvent.KeyPressed.Pre 上，焦点在
             // 输入框时它把 Enter 当“提交表单”处理：页面里没有 <form>，
@@ -293,6 +264,7 @@ final class ChatTranscriptView {
     /** 面板被关掉（Esc / 点关闭 / 切到别的界面）时清状态。 */
     static void onChatScreenGone() {
         VoiceController.cancel();
+        VoiceComposer.unbind();
         // 关面板前把没发出去的字留住：切到计划详情再回来，玩家打得一半的话还在。
         PlanPanelController.captureChatDraft();
         UiPages.chatScreen = null;
@@ -402,6 +374,7 @@ final class ChatTranscriptView {
     }
 
     static void clearComposer() {
+        VoiceComposer.clear();
         ChatSessionController.draftInput = "";
         Document doc = chatDoc();
         Element input = doc == null ? null : doc.getElementById("ya-input");
@@ -419,10 +392,11 @@ final class ChatTranscriptView {
 
     static void setStatus(Document doc, String text) {
         text = switch (VoiceController.state()) {
-            case RECORDING -> "听写中 · 停顿时自动转写，再点停止";
+            case RECORDING -> "听写中 · 点输入框停止并编辑";
             case TRANSCRIBING -> "正在转写最后一段…";
             case IDLE -> text;
         };
+        text = VoiceComposer.status(text);
         Element status = doc.getElementById("ya-status");
         if (status != null && !java.util.Objects.equals(status.getTextContent(), text)) {
             status.setTextContent(text == null ? "" : text);
@@ -554,34 +528,6 @@ final class ChatTranscriptView {
 
     static void streamChanged() { renderDirty = true; }
 
-    private static final VoiceWaveform WAVE = new VoiceWaveform();
-
-    static void drawWaveform(net.minecraft.client.gui.GuiGraphics graphics) {
-        Document doc = boundChatDoc;
-        if (VoiceController.state() != VoiceController.State.RECORDING || doc == null || !doc.isActive()) return;
-        Element input = doc.getElementById("ya-input");
-        if (input == null) return;
-        var rect = input.getBoundingClientRect();
-        int limit = (int) rect.height - 4;
-        if (limit < 2) return;
-        WAVE.sample(net.minecraft.Util.getMillis(), VoiceController.latestLevel());
-        int ink = (Text.getFontColor(input) & 0xffffff) | 0x50000000;
-        int mid = (int) Math.round(rect.top + rect.height / 2);
-        float scale = doc.getViewport().renderScale();
-        graphics.pose().pushPose();
-        try {
-            graphics.pose().scale(scale, scale, 1);
-            int age = 0;
-            for (int x = (int) rect.right - 5; x >= rect.left + 3; x -= 4) {
-                int h = WAVE.height(age++, limit);
-                int top = mid - h / 2;
-                graphics.fill(x, top, x + 2, top + h, ink);
-            }
-        } finally {
-            graphics.pose().popPose();
-        }
-    }
-
     private static String caretValue;
     private static int caretEnd;
     private static double caretAdvance;
@@ -616,6 +562,7 @@ final class ChatTranscriptView {
     }
 
     static void beforeFrame() {
+        VoiceComposer.frame();
         if (renderDirty) renderChatNow();
     }
 
