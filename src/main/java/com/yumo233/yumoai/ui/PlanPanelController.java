@@ -40,7 +40,7 @@ final class PlanPanelController {
     }
 
     /** 玩家在详情面板点了「执行计划」：把计划交给注册的确认处理方。 */
-    public static void confirmCurrentPlan() {
+    public static boolean confirmCurrentPlan() {
         ApiPlan plan = PlanCard.current();
         PlanCard.ConfirmOutcome outcome = PlanCard.confirm();
         switch (outcome) {
@@ -52,6 +52,7 @@ final class PlanPanelController {
         planKey = "";
         ChatTranscriptView.logKey = "";
         ChatTranscriptView.renderChatNow();
+        return outcome == PlanCard.ConfirmOutcome.ACCEPTED;
     }
 
     /** 玩家在详情面板点了「取消计划」：作废这份计划，状态改「已取消」并留在卡片上。 */

@@ -46,6 +46,15 @@ final class PlanCard {
 
     private static ApiPlan current;
     private static Status status;
+    private static String progress = "";
+
+    static boolean updateProgress(ApiPlan plan, String text) {
+        if (plan == null || plan != current || status != Status.CONFIRMED || text == null || text.isBlank()) {
+            return false;
+        }
+        progress = text;
+        return true;
+    }
 
     private PlanCard() {
     }
@@ -68,7 +77,7 @@ final class PlanCard {
         if (now == Status.PENDING && !current.confirmationProblem().isEmpty()) {
             return "仅供参考";
         }
-        return now.text;
+        return now == Status.CONFIRMED && !progress.isEmpty() ? progress : now.text;
     }
 
     static String detailStatusText() {
@@ -95,6 +104,7 @@ final class PlanCard {
             return;
         }
         // 先解析状态枚举，确保类加载失败时不会把半初始化的卡片交给渲染。
+        progress = "";
         status = Status.PENDING;
         current = plan;
     }
@@ -130,6 +140,7 @@ final class PlanCard {
 
     /** 清空（清历史 / 换新计划时由调用方决定要不要用）。 */
     static void clear() {
+        progress = "";
         current = null;
         status = null;
     }
@@ -231,7 +242,7 @@ final class PlanCard {
 
     /** 状态行；没计划时返回空串。 */
     static String statusHtml() {
-        return current == null ? "" : "<span class=\"ya-plan-state\">" + statusText() + "</span>";
+        return current == null ? "" : "<span class=\"ya-plan-state\">" + YumoAiInlineHtml.toHtml(statusText()) + "</span>";
     }
 
     /** 风险行；没风险返回空串。 */

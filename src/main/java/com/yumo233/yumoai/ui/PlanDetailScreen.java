@@ -150,8 +150,11 @@ public final class PlanDetailScreen extends ApricityScreen {
             // 执行计划：走原来「就这么干」的确认路径（交给注册的处理方）。
             exec.addEventListener("click", e -> {
                 e.preventDefault();
-                YumoAiUi.confirmCurrentPlan();
-                refresh();
+                if (PlanPanelController.confirmCurrentPlan()) {
+                    onClose();
+                } else {
+                    refresh();
+                }
             });
         }
         refresh();

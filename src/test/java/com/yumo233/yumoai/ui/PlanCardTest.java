@@ -239,6 +239,27 @@ class PlanCardTest {
     }
 
     @Test
+    void progressTracksOnlyTheConfirmedCard() {
+        ApiPlan first = plan("开拓", "", "出发", "东边");
+        PlanCard.show(first);
+        assertFalse(PlanCard.updateProgress(first, "命令已受理"));
+        YumoAiTools.setPlanConfirmHandler(p -> {});
+        assertSame(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm());
+        String key = PlanCard.key(first);
+        assertTrue(PlanCard.updateProgress(first, "等待回执"));
+        assertFalse(key.equals(PlanCard.key(first)));
+        assertEquals("等待回执", PlanCard.detailStatusText());
+        assertFalse(PlanCard.canConfirm());
+        ApiPlan next = plan("开拓", "", "出发", "东边");
+        PlanCard.show(next);
+        PlanCard.confirm();
+        assertFalse(PlanCard.updateProgress(first, "未执行"));
+        assertEquals("已确认", PlanCard.statusText());
+        PlanCard.clear();
+        assertFalse(PlanCard.updateProgress(next, "已受理"));
+    }
+
+    @Test
     @DisplayName("取消计划：状态变「已取消」，计划不消失，也不能再执行")
     void cancelKeepsPlanButLocksIt() {
         AtomicInteger calls = new AtomicInteger();

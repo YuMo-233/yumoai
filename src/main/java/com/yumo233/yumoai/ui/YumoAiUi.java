@@ -160,6 +160,15 @@ public final class YumoAiUi {
         PlanPanelController.confirmCurrentPlan();
     }
 
+    /** 客户端线程更新已确认计划的简短进度。过期回执不能改写另一张卡。 */
+    public static void updatePlanProgress(ApiPlan plan, String text) {
+        if (PlanCard.updateProgress(plan, text)) {
+            clearLocalStatus("已确认，等待处理结果。");
+            PlanDetailScreen.refreshOpen();
+            refreshChat();
+        }
+    }
+
     /** 取消当前计划。 */
     public static void cancelCurrentPlan() {
         PlanPanelController.cancelCurrentPlan();
