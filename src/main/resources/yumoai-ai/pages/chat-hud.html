@@ -6,7 +6,7 @@
          AUI 的 gui 模式把文档档位封顶在 5，所以 Java 端 AuiViewportCompensation 会在
          档位 >5 时用 setViewportZoom 补 档位/5，max-zoom=4 就是给这条路留的上限。
          页面尺寸与字号都按 GUI px 设计（字号 9 / 行高 11），token 见 chat.css 顶部。 -->
-    <meta name="aui-viewport" content="mode=gui; user-scalable=false; max-zoom=4">
+    <meta name="aui-viewport" content="mode=gui; user-scalable=false; min-zoom=0.2; max-zoom=4">
     <link rel="stylesheet" href="/apricityui/theme/ore/ore.css">
     <link rel="stylesheet" href="chat.css">
     <link rel="stylesheet" href="theme.css">

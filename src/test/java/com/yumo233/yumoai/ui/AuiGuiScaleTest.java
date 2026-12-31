@@ -18,16 +18,24 @@ import org.junit.jupiter.api.Test;
 class AuiGuiScaleTest {
 
     @Test
+    void hudStaysSmallerThanReadingPaneWithoutEnlargingNativeScaleOne() {
+        assertEquals(1.0, AuiGuiScale.hudZoom(1, 1080));
+        assertEquals(0.5, AuiGuiScale.hudZoom(3, 1080));
+        assertEquals(2.0, 5 * AuiGuiScale.hudZoom(6, 1440));
+        assertEquals(0.2, AuiGuiScale.hudZoom(5, 720));
+    }
+
+    @Test
     void readingPanePreservesTypeAndAvailableLinesAcrossGuiScales() {
         for (int height : new int[]{720, 864, 1080, 1440, 2160}) {
-            double pixels = Math.max(1.0, height / 864.0);
+            double pixels = 1.5 * Math.max(1.0, height / 864.0);
             for (int scale : new int[]{1, 2, 3, 5, 6}) {
                 double zoom = AuiGuiScale.readingZoom(scale, height);
                 assertTrue(zoom >= 0.2 && zoom <= 4);
                 assertEquals(pixels, Math.min(scale, 5) * zoom, 1e-6);
             }
         }
-        assertEquals(16.25, 13 * 3 * AuiGuiScale.readingZoom(3, 1080), 1e-6);
+        assertEquals(24.375, 13 * 3 * AuiGuiScale.readingZoom(3, 1080), 1e-6);
     }
 
     @Test

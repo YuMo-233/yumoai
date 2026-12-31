@@ -141,6 +141,8 @@ final class AuiViewportCompensation {
             return;
         }
         boolean reading = readingPanes && (YumoAiUi.SCREEN_PATH.equals(path) || PlanDetailScreen.PATH.equals(path));
+        boolean hud = readingPanes && YumoAiUi.HUD_PATH.equals(path);
+        if (hud) zoom = AuiGuiScale.hudZoom(guiScale, mc.getWindow().getScreenHeight());
         if (reading) zoom = AuiGuiScale.readingZoom(guiScale, mc.getWindow().getScreenHeight());
         ApricityViewport viewportState = doc.getViewport();
         double current = viewportState == null ? 1.0d : viewportState.zoom();
@@ -153,7 +155,7 @@ final class AuiViewportCompensation {
             LOGGED_ZOOM.put(doc, zoom);
             log(path, guiScale, zoom, viewportState);
         }
-        if (reading && viewportState != null) {
+        if ((reading || hud) && viewportState != null) {
             applyBudget(doc, path, viewportState.layoutWidth(), viewportState.layoutHeight());
         } else {
             int[] viewport = viewportOf(mc, doc, guiScale);

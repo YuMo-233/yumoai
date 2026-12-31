@@ -35,8 +35,15 @@ public final class AuiGuiScale {
 
     // Keep host-sized reading panes independent of the Minecraft hotbar scale.
     public static double readingZoom(int guiScale, int height) {
-        double pixels = Math.clamp(height / 864.0, 1.0, 3.0);
-        return pixels / Math.clamp(guiScale, 1, AUI_MAX_DOCUMENT_GUI_SCALE);
+        double pixels = 1.5 * Math.clamp(height / 864.0, 1.0, 3.0);
+        return Math.min(MAX_COMPENSATION_ZOOM, pixels / Math.clamp(guiScale, 1, AUI_MAX_DOCUMENT_GUI_SCALE));
+    }
+
+    /** 常驻面板预留更多地图空间，低档位不放大原版控件。 */
+    public static double hudZoom(int guiScale, int height) {
+        int scale = Math.max(1, guiScale);
+        double pixels = Math.min(scale, Math.clamp(height / 720.0, 1.0, 3.0));
+        return pixels / Math.min(scale, AUI_MAX_DOCUMENT_GUI_SCALE);
     }
 
     private AuiGuiScale() {
