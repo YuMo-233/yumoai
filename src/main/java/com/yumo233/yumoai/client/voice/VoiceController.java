@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
@@ -34,14 +35,29 @@ public final class VoiceController {
         return current == null ? State.IDLE : current.state;
     }
 
+    /** 客户端线程读取最近 20 毫秒的归一化音量，用于绘制波形。 */
+    public static float latestLevel() {
+        return state() == State.RECORDING ? current.capture.latestLevel() : 0f;
+    }
+
     /**
      * 从客户端线程调用。第一次点按存下本次的回调，第二次点按结束录音。
      * 点按时同步通知状态，录音和识别结果在后台处理后回到客户端线程。
      */
     public static void toggle(Consumer<State> onState, Consumer<VoicePipeline.Result> onResult) {
+        toggle(onState, null, onResult);
+    }
+
+    /**
+     * 逐段回调在客户端线程依次触发，录音中的停顿和停录后的尾段都走 onSegment。
+     * onFinished 在状态回到 IDLE 后触发，成功时不附带文字。
+     * 第二次点按沿用第一次点按注册的回调。
+     */
+    public static void toggle(Consumer<State> onState, Consumer<VoicePipeline.Result> onSegment,
+            Consumer<VoicePipeline.Result> onFinished) {
         switch (state()) {
             case IDLE -> {
-                Session session = new Session(Minecraft.getInstance(), onState, onResult);
+                Session session = new Session(Minecraft.getInstance(), onState, onSegment, onFinished);
                 current = session;
                 CAPTURE_EXECUTOR.execute(() -> record(session));
                 session.onState.accept(session.state);
@@ -64,7 +80,13 @@ public final class VoiceController {
         current = null;
         session.cancelled = true;
         session.capture.cancel();
-        CAPTURE_EXECUTOR.execute(() -> closeRecording(session.pendingPcm.getAndSet(null)));
+        StreamingVoiceRecording live = session.live;
+        if (live != null) {
+            live.cancel();
+            session.clientSlot.release();
+        } else if (session.onSegment == null) {
+            CAPTURE_EXECUTOR.execute(() -> closeRecording(session.pendingPcm.getAndSet(null)));
+        }
     }
 
     private static void record(Session session) {
@@ -72,27 +94,84 @@ public final class VoiceController {
             return;
         }
         FileChannel pcm = null;
+        VoicePipeline.Result failure = null;
         try {
             Path dir = checkedModelDir();
-            pcm = AudioCapture.openTemporaryPcm();
-            float rate = session.capture.record(pcm);
-            if (!session.cancelled) {
-                session.pendingPcm.set(pcm);
-                pcm = null;
-                ASR_EXECUTOR.execute(() -> transcribe(session, dir, rate));
+            if (session.onSegment != null) {
+                recordLive(session, dir);
+            } else {
+                pcm = AudioCapture.openTemporaryPcm();
+                float rate = session.capture.record(pcm);
+                if (!session.cancelled) {
+                    session.pendingPcm.set(pcm);
+                    pcm = null;
+                    ASR_EXECUTOR.execute(() -> transcribe(session, dir, rate));
+                }
             }
         } catch (IOException e) {
-            finish(session, VoicePipeline.failure("暂存录音失败，请检查系统临时目录或磁盘空间。"));
+            failure = VoicePipeline.failure("暂存录音失败，请检查系统临时目录或磁盘空间。");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            finish(session, VoicePipeline.failure("录音中断了，再点麦克风试一次。"));
+            failure = VoicePipeline.failure("录音中断了，再点麦克风试一次。");
         } catch (RuntimeException | LinkageError e) {
             String message = e.getMessage();
-            finish(session, VoicePipeline.failure(message == null || message.isBlank()
-                    ? "录音失败，再点麦克风试一次。" : message));
+            failure = VoicePipeline.failure(message == null || message.isBlank()
+                    ? "录音失败，再点麦克风试一次。" : message);
         } finally {
             closeRecording(pcm);
+            if (session.live != null) {
+                session.live.endCapture(failure);
+            } else if (failure != null) {
+                finish(session, failure);
+            }
         }
+    }
+
+    private static void recordLive(Session session, Path dir) throws IOException, InterruptedException {
+        StreamingVoiceRecording live = new StreamingVoiceRecording();
+        session.live = live;
+        if (session.cancelled) {
+            live.cancel();
+        }
+        ASR_EXECUTOR.execute(() -> transcribeLive(session, dir, live));
+        session.capture.record(live::accept);
+        live.flush();
+    }
+
+    private static void transcribeLive(Session session, Path dir, StreamingVoiceRecording live) {
+        VoicePipeline.Result result;
+        try (live) {
+            result = live.transcribe(() -> recognizer(dir), VoiceController::corrector,
+                    segment -> deliverSegment(session, segment));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            result = VoicePipeline.failure("语音识别中断了，再点麦克风试一次。");
+        } catch (Exception | LinkageError e) {
+            result = VoicePipeline.processingFailure(e);
+        } finally {
+            session.capture.cancel();
+        }
+        if (result != null) {
+            finish(session, result);
+        }
+    }
+
+    private static void deliverSegment(Session session, VoicePipeline.Result result) {
+        // 客户端线程忙时最多有一条段回调排队，磁盘继续接收录音。
+        session.clientSlot.acquireUninterruptibly();
+        if (session.cancelled) {
+            session.clientSlot.release();
+            return;
+        }
+        session.client.execute(() -> {
+            try {
+                if (current == session) {
+                    session.onSegment.accept(result);
+                }
+            } finally {
+                session.clientSlot.release();
+            }
+        });
     }
 
     private static void transcribe(Session session, Path dir, float rate) {
@@ -123,7 +202,7 @@ public final class VoiceController {
             session.onState.accept(State.IDLE);
             if (current == session) {
                 current = null;
-                session.onResult.accept(result);
+                session.onFinished.accept(result);
             }
         });
     }
@@ -194,16 +273,21 @@ public final class VoiceController {
     private static final class Session {
         final AudioCapture capture = new AudioCapture();
         final AtomicReference<FileChannel> pendingPcm = new AtomicReference<>();
+        final Semaphore clientSlot = new Semaphore(1);
         final Executor client;
         final Consumer<State> onState;
-        final Consumer<VoicePipeline.Result> onResult;
+        final Consumer<VoicePipeline.Result> onSegment;
+        final Consumer<VoicePipeline.Result> onFinished;
         State state = State.RECORDING;
         volatile boolean cancelled;
+        volatile StreamingVoiceRecording live;
 
-        Session(Executor client, Consumer<State> onState, Consumer<VoicePipeline.Result> onResult) {
+        Session(Executor client, Consumer<State> onState, Consumer<VoicePipeline.Result> onSegment,
+                Consumer<VoicePipeline.Result> onFinished) {
             this.client = client;
             this.onState = onState;
-            this.onResult = onResult;
+            this.onSegment = onSegment;
+            this.onFinished = onFinished;
         }
     }
 }

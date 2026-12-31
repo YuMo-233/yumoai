@@ -62,10 +62,13 @@ final class PlanCard {
     /** 状态文案；没计划时返回空串。 */
     static String statusText() {
         Status now = status();
+        if (now == null) {
+            return "";
+        }
         if (now == Status.PENDING && !current.confirmationProblem().isEmpty()) {
             return "仅供参考";
         }
-        return now == null ? "" : now.text;
+        return now.text;
     }
 
     static String detailStatusText() {
@@ -91,8 +94,9 @@ final class PlanCard {
         if (plan == null) {
             return;
         }
-        current = plan;
+        // 先解析状态枚举，确保类加载失败时不会把半初始化的卡片交给渲染。
         status = Status.PENDING;
+        current = plan;
     }
 
     /** 玩家点了「就这么干」。 */

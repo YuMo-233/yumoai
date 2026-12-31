@@ -1,5 +1,7 @@
 package com.yumo233.yumoai.core;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,8 +13,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiPlanListener;
 import com.yumo233.yumoai.api.ApiTool;
@@ -44,6 +50,8 @@ public final class YumoAiTools {
 
     /** 内置计划工具的名字。这个名字被保留，玩法模组不能注册同名的工具。 */
     public static final String PLAN_TOOL_NAME = "submit_plan";
+
+    private static final int MAX_PLAN_STEPS = 6;
 
     /** 观察者看到的结果摘要最多这么多个字。 */
     private static final int OBSERVER_BRIEF_MAX = 60;
@@ -225,10 +233,16 @@ public final class YumoAiTools {
     public static final class Outcome {
         public final boolean ok;
         public final String text;
+        final ApiPlan confirmationPlan;
 
         public Outcome(boolean ok, String text) {
+            this(ok, text, null);
+        }
+
+        private Outcome(boolean ok, String text, ApiPlan confirmationPlan) {
             this.ok = ok;
             this.text = text == null ? "" : text;
+            this.confirmationPlan = confirmationPlan;
         }
     }
 
@@ -259,7 +273,7 @@ public final class YumoAiTools {
         ApiToolReply reply = new ApiToolReply() {
             @Override
             public void ok(String resultJson) {
-                future.complete(new Outcome(true, resultJson == null ? "{}" : resultJson));
+                future.complete(toolSuccess(resultJson == null ? "{}" : resultJson));
             }
 
             @Override
@@ -291,33 +305,82 @@ public final class YumoAiTools {
         }
     }
 
+    /** 只有注册工具的完整成功回执会触发宿主确认卡。 */
+    private static Outcome toolSuccess(String text) {
+        if (!hasConfirmationStatus(text)) {
+            return new Outcome(true, text);
+        }
+        try {
+            ApiPlan plan = ConfirmationReceipt.parse(text);
+            return plan == null ? new Outcome(true, text) : new Outcome(true, "待玩家确认：" + plan.summary, plan);
+        } catch (IllegalArgumentException e) {
+            return new Outcome(false, e.getMessage());
+        }
+    }
+
+    /** 先识别顶层状态，普通回执不加载确认卡的 JSON 校验器。 */
+    private static boolean hasConfirmationStatus(String text) {
+        if (!text.stripLeading().startsWith("{")) {
+            return false;
+        }
+        try (JsonReader reader = new JsonReader(new StringReader(text))) {
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if ("status".equals(reader.nextName()) && reader.peek() == JsonToken.STRING) {
+                    if (ConfirmationReceipt.STATUS.equals(reader.nextString())) {
+                        return true;
+                    }
+                } else {
+                    reader.skipValue();
+                }
+            }
+        } catch (IOException | IllegalStateException e) {
+            return false;
+        }
+        return false;
+    }
+
     /**
      * 跑内置计划工具：解析模型给的 JSON，把 {@link ApiPlan} 交给监听器。
      *
      * <p>解析失败会把人话原因原样回去，模型可以改一版再交。</p>
      */
     public static Outcome submitPlan(String inputJson) {
+        return publishPlan(() -> ApiPlan.parse(inputJson), () -> true);
+    }
+
+    static Outcome submitPreparedPlan(ApiPlan plan, BooleanSupplier isCurrent) {
+        return publishPlan(() -> plan, isCurrent);
+    }
+
+    private static Outcome publishPlan(Supplier<ApiPlan> readPlan, BooleanSupplier isCurrent) {
         // 交计划也是一次工具调用：聊天区会留一行「⚙ 提交计划」，计划卡片旁边看得见痕迹。
         notifyToolStart(PLAN_TOOL_NAME, "提交计划");
-        Outcome outcome = runSubmitPlan(inputJson);
+        Outcome outcome = runSubmitPlan(readPlan, isCurrent);
         notifyToolResult(PLAN_TOOL_NAME, outcome);
         return outcome;
     }
 
     /** 解析并投递计划；观察者的前后通知放在 {@link #submitPlan} 里。 */
-    private static Outcome runSubmitPlan(String inputJson) {
+    private static Outcome runSubmitPlan(Supplier<ApiPlan> readPlan, BooleanSupplier isCurrent) {
         ApiPlanListener listener = planListener;
         if (listener == null) {
             return new Outcome(false, "现在没有配置计划接收方，先别交计划。");
         }
         ApiPlan plan;
         try {
-            plan = ApiPlan.parse(inputJson);
+            plan = readPlan.get();
         } catch (IllegalArgumentException e) {
             return new Outcome(false, e.getMessage());
         }
+        if (plan.steps.size() > MAX_PLAN_STEPS) {
+            return new Outcome(false, "计划最多写 " + MAX_PLAN_STEPS + " 步，请合并或删掉多余步骤。");
+        }
         try {
             dispatch(() -> {
+                if (!isCurrent.getAsBoolean()) {
+                    return;
+                }
                 try {
                     listener.onPlan(plan);
                 } catch (Throwable t) {
@@ -347,7 +410,7 @@ public final class YumoAiTools {
                 + "\"type\":\"object\","
                 + "\"properties\":{"
                 + "\"summary\":{\"type\":\"string\",\"description\":\"一句话说清要干什么，用大白话\"},"
-                + "\"steps\":{\"type\":\"array\",\"minItems\":3,\"maxItems\":6,\"items\":{"
+                + "\"steps\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":" + MAX_PLAN_STEPS + ",\"items\":{"
                 + "\"type\":\"object\","
                 + "\"properties\":{"
                 + "\"title\":{\"type\":\"string\",\"description\":\"这一步做什么，短语\"},"
@@ -375,8 +438,9 @@ public final class YumoAiTools {
         public String description() {
             return "提交一份给玩家看的计划。如果计划要执行游戏动作，且游戏提供专用工具，"
                     + "请先按游戏的指引准备动作并等工具返回成功，"
-                    + "然后再提交计划。计划正文只供展示，不能代替准备动作。"
-                    + "把 summary、3~6 个 steps、risk 填好；提交会结束本轮，不会继续调用工具。"
+                    + "再按游戏指引提交计划。需要玩家确认时用卡片，动作准备好后无需在聊天里另问。"
+                    + "填好 summary、1~" + MAX_PLAN_STEPS + " 个 steps 和 risk。单一动作只写一步。"
+                    + "成功提交会结束本轮，不会继续调用工具。"
                     + SPOKEN_RULE;
         }
 

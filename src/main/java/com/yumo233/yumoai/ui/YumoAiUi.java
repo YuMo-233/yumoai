@@ -211,7 +211,13 @@ public final class YumoAiUi {
 
     /** 供自带阅读面板主题的宿主启用，HUD 和设置仍跟随游戏缩放。 */
     public static void useReadingPaneScale() {
+        useReadingPaneScale(() -> true);
+    }
+
+    /** 宿主可按场景保留已有预览尺寸。 */
+    public static void useReadingPaneScale(java.util.function.BooleanSupplier inHost) {
         AuiViewportCompensation.readingPanes = true;
+        AuiViewportCompensation.inHost = java.util.Objects.requireNonNull(inHost);
     }
 
     public static boolean isHudVisible() {
@@ -249,6 +255,13 @@ public final class YumoAiUi {
      */
     public static void setLocalTextHandler(java.util.function.Function<String, String> handler) {
         localTextHandler = handler;
+    }
+
+    /** 仅清除这条本地指令自己的等待提示，保留其后开始的聊天或录音。 */
+    public static void clearLocalStatus(String expected) {
+        if (!isBusy() && expected != null && expected.equals(ChatSessionController.statusText)) {
+            ChatSessionController.statusText = "";
+        }
     }
 
     static String handleLocalText(String text) {
@@ -330,6 +343,7 @@ public final class YumoAiUi {
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
             ChatTranscriptView.afterFrame();
+            ChatTranscriptView.drawWaveform(graphics);
             ChatTranscriptView.drawCaret(graphics);
         }
 

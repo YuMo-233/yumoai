@@ -175,7 +175,10 @@ final class ChatTranscriptView {
                         case TRANSCRIBING -> "识别中";
                         case IDLE -> "语音";
                     });
-                    if (state == VoiceController.State.RECORDING) voice.getClassList().add("recording");
+                    if (state == VoiceController.State.RECORDING) {
+                        WAVE.reset();
+                        voice.getClassList().add("recording");
+                    }
                     else voice.getClassList().remove("recording");
                     for (String id : List.of("ya-send", "ya-photo", "ya-voice")) {
                         Element button = doc.getElementById(id);
@@ -188,8 +191,10 @@ final class ChatTranscriptView {
                     setStatus(doc, ChatSessionController.statusText);
                 }, result -> {
                     if (doc != boundChatDoc || !doc.isActive()) return;
-                    if (result.ok()) UiPages.submitVoiceText(result.text());
-                    else UiPages.showVoiceMessage(result.error());
+                    UiPages.submitVoiceText(result.text());
+                }, result -> {
+                    if (doc != boundChatDoc || !doc.isActive()) return;
+                    UiPages.showVoiceMessage(result.ok() ? "听写完成，可编辑后发送。" : result.error());
                     focusPending = true;
                 });
             });
@@ -414,8 +419,8 @@ final class ChatTranscriptView {
 
     static void setStatus(Document doc, String text) {
         text = switch (VoiceController.state()) {
-            case RECORDING -> "正在录音 · 点击停止转成文字，关闭面板取消";
-            case TRANSCRIBING -> "正在本地识别语音…";
+            case RECORDING -> "听写中 · 停顿时自动转写，再点停止";
+            case TRANSCRIBING -> "正在转写最后一段…";
             case IDLE -> text;
         };
         Element status = doc.getElementById("ya-status");
@@ -548,6 +553,34 @@ final class ChatTranscriptView {
     static void followNewTurn() { SCROLL.follow(); }
 
     static void streamChanged() { renderDirty = true; }
+
+    private static final VoiceWaveform WAVE = new VoiceWaveform();
+
+    static void drawWaveform(net.minecraft.client.gui.GuiGraphics graphics) {
+        Document doc = boundChatDoc;
+        if (VoiceController.state() != VoiceController.State.RECORDING || doc == null || !doc.isActive()) return;
+        Element input = doc.getElementById("ya-input");
+        if (input == null) return;
+        var rect = input.getBoundingClientRect();
+        int limit = (int) rect.height - 4;
+        if (limit < 2) return;
+        WAVE.sample(net.minecraft.Util.getMillis(), VoiceController.latestLevel());
+        int ink = (Text.getFontColor(input) & 0xffffff) | 0x50000000;
+        int mid = (int) Math.round(rect.top + rect.height / 2);
+        float scale = doc.getViewport().renderScale();
+        graphics.pose().pushPose();
+        try {
+            graphics.pose().scale(scale, scale, 1);
+            int age = 0;
+            for (int x = (int) rect.right - 5; x >= rect.left + 3; x -= 4) {
+                int h = WAVE.height(age++, limit);
+                int top = mid - h / 2;
+                graphics.fill(x, top, x + 2, top + h, ink);
+            }
+        } finally {
+            graphics.pose().popPose();
+        }
+    }
 
     private static String caretValue;
     private static int caretEnd;

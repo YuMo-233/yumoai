@@ -82,7 +82,7 @@ public final class VoicePipeline {
         }
     }
 
-    private static String transcribe(float[] samples, SpeechRecognizer recognizer) throws Exception {
+    static String transcribe(float[] samples, SpeechRecognizer recognizer) throws Exception {
         String raw = recognizer.transcribe(samples);
         return raw == null ? "" : raw.strip();
     }
@@ -104,15 +104,19 @@ public final class VoicePipeline {
         return ch <= 127 && Character.isLetterOrDigit(ch);
     }
 
-    private static Result complete(String text, L0Corrector corrector) {
+    static Result complete(String text, L0Corrector corrector) {
         if (text.isEmpty()) {
-            return failure("没听清，再点麦克风试一次。");
+            return noSpeech();
         }
         String corrected = corrector == null ? text : corrector.correct(text);
         return new Result(true, corrected == null || corrected.isBlank() ? text : corrected.strip(), "");
     }
 
-    private static Result tooShort() {
+    static Result noSpeech() {
+        return failure("没听清，再点麦克风试一次。");
+    }
+
+    static Result tooShort() {
         return failure("没听清（录音太短）。点麦克风开始，说完后再点一次。");
     }
 

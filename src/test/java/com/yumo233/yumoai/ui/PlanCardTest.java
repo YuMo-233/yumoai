@@ -1,14 +1,17 @@
 package com.yumo233.yumoai.ui;
 
+import static java.lang.invoke.MethodType.methodType;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -330,6 +333,49 @@ class PlanCardTest {
         String cancelled = PlanCard.key(p);
         assertFalse(pending.equals(cancelled), "状态变了指纹必须变，否则卡片停在「待确认」");
         assertTrue(cancelled.endsWith("已取消"), cancelled);
+    }
+
+    @Test
+    @DisplayName("状态枚举缺失：保留首次加载错误，后续渲染看不到半初始化的计划")
+    void missingStatusDoesNotPublishUninitializedCard() throws Throwable {
+        String cardName = PlanCard.class.getName();
+        class MissingStatusLoader extends ClassLoader {
+            MissingStatusLoader() {
+                super(PlanCard.class.getClassLoader());
+            }
+
+            Class<?> defineCard(byte[] bytecode) {
+                return defineClass(cardName, bytecode, 0, bytecode.length);
+            }
+
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (name.equals(cardName + "$Status")) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        }
+
+        Class<?> isolatedCard;
+        try (InputStream in = PlanCard.class.getResourceAsStream("PlanCard.class")) {
+            assertNotNull(in);
+            isolatedCard = new MissingStatusLoader().defineCard(in.readAllBytes());
+        }
+        var lookup = MethodHandles.privateLookupIn(isolatedCard, MethodHandles.lookup());
+        var show = lookup.findStatic(isolatedCard, "show", methodType(void.class, ApiPlan.class));
+        var current = lookup.findStatic(isolatedCard, "current", methodType(ApiPlan.class));
+        var statusText = lookup.findStatic(isolatedCard, "statusText", methodType(String.class));
+        var key = lookup.findStatic(isolatedCard, "key", methodType(String.class, ApiPlan.class));
+        ApiPlan p = plan("攒兵", "", "一", "a");
+
+        var error = assertThrows(NoClassDefFoundError.class, () -> {
+            show.invokeExact(p);
+        });
+        assertEquals(cardName.replace('.', '/') + "$Status", error.getMessage());
+        assertNull((ApiPlan) current.invokeExact());
+        assertEquals("", (String) statusText.invokeExact());
+        assertTrue(((String) key.invokeExact(p)).endsWith("\u0001"));
     }
 
     @Test

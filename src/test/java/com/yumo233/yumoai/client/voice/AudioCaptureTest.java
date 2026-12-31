@@ -44,6 +44,14 @@ class AudioCaptureTest {
     }
 
     @Test
+    void audioWindowLevelIsNormalizedRmsOfValidBytes() {
+        byte[] pcm = pcm16((short) -16384, (short) 16384, Short.MIN_VALUE);
+        assertEquals(0.5f, AudioCapture.rms(pcm, 2 * Short.BYTES));
+        assertEquals(1f, AudioCapture.rms(pcm16(Short.MIN_VALUE), Short.BYTES));
+        assertEquals(0f, AudioCapture.rms(pcm, 0));
+    }
+
+    @Test
     void cancellingBeforeCaptureStartsLeavesNoAudio() throws IOException, InterruptedException {
         AudioCapture capture = new AudioCapture();
         capture.cancel();

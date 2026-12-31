@@ -3,11 +3,15 @@ package com.yumo233.yumoai.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 import com.yumo233.yumoai.model.NodeSelector;
 import com.yumo233.yumoai.model.NodeStatus;
 import java.io.IOException;
@@ -200,6 +204,90 @@ class LocalStreamKeepAliveTest {
         assertEquals("收到", rec.done.get(), "工具回合结束后第二轮照常收文");
         assertEquals(2, messageRequests.get(), "一次工具往返应该正好两个请求");
         say("[工具拼接] tool=" + rec.toolName.get() + " json=" + rec.toolJson.get() + " 正文=" + rec.done.get());
+    }
+
+    @Test
+    @DisplayName("可信工具回执直接派发单步确认卡，终止剩余工具及模型回复")
+    void preparedActionShowsCardWithoutAnotherModelRound() throws Exception {
+        var shown = new AtomicReference<ApiPlan>();
+        var shownCard = new AtomicReference<ApiPlan>();
+        var confirmAttempts = new AtomicInteger();
+        var preparations = new AtomicInteger();
+        ApiPlan plan = new ApiPlan();
+        plan.summary = "向赤岩王国宣战";
+        plan.steps.add(new ApiPlan.Step("发宣战书", "向赤岩王国递交宣战书"));
+        plan.risk = "双方会进入战争状态";
+        String receipt = """
+                {"status":"confirmation_required","plan":%s}
+                """.formatted(plan.toJson());
+        String name = "prepare_test_action";
+        YumoAiTools.setPlanListener(shown::set);
+        YumoAiTools.setPlanCardListener(shownCard::set);
+        YumoAiTools.setPlanConfirmHandler(card -> confirmAttempts.incrementAndGet());
+        YumoAiTools.register(new ApiTool() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public String description() {
+                return "准备测试动作";
+            }
+
+            @Override
+            public String inputSchemaJson() {
+                return """
+                        {"type":"object","properties":{}}
+                        """;
+            }
+
+            @Override
+            public void execute(String inputJson, ApiToolReply reply) {
+                preparations.incrementAndGet();
+                reply.ok(receipt);
+            }
+        });
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                messageRequests.incrementAndGet();
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                writeSse(out, "content_block_start", TEXT_BLOCK_START);
+                writeSse(out, "content_block_delta", textDelta(0, "陛下，要宣战吗？"));
+                writeSse(out, "content_block_stop", """
+                        {"type":"content_block_stop","index":0}
+                        """.strip());
+                for (int i = 1; i <= 2; i++) {
+                    writeSse(out, "content_block_start", """
+                            {"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"toolu_%d","name":"%s","input":{}}}
+                            """.formatted(i, i, name).strip());
+                    writeSse(out, "content_block_stop", """
+                            {"type":"content_block_stop","index":%d}
+                            """.formatted(i).strip());
+                }
+                writeSse(out, "message_delta", """
+                        {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":3}}
+                        """.strip());
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), NodeStatus.local(baseUrl(server), KEY), rec));
+            assertNull(rec.error.get());
+            assertEquals("", rec.done.get());
+            assertEquals(1, preparations.get());
+            assertEquals(1, messageRequests.get());
+            assertEquals(plan.toJson(), shown.get().toJson());
+            assertSame(shown.get(), shownCard.get());
+            assertEquals(0, confirmAttempts.get());
+        } finally {
+            YumoAiTools.unregister(name);
+            YumoAiTools.setPlanListener(null);
+            YumoAiTools.setPlanCardListener(null);
+            YumoAiTools.setPlanConfirmHandler(null);
+        }
     }
 
     // ------------------------------------------------------------------ 取消

@@ -66,6 +66,15 @@ final class AuiViewportCompensation {
     private static final Map<Document, Plan> APPLIED = new WeakHashMap<>();
 
     static boolean readingPanes;
+    static java.util.function.BooleanSupplier inHost = () -> false;
+
+    static double previewZoom(double base, boolean host) {
+        return Math.min(AuiGuiScale.MAX_COMPENSATION_ZOOM, host ? base : base * 1.5);
+    }
+
+    static int expandedDimension(int base, int viewport) {
+        return Math.max(1, Math.min(viewport - 16, (int) Math.round(base * Math.sqrt(2.0))));
+    }
 
     private AuiViewportCompensation() {
     }
@@ -141,8 +150,11 @@ final class AuiViewportCompensation {
             return;
         }
         boolean reading = readingPanes && (YumoAiUi.SCREEN_PATH.equals(path) || PlanDetailScreen.PATH.equals(path));
-        boolean hud = readingPanes && YumoAiUi.HUD_PATH.equals(path);
-        if (hud) zoom = AuiGuiScale.hudZoom(guiScale, mc.getWindow().getScreenHeight());
+        boolean hud = YumoAiUi.HUD_PATH.equals(path);
+        if (hud) {
+            double base = readingPanes ? AuiGuiScale.hudZoom(guiScale, mc.getWindow().getScreenHeight()) : zoom;
+            zoom = previewZoom(base, inHost.getAsBoolean());
+        }
         if (reading) zoom = AuiGuiScale.readingZoom(guiScale, mc.getWindow().getScreenHeight());
         ApricityViewport viewportState = doc.getViewport();
         double current = viewportState == null ? 1.0d : viewportState.zoom();
@@ -155,7 +167,13 @@ final class AuiViewportCompensation {
             LOGGED_ZOOM.put(doc, zoom);
             log(path, guiScale, zoom, viewportState);
         }
-        if ((reading || hud) && viewportState != null) {
+        if (hud && viewportState != null && !inHost.getAsBoolean()) {
+            // 按放大前的视口选档，避免放大后降档抵消预览增幅。
+            double ratio = zoom / (readingPanes ? AuiGuiScale.hudZoom(guiScale, mc.getWindow().getScreenHeight())
+                    : AuiGuiScale.compensatingZoom(guiScale));
+            applyBudget(doc, path, (int) Math.round(viewportState.layoutWidth() * ratio),
+                    (int) Math.round(viewportState.layoutHeight() * ratio));
+        } else if ((reading || hud) && viewportState != null) {
             applyBudget(doc, path, viewportState.layoutWidth(), viewportState.layoutHeight());
         } else {
             int[] viewport = viewportOf(mc, doc, guiScale);
@@ -166,8 +184,12 @@ final class AuiViewportCompensation {
     /** 形态或尺寸变了才写变量 / 换形态类。 */
     private static void applyBudget(Document doc, String path, int viewportWidth, int viewportHeight) {
         Plan plan = plan(path, viewportWidth, viewportHeight);
-        if (plan == null) {
-            return;
+        if (plan == null) return;
+        if (YumoAiUi.SCREEN_PATH.equals(path) && !inHost.getAsBoolean()) {
+            int w = expandedDimension(plan.width(), viewportWidth);
+            int h = expandedDimension(plan.height(), viewportHeight);
+            plan = new Plan(path, plan.kind(), plan.form(), plan.bodyClass(), w, h, viewportWidth, viewportHeight,
+                    true, Map.of(VAR_WIDTH, w + "px", VAR_HEIGHT, h + "px"));
         }
         Plan previous = APPLIED.get(doc);
         if (previous != null

@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -15,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import com.anthropic.models.messages.MessageCreateParams;
 import com.anthropic.models.messages.MessageParam;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiPlanListener;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.api.ApiToolReply;
@@ -39,6 +42,10 @@ class ToolAbilitiesTest {
 
     /** 一个最小工具。 */
     private static ApiTool tool(String name) {
+        return tool(name, reply -> reply.ok("{}"));
+    }
+
+    private static ApiTool tool(String name, Consumer<ApiToolReply> run) {
         return new ApiTool() {
             @Override
             public String name() {
@@ -57,7 +64,7 @@ class ToolAbilitiesTest {
 
             @Override
             public void execute(String inputJson, ApiToolReply reply) {
-                reply.ok("{}");
+                run.accept(reply);
             }
         };
     }
@@ -248,5 +255,58 @@ class ToolAbilitiesTest {
         YumoAiTools.setPlanListener(null);
         assertFalse(YumoAiTools.planEnabled());
         assertTrue(YumoAiTools.snapshot().isEmpty());
+    }
+
+    @Test
+    void confirmationRequiresAnIntactSuccessfulToolReceipt() {
+        String receipt = """
+                {"status":"confirmation_required","plan":{"summary":"派开拓队","steps":[
+                {"title":"出发","detail":"前往选定城址"}],"risk":"途中可能遇袭"}}
+                """;
+        ApiTool failed = tool("failed", reply -> reply.fail(receipt));
+        assertNull(YumoAiTools.execute(failed, "{}", 1_000L).confirmationPlan);
+
+        for (String text : List.of("请确认：" + receipt, receipt + "{}",
+                receipt.replace("confirmation_required", "ready"))) {
+            YumoAiTools.Outcome ordinary = YumoAiTools.execute(tool("ordinary", reply -> reply.ok(text)), "{}", 1_000L);
+            assertTrue(ordinary.ok);
+            assertEquals(text, ordinary.text);
+            assertNull(ordinary.confirmationPlan);
+        }
+
+        ApiTool incomplete = tool("incomplete", reply -> reply.ok("""
+                {"status":"confirmation_required","plan":{}}
+                """));
+        YumoAiTools.Outcome invalid = YumoAiTools.execute(incomplete, "{}", 1_000L);
+        assertFalse(invalid.ok);
+        assertNull(invalid.confirmationPlan);
+    }
+
+    @Test
+    void submitPlanAcceptsOneStepAndRejectsOutOfRangePlans() throws Exception {
+        AtomicReference<ApiPlan> shown = new AtomicReference<>();
+        YumoAiTools.setPlanListener(shown::set);
+        var stepsSchema = JSON.readTree(YumoAiTools.find("submit_plan").inputSchemaJson())
+                .path("properties").path("steps");
+        assertEquals(1, stepsSchema.path("minItems").asInt());
+        assertEquals(6, stepsSchema.path("maxItems").asInt());
+
+        ApiPlan plan = new ApiPlan();
+        plan.summary = "派开拓队出发";
+        plan.risk = "途中可能遇袭";
+        assertFalse(YumoAiTools.submitPlan(plan.toJson()).ok);
+        assertNull(shown.get());
+
+        plan.steps.add(new ApiPlan.Step("派开拓队", "派队前往选定城址"));
+        assertTrue(YumoAiTools.submitPlan(plan.toJson()).ok);
+        ApiPlan oneStep = shown.get();
+        assertEquals(plan.summary, oneStep.summary);
+        assertEquals(1, oneStep.steps.size());
+
+        for (int i = 0; i < 6; i++) {
+            plan.steps.add(new ApiPlan.Step("核对城址", "核对城址资源"));
+        }
+        assertFalse(YumoAiTools.submitPlan(plan.toJson()).ok);
+        assertEquals(oneStep, shown.get());
     }
 }

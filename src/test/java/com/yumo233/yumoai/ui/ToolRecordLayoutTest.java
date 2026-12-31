@@ -100,7 +100,7 @@ class ToolRecordLayoutTest {
     }
 
     @Test
-    @DisplayName("G38：按 360 面板 + 9px 字算 —— 头行与标签都在 1~2 行内，块高不为 0")
+    @DisplayName("G38：按 509 面板 + 9px 字算 —— 头行与标签都在 1~2 行内，块高不为 0")
     void longestRecordWrapsToTwoLinesInsideThePanel() throws IOException {
         String css = read(CHAT_CSS);
         double panelW = pxValue(css, "--ya-panel-w: ");
@@ -128,9 +128,11 @@ class ToolRecordLayoutTest {
                 "最长标签折 " + labelLines + " 行（内容宽 " + contentW + "px、字宽 " + labelPx + "px）");
         assertEquals(22.0, height, 0.001, "头行 + 1 行标签 = 2 × 11px = 22px");
 
-        // 窄窗口：854×480、GUI 缩放 2 → 427×240 的 GUI 坐标，360 的面板还塞得下
-        double guiW = 854 / 2.0;
-        assertTrue(panelW <= guiW, "面板 " + panelW + " 在缩放 2 的 854 宽窗口里塞不下（GUI 宽 " + guiW + "）");
+        // 854×480、GUI 2 档下仍留出左右边距。
+        int narrow = AuiViewportCompensation.expandedDimension(360, 427);
+        assertEquals(411, narrow);
+        assertTrue(narrow < panelW);
+        assertTrue(read(CHAT_CSS).contains("calc(100vw - 16px)"));
     }
 
     @Test

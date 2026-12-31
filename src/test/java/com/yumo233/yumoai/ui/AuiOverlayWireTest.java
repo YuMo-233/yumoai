@@ -51,6 +51,14 @@ class AuiOverlayWireTest {
                 OverlayBudget.guiViewportHeight(windowHeight, guiScale));
     }
 
+    @Test void largerCoreKeepsHostPreviewAndFitsWindows() {
+        assertEquals(509, AuiViewportCompensation.expandedDimension(360, 1024));
+        assertEquals(354, AuiViewportCompensation.expandedDimension(250, 576));
+        assertEquals(284, AuiViewportCompensation.expandedDimension(250, 300));
+        assertEquals(0.75, AuiViewportCompensation.previewZoom(0.5, false));
+        assertEquals(0.5, AuiViewportCompensation.previewZoom(0.5, true));
+    }
+
     private static void assertPlan(String path, int windowWidth, int windowHeight, int guiScale,
                                    String form, int width, int height) {
         AuiViewportCompensation.Plan plan = planFromWindow(path, windowWidth, windowHeight, guiScale);
@@ -174,11 +182,11 @@ class AuiOverlayWireTest {
     }
 
     @Test
-    @DisplayName("G-WIRE-05b 设计 token 保留：面板 360×250 / HUD 320×104 / 设置 320×220")
+    @DisplayName("G-WIRE-05b 设计尺寸：面板 509×354 / HUD 320×104 / 设置 320×220")
     void designTokensPreserved() throws IOException {
         String chat = read(CHAT_CSS);
-        assertEquals(360, pxNear(chat, "--ya-panel-w: "), "--ya-panel-w");
-        assertEquals(250, pxNear(chat, "--ya-panel-h: "), "--ya-panel-h");
+        assertEquals(509, pxNear(chat, "--ya-panel-w: "), "--ya-panel-w");
+        assertEquals(354, pxNear(chat, "--ya-panel-h: "), "--ya-panel-h");
         assertEquals(320, pxNear(chat, "--ya-hud-w: "), "--ya-hud-w");
         assertEquals(104, pxNear(chat, "--ya-hud-h: "), "--ya-hud-h");
         assertEquals(320, pxNear(chat, "--ya-config-w: "), "--ya-config-w");

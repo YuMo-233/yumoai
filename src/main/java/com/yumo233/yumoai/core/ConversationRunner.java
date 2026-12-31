@@ -3,6 +3,7 @@ package com.yumo233.yumoai.core;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import com.anthropic.errors.AnthropicException;
 import com.anthropic.errors.AnthropicIoException;
@@ -294,6 +295,7 @@ final class ConversationRunner {
     /** 跑一次；返回 {@code null} 表示这轮已经结束（含取消）。 */
     static Dead attempt(long id, PromptComposer.UserTurn turn, NodeStatus node,
                         YumoAiClient.Listener listener) {
+        long generation = YumoAiSession.generation();
         try {
             if (YumoAiClient.isCancelled(id)) {
                 return null;
@@ -364,7 +366,6 @@ final class ConversationRunner {
                 toolRounds++;
 
                 List<ContentBlockParam> results = new ArrayList<>(round.calls().size());
-                boolean planSubmitted = false;
                 for (RequestAssembler.ToolCall call : round.calls()) {
                     if (YumoAiClient.isCancelled(id)) {
                         return null;
@@ -372,11 +373,10 @@ final class ConversationRunner {
                     String name = call.name();
                     YumoAiClient.onClient(() -> listener.onToolCall(name, call.inputJson()));
 
+                    boolean planTool = YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled();
                     YumoAiTools.Outcome outcome;
-                    if (YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled()) {
-                        // 计划交出去这一轮就算完事，不再往下调别的工具。
+                    if (planTool) {
                         outcome = YumoAiTools.submitPlan(call.inputJson());
-                        planSubmitted = true;
                     } else {
                         ApiTool tool = YumoAiTools.find(name);
                         if (tool == null) {
@@ -389,23 +389,40 @@ final class ConversationRunner {
 
                     YumoAiTools.Outcome out = outcome;
                     YumoAiClient.onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
+                    if (out.confirmationPlan != null) {
+                        // 确认卡由宿主准备完成后直接派发，多工具批次在这里停下。
+                        BooleanSupplier isCurrent = () -> !YumoAiClient.isCancelled(id)
+                                && YumoAiSession.generation() == generation;
+                        if (!isCurrent.getAsBoolean()) {
+                            return null;
+                        }
+                        YumoAiTools.Outcome submitted = YumoAiTools.submitPreparedPlan(out.confirmationPlan, isCurrent);
+                        YumoAiClient.onClient(() -> {
+                            if (!isCurrent.getAsBoolean()) {
+                                return;
+                            }
+                            if (submitted.ok) {
+                                listener.onDone("", false);
+                            } else {
+                                listener.onError(submitted.text);
+                            }
+                        });
+                        return null;
+                    }
+                    if (planTool && out.ok) {
+                        finish(acc, truncated[0], listener);
+                        return null;
+                    }
                     results.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
                             .toolUseId(call.id())
                             .content(RequestAssembler.capResult(out.text))
                             .isError(!out.ok)
                             .build()));
-                    if (planSubmitted) {
-                        break;
-                    }
                 }
 
                 // 助手的 tool_use 块和工具结果必须成对进请求体，engine 不接受孤儿块。
                 working.add(MessageParam.ofAssistantOfContentBlockParams(round.assistantBlocks()));
                 working.add(MessageParam.ofUserOfContentBlockParams(results));
-                if (planSubmitted) {
-                    finish(acc, truncated[0], listener);
-                    return null;
-                }
             }
         } catch (AnthropicServiceException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 服务端返回错误 {}：{}", e.statusCode(), e.getMessage());
