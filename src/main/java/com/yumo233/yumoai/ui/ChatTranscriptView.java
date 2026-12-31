@@ -222,7 +222,7 @@ final class ChatTranscriptView {
             // Enter 逻辑是死代码。而 Operation 是先派发 DOM 的 keydown、
             // 看到 defaultPrevented 才提前返回的，所以这里 preventDefault 就能接管。
             input.addEventListener("keydown", e -> {
-                if (!(e instanceof KeyEvent ke) || ke.repeat) {
+                if (!(e instanceof KeyEvent ke) || ke.repeat || ChatMemoryPanel.isOpen(doc)) {
                     return;
                 }
                 // 外部输入法可能只在事件里带修饰键，实时查询键盘时已经松开。
@@ -342,7 +342,7 @@ final class ChatTranscriptView {
     static void sendFromInput() {
         if (VoiceController.state() != VoiceController.State.IDLE) return;
         Document doc = chatDoc();
-        if (doc == null) {
+        if (doc == null || ChatMemoryPanel.isOpen(doc)) {
             return;
         }
         Element input = doc.getElementById("ya-input");
@@ -410,6 +410,10 @@ final class ChatTranscriptView {
      * 流式增长的那一条单独按 id 更新，不会闪。</p>
      */
     private static void renderChat(Document doc) {
+        if (ChatMemoryPanel.isOpen(doc)) {
+            renderDirty = true;
+            return;
+        }
         renderDirty = false;
         renderDraft(doc);
         Element log = doc.getElementById("ya-log");
@@ -616,9 +620,10 @@ final class ChatTranscriptView {
 
     /** 面板：延迟聚焦（客户端 tick 里调）。 */
     static void flushPending() {
-        if (focusPending) {
+        Document doc = focusPending ? chatDoc() : null;
+        if (focusPending && !ChatMemoryPanel.isOpen(doc)) {
             focusPending = false;
-            Element input = chatDoc() == null ? null : chatDoc().getElementById("ya-input");
+            Element input = doc == null ? null : doc.getElementById("ya-input");
             if (input != null) {
                 input.focus();
             }

@@ -129,6 +129,12 @@ public final class YumoAiTools {
      * <p>没有注册任何工具、也没挂计划监听器时返回空表；调用方据此决定请求里
      * 要不要带 {@code tools} 字段。</p>
      */
+    public static List<ApiTool> snapshot(String words) {
+        var tools = new ArrayList<>(snapshot());
+        tools.addAll(com.yumo233.yumoai.memory.MemoryTools.forTurn(words));
+        return List.copyOf(tools);
+    }
+
     public static List<ApiTool> snapshot() {
         List<ApiTool> out = new ArrayList<>();
         synchronized (YumoAiTools.class) {

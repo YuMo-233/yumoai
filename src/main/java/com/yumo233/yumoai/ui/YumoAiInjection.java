@@ -79,8 +79,11 @@ public final class YumoAiInjection {
         if (doc == null) {
             return false;
         }
-        Element element = doc.getElementById(INPUT_ID);
-        if (!(element instanceof AbstractText)) {
+        boolean memory = ChatMemoryPanel.isOpen(doc);
+        Element element = memory ? doc.getFocusedElement() : doc.getElementById(INPUT_ID);
+        if (memory && element != doc.getElementById(ChatMemoryPanel.SEARCH)
+                && element != doc.getElementById(ChatMemoryPanel.EDITOR)) return false;
+        if (!memory && !(element instanceof AbstractText)) {
             // 设置页这类没有 #ya-input 的页面，退到当前有焦点的输入框。
             element = doc.getFocusedElement();
         }

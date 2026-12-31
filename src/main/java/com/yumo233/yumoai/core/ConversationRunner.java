@@ -16,6 +16,7 @@ import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.YumoAiMod;
 import com.yumo233.yumoai.api.ApiTool;
 import com.yumo233.yumoai.config.YumoAiHardwareConfig;
+import com.yumo233.yumoai.memory.ChatMemory;
 import com.yumo233.yumoai.model.NodeSelector;
 import com.yumo233.yumoai.model.NodeStatus;
 
@@ -32,6 +33,20 @@ final class ConversationRunner {
      * 非 {@code null} 表示这个节点死了，里面是给判死表和界面的原因。
      */
     record Dead(String reason) {
+    }
+
+    private record Scope(long generation, long epoch) {
+        static Scope capture() {
+            return new Scope(YumoAiSession.generation(), ChatMemory.epoch());
+        }
+
+        boolean current() {
+            return YumoAiSession.generation() == generation && ChatMemory.epoch() == epoch;
+        }
+
+        boolean current(long id) {
+            return current() && !YumoAiClient.isCancelled(id);
+        }
     }
 
     /**
@@ -82,44 +97,36 @@ final class ConversationRunner {
     /** 公共入口：空消息 / 缺 mmproj 等检查都过了之后，走这里决定用本机还是借节点。 */
     static YumoAiClient.Request submit(PromptComposer.UserTurn turn, YumoAiClient.Listener listener) {
         YumoAiClient.Request req = new YumoAiClient.Request();
-        long generation = YumoAiSession.generation();
+        Scope scope = Scope.capture();
         long id = SEQ.incrementAndGet();
         if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && !localStartable()) {
             // 本机压根起不来：直接借别人的算力，别让玩家白等两分钟。
-            startBorrowed(req, id, turn, generation, listener);
+            startBorrowed(req, id, turn, scope, listener);
             return req;
         }
 
         YumoAiRuntime.ensureStarted(() -> {
-            if (req.isCancelled()) {
+            if (req.isCancelled() || !scope.current()) {
                 req.markDone();
                 return;
             }
-            YumoAiClient.activeId = id;
-            req.bind(id);
-            YumoAiClient.Listener inner = wrap(req, id, turn, generation, listener);
             NodeStatus node = NodeRouting.resolveNode();
-            // 注意：ready 回调跑在客户端线程上，这里绝不能做网络请求 / 数 token，
-            // 全部丢进后台线程（早先版本在这里 trim 历史，会卡住客户端线程）。
-            Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
-            t.setDaemon(true);
-            t.start();
+            startOnNode(req, id, turn, scope, node, listener);
         }, err -> {
+            if (req.isCancelled() || !scope.current()) {
+                req.markDone();
+                return;
+            }
             // 本机没起来：还有节点就借，没节点才把启动失败的原因告诉玩家。
             NodeStatus node = NodeRouting.resolveBorrow();
             if (!req.isCancelled() && node.available()) {
                 YumoAiMod.LOGGER.info("[yumoai-ai] 本机引擎不可用（{}），改借 {}",
                         err, node.describe());
-                YumoAiClient.activeId = id;
-                req.bind(id);
-                YumoAiClient.Listener inner = wrap(req, id, turn, generation, listener);
-                Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
-                t.setDaemon(true);
-                t.start();
+                startOnNode(req, id, turn, scope, node, listener);
                 return;
             }
             req.markDone();
-            if (YumoAiSession.generation() != generation) {
+            if (!scope.current()) {
                 return;
             }
             listener.onError(err);
@@ -146,64 +153,78 @@ final class ConversationRunner {
     static YumoAiClient.Request submitToNode(PromptComposer.UserTurn turn, NodeStatus node,
                                              YumoAiClient.Listener listener) {
         YumoAiClient.Request req = new YumoAiClient.Request();
-        long generation = YumoAiSession.generation();
+        Scope scope = Scope.capture();
         long id = SEQ.incrementAndGet();
-        startOnNode(req, id, turn, generation, node, listener);
+        startOnNode(req, id, turn, scope, node, listener);
         return req;
     }
 
     /** 完全不碰本机引擎，直接用借到的节点开跑。 */
     private static void startBorrowed(YumoAiClient.Request req, long id, PromptComposer.UserTurn turn,
-                                      long generation, YumoAiClient.Listener listener) {
+                                      Scope scope, YumoAiClient.Listener listener) {
         NodeStatus node = NodeRouting.resolveBorrow();
         if (!node.available()) {
             req.markDone();
-            if (YumoAiSession.generation() == generation) {
+            if (scope.current()) {
                 listener.onError(YumoAiClient.NO_CAPACITY);
             }
             return;
         }
-        startOnNode(req, id, turn, generation, node, listener);
+        startOnNode(req, id, turn, scope, node, listener);
     }
 
     private static void startOnNode(YumoAiClient.Request req, long id, PromptComposer.UserTurn turn,
-                                    long generation, NodeStatus node, YumoAiClient.Listener listener) {
+                                    Scope scope, NodeStatus node, YumoAiClient.Listener listener) {
+        if (req.isCancelled() || !scope.current()) {
+            req.markDone();
+            return;
+        }
         YumoAiClient.activeId = id;
         req.bind(id);
-        YumoAiClient.Listener inner = wrap(req, id, turn, generation, listener);
-        Thread t = new Thread(() -> run(id, turn, node, inner), "yumoai-ai-chat");
+        YumoAiClient.Listener inner = wrap(req, id, turn, scope, listener);
+        // 历史、记忆、请求预算和网络操作都留在请求线程。
+        Thread t = new Thread(() -> {
+            try {
+                run(id, turn, node, scope, inner);
+            } finally {
+                if (!scope.current(id)) {
+                    req.markDone();
+                }
+            }
+        }, "yumoai-ai-chat");
         t.setDaemon(true);
         t.start();
     }
 
     /** 包一层：处理取消 / 代数变化 / 成功才写历史。 */
     private static YumoAiClient.Listener wrap(YumoAiClient.Request req, long id,
-                                              PromptComposer.UserTurn turn, long generation,
+                                              PromptComposer.UserTurn turn, Scope scope,
                                               YumoAiClient.Listener listener) {
         return new YumoAiClient.Listener() {
             @Override
             public void onDelta(String accumulated) {
-                listener.onDelta(accumulated);
+                if (scope.current(id)) {
+                    listener.onDelta(accumulated);
+                }
             }
 
             @Override
             public void onDone(String full, boolean truncated) {
-                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                if (req.isCancelled() || !scope.current(id)) {
                     req.markDone();
                     return;
                 }
                 req.markDone();
                 // 观测用：这轮回复真的落进历史时才记一条，日志里能直接看出「有没有非空回复」。
                 YumoAiMod.LOGGER.info("[yumoai-ai] 本轮回复 {} 字（截断={}）", full.length(), truncated);
-                YumoAiSession.history().addUserWithImages(turn.historyText(), turn.imagePaths());
-                YumoAiSession.history().addAssistant(full);
+                YumoAiSession.history().addCompletedTurn(turn.historyText(), turn.imagePaths(), full);
                 listener.onDone(full, truncated);
             }
 
             @Override
             public void onError(String friendly) {
                 req.markDone();
-                if (YumoAiSession.generation() != generation) {
+                if (!scope.current(id)) {
                     return;
                 }
                 listener.onError(friendly);
@@ -211,7 +232,7 @@ final class ConversationRunner {
 
             @Override
             public void onQueueHint(String friendly) {
-                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                if (req.isCancelled() || !scope.current(id)) {
                     return;
                 }
                 listener.onQueueHint(friendly);
@@ -219,7 +240,7 @@ final class ConversationRunner {
 
             @Override
             public void onToolCall(String name, String inputJson) {
-                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                if (req.isCancelled() || !scope.current(id)) {
                     return;
                 }
                 listener.onToolCall(name, inputJson);
@@ -227,7 +248,7 @@ final class ConversationRunner {
 
             @Override
             public void onToolDone(String name, boolean ok, String detail) {
-                if (req.isCancelled() || YumoAiSession.generation() != generation) {
+                if (req.isCancelled() || !scope.current(id)) {
                     return;
                 }
                 listener.onToolDone(name, ok, detail);
@@ -242,19 +263,19 @@ final class ConversationRunner {
      * 比报错更坑（ADR 0001）。</p>
      */
     private static void run(long id, PromptComposer.UserTurn turn, NodeStatus node,
-                            YumoAiClient.Listener listener) {
+                            Scope scope, YumoAiClient.Listener listener) {
         // 这一轮从进门到出门都算「引擎有活干」，空闲自动停不许插队。
         // 换节点也在同一次 beginRequest 里：整轮请求只算一次占用。
         YumoAiRuntime.beginRequest();
         try {
             NodeStatus current = node;
             int switched = 0;
-            while (true) {
-                Dead dead = attempt(id, turn, current, listener);
+            while (scope.current(id)) {
+                Dead dead = attempt(id, turn, current, scope, listener);
                 if (dead == null) {
                     return;
                 }
-            if (YumoAiClient.isCancelled(id)) {
+            if (!scope.current(id)) {
                 return;
             }
             // 首字看门狗是靠 interrupt 打断读流的；中断位不清掉，下面的探活会被
@@ -278,6 +299,9 @@ final class ConversationRunner {
                 YumoAiClient.onClient(() -> listener.onError(YumoAiClient.NO_CAPACITY_FAILOVER));
                 return;
             }
+            if (!scope.current(id)) {
+                return;
+            }
             if (turn.requiresVision() && VisionCapability.confirmFor(next) != VisionCapability.State.YES) {
                 YumoAiClient.onClient(() -> listener.onError("备用节点的视觉能力未确认，这轮图片发送未完成。"));
                 return;
@@ -295,41 +319,45 @@ final class ConversationRunner {
     /** 跑一次；返回 {@code null} 表示这轮已经结束（含取消）。 */
     static Dead attempt(long id, PromptComposer.UserTurn turn, NodeStatus node,
                         YumoAiClient.Listener listener) {
-        long generation = YumoAiSession.generation();
+        return attempt(id, turn, node, Scope.capture(), listener);
+    }
+
+    private static Dead attempt(long id, PromptComposer.UserTurn turn, NodeStatus node, Scope scope,
+                                YumoAiClient.Listener listener) {
         try {
-            if (YumoAiClient.isCancelled(id)) {
+            if (!scope.current(id)) {
                 return null;
             }
             if (node == null || !node.available()) {
                 YumoAiClient.onClient(() -> listener.onError(YumoAiClient.NO_CAPACITY));
                 return null;
             }
-            // 远端节点可能槽满排队：5 秒还没出字就切文案，60 秒由读超时兜底。
-            java.util.concurrent.ScheduledExecutorService queueWatch =
-                    StreamPump.queueWatcher(id, node, listener);
-
-            // 用历史的一份副本当本次请求体：这一轮没成功就不算数。
-            YumoAiHistory history = YumoAiSession.history().copy();
-            history.addUserWithImages(turn.historyText(), turn.imagePaths());
-            // 数 token 要走当前节点（借来的算力在别人机器上），失败自动退回字符估算。
-            history.trim(msgs -> NodeRouting.countTokens(node, msgs), YumoAiClient.HISTORY_BUDGET);
-
-            List<MessageParam> messages = history.toParams();
-            if (messages.isEmpty()) {
-                StreamPump.stopWatcher(queueWatch);
+            MessageParam message = turn.photoMessage();
+            if (message == null && turn.historyText() != null && !turn.historyText().isBlank()) {
+                message = MessageParam.ofUser(turn.historyText());
+            }
+            if (message == null) {
                 YumoAiClient.onClient(() -> listener.onError("还没有可以发送的内容。"));
                 return null;
             }
-            if (turn.photoMessage() != null) {
-                // 最后一条是这一轮的 user：换成带图的消息；历史里仍然只留文字。
-                messages.set(messages.size() - 1, turn.photoMessage());
+            ConversationCompression.Context context = ConversationCompression.prepare(
+                    YumoAiSession.history(), scope.epoch(), () -> scope.current(id));
+            if (!scope.current(id)) {
+                return null;
             }
-
-            // 这一轮要发的工具表（没有工具就是空表，请求里不带 tools 字段）。
-            List<ApiTool> tools = YumoAiTools.snapshot();
-            List<MessageParam> working = new ArrayList<>(messages);
-            // 历史部分的结束位置（不含工具往返块）；工具往返只往后追加，裁剪只碰前面。
-            int historyEnd = working.size();
+            List<ApiTool> tools = YumoAiTools.snapshot(turn.historyText());
+            MessageCreateParams base = RequestAssembler.buildRequest(
+                    YumoAiRuntime.modelAlias(), "", List.of(), tools);
+            // 直接估算发给 SDK 的工具定义，不让计数依赖 SDK 内部对象的 Jackson 序列化。
+            long toolDefinitionTokens = tools.stream().mapToLong(t -> 18L
+                    + ConversationCompression.textTokens(t.name())
+                    + ConversationCompression.textTokens(t.description())
+                    + ConversationCompression.textTokens(t.inputSchemaJson())).sum();
+            ConversationCompression.RequestWindow window = new ConversationCompression.RequestWindow(
+                    context.recent(), message, turn.photoMessage() == null ? 0 : turn.imagePaths().size(),
+                    toolDefinitionTokens);
+            // 远端节点可能槽满排队：5 秒还没出字就切文案，60 秒由读超时兜底。
+            java.util.concurrent.ScheduledExecutorService queueWatch = StreamPump.queueWatcher(id, node, listener);
 
             StringBuilder acc = new StringBuilder();
             // lambda / 循环里要用，所以放进数组（不能是可变局部变量）。
@@ -337,18 +365,27 @@ final class ConversationRunner {
             int toolRounds = 0;
 
             while (true) {
-                if (YumoAiClient.isCancelled(id)) {
+                if (!scope.current(id)) {
                     return null;
                 }
-                // 工具往返会让请求体长大：超预算时成对丢最老的文字历史，绝不丢半截工具块。
-                historyEnd = RequestAssembler.trimHistoryPrefix(working, historyEnd);
-
-                MessageCreateParams params = RequestAssembler.buildRequest(
-                        YumoAiRuntime.modelAlias(), PromptComposer.systemPrompt(turn), working, tools);
+                String system = PromptComposer.systemPrompt(turn);
+                long systemTokens = ConversationCompression.textTokens(system);
+                long memoryBudget = window.fit(context.memory(), systemTokens);
+                if (memoryBudget < 0) {
+                    YumoAiClient.onClient(() -> listener.onError("当前请求超出模型上下文容量，请缩短本轮内容。"));
+                    return null;
+                }
+                MessageCreateParams params = base.toBuilder()
+                        .system(ConversationCompression.withMemory(system, context.memory(), memoryBudget))
+                        .messages(window.messages())
+                        .build();
+                if (!scope.current(id)) {
+                    return null;
+                }
 
                 RequestAssembler.RoundResult round = RequestAssembler.streamRound(
                         id, node, params, listener, acc, truncated, queueWatch);
-                if (round == null) {
+                if (round == null || !scope.current(id)) {
                     return null;
                 }
                 if (round.dead() != null) {
@@ -365,9 +402,11 @@ final class ConversationRunner {
                 }
                 toolRounds++;
 
+                MessageParam toolUse = MessageParam.ofAssistantOfContentBlockParams(round.assistantBlocks());
+                long resultBudget = window.toolResultBudget(toolUse, systemTokens, round.calls().size());
                 List<ContentBlockParam> results = new ArrayList<>(round.calls().size());
                 for (RequestAssembler.ToolCall call : round.calls()) {
-                    if (YumoAiClient.isCancelled(id)) {
+                    if (!scope.current(id)) {
                         return null;
                     }
                     String name = call.name();
@@ -378,7 +417,9 @@ final class ConversationRunner {
                     if (planTool) {
                         outcome = YumoAiTools.submitPlan(call.inputJson());
                     } else {
-                        ApiTool tool = YumoAiTools.find(name);
+                        ApiTool tool = name != null && name.startsWith("memory_")
+                                ? tools.stream().filter(it -> name.equals(it.name())).findFirst().orElse(null)
+                                : YumoAiTools.find(name);
                         if (tool == null) {
                             // 未知工具不报错退出：回一条 tool_result，让模型自己纠正。
                             outcome = new YumoAiTools.Outcome(false, "没有这个工具：" + name);
@@ -391,8 +432,7 @@ final class ConversationRunner {
                     YumoAiClient.onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
                     if (out.confirmationPlan != null) {
                         // 确认卡由宿主准备完成后直接派发，多工具批次在这里停下。
-                        BooleanSupplier isCurrent = () -> !YumoAiClient.isCancelled(id)
-                                && YumoAiSession.generation() == generation;
+                        BooleanSupplier isCurrent = () -> scope.current(id);
                         if (!isCurrent.getAsBoolean()) {
                             return null;
                         }
@@ -415,14 +455,13 @@ final class ConversationRunner {
                     }
                     results.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder()
                             .toolUseId(call.id())
-                            .content(RequestAssembler.capResult(out.text))
+                            .content(ConversationCompression.capToolResult(out.text, resultBudget))
                             .isError(!out.ok)
                             .build()));
                 }
 
                 // 助手的 tool_use 块和工具结果必须成对进请求体，engine 不接受孤儿块。
-                working.add(MessageParam.ofAssistantOfContentBlockParams(round.assistantBlocks()));
-                working.add(MessageParam.ofUserOfContentBlockParams(results));
+                window.addExchange(toolUse, MessageParam.ofUserOfContentBlockParams(results));
             }
         } catch (AnthropicServiceException e) {
             YumoAiMod.LOGGER.warn("[yumoai-ai] 服务端返回错误 {}：{}", e.statusCode(), e.getMessage());
@@ -435,7 +474,7 @@ final class ConversationRunner {
             if (killed != null) {
                 return new Dead(killed);
             }
-            if (YumoAiClient.isCancelled(id)) {
+            if (!scope.current(id)) {
                 return null;
             }
             String msg = StreamPump.isTimeout(e) ? YumoAiClient.NODE_TIMEOUT : StreamPump.ioMessage(node);
@@ -463,7 +502,6 @@ final class ConversationRunner {
         } finally {
             // 走到这里这轮就结束了，排队计时器必须停，否则会一直往后叫。
             StreamPump.purgeWatchers(id);
-            YumoAiRuntime.endRequest();
         }
     }
 

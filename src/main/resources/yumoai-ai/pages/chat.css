@@ -188,6 +188,134 @@ body.ya-screen {
     flex: 0 0 auto;
 }
 
+/* ==================== 聊天内的记忆管理 ==================== */
+.ya-header-actions,
+.ya-memory-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+}
+
+.ya-panel #ya-memory-open,
+.ya-panel .ya-memory-button {
+    min-width: 24px;
+    min-height: 24px;
+    flex: 0 0 auto;
+}
+
+#ya-memory-open:focus,
+.ya-memory-button:focus,
+#ya-memory-search:focus,
+#ya-memory-editor:focus {
+    outline: 2px solid var(--ya-accent);
+}
+
+.ya-memory-panel {
+    display: none;
+    width: min(440px, 60vw, calc(100vw - 16px));
+}
+
+body.ya-show-memory #ya-chat-panel { display: none; }
+body.ya-show-memory #ya-memory-panel { display: flex; }
+
+@media (max-width: 479px) {
+    .ya-memory-panel { width: min(440px, 80vw, calc(100vw - 8px)); }
+}
+
+.ya-memory-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    gap: 4px;
+    min-height: 0;
+    padding: 4px 8px;
+}
+
+#ya-memory-detail { display: none; }
+
+.ya-memory-scopes .ya-memory-button { flex: 1 1 0; }
+
+.ya-panel .ya-memory-button.is-selected {
+    background: var(--ya-bubble-self);
+    color: var(--ya-bubble-ink);
+    border-bottom-color: var(--ya-accent);
+}
+
+#ya-memory-search {
+    box-sizing: border-box;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 24px;
+}
+
+.ya-memory-note {
+    flex: 0 0 auto;
+    color: var(--ya-tool-result-ink);
+    width: 100%;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+#ya-memory-feedback {
+    box-sizing: border-box;
+    display: none;
+    padding: 4px 8px;
+    border-top: 1px solid var(--ore-edge);
+}
+
+#ya-memory-feedback.is-error,
+.ya-panel .ya-memory-danger { color: var(--ya-fail); }
+
+.ya-panel .ya-memory-button:disabled { color: var(--ya-bubble-time); }
+
+.ya-memory-scroll {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--ya-chat-bg);
+    border-radius: var(--ya-photo-radius);
+    padding: 4px;
+    gap: 4px;
+}
+
+.ya-panel .ya-memory-entry {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-align: left;
+}
+
+.ya-memory-text {
+    box-sizing: border-box;
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 4px;
+    color: var(--ya-bubble-ink);
+    white-space: pre-wrap;
+    word-break: break-all;
+    overflow-wrap: break-word;
+}
+
+#ya-memory-editor {
+    box-sizing: border-box;
+    width: 100%;
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.ya-memory-actions { justify-content: flex-end; }
+
 /* 消息区：半透明近黑（底下垫着不透明的面板底，游戏世界透不上来），
    行距 8px、首尾 8px 内边距。高度吃掉面板里除头/状态行/输入行以外的全部，
    内容超出时内部滚动（Java 侧负责把 scrollTop 拉到最底）。 */

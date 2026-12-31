@@ -11,10 +11,13 @@
     <title>Yumo AI 对话</title>
 </head>
 <body class="ore-theme ya-screen">
-    <div class="ya-panel">
+    <div id="ya-chat-panel" class="ya-panel">
         <div class="ya-header">
             <div class="ya-title">Yumo AI</div>
-            <button id="ya-close" class="button button-small button-tertiary">关闭</button>
+            <div class="ya-header-actions">
+                <button id="ya-memory-open" type="button" class="button button-small button-tertiary">记忆</button>
+                <button id="ya-close" class="button button-small button-tertiary">关闭</button>
+            </div>
         </div>
         <div id="ya-log" class="ya-log"></div>
         <!-- 计划卡：默认隐藏（样式表里 display:none），收到 submit_plan 时由 Java 填内容并显示。
@@ -42,6 +45,37 @@
             <button id="ya-photo" class="button button-small">拍照</button>
             <button id="ya-send" class="button">发送</button>
         </div>
+    </div>
+    <div id="ya-memory-panel" class="ya-panel ya-memory-panel">
+        <div class="ya-header">
+            <div id="ya-memory-title" class="ya-title">记忆</div>
+            <button id="ya-memory-back" type="button" class="button ya-memory-button">返回聊天</button>
+        </div>
+        <div id="ya-memory-browse" class="ya-memory-body">
+            <div class="ya-memory-row ya-memory-scopes" aria-label="记忆范围">
+                <button id="ya-memory-global" type="button" class="button ya-memory-button is-selected" aria-pressed="true">玩家偏好</button>
+                <button id="ya-memory-world" type="button" class="button ya-memory-button" aria-pressed="false">对局记忆</button>
+            </div>
+            <div class="ya-memory-row">
+                <input id="ya-memory-search" type="text" class="form-input" aria-label="搜索记忆" placeholder="搜索当前范围">
+                <button id="ya-memory-summary" type="button" class="button ya-memory-button">摘要</button>
+                <button id="ya-memory-add" type="button" class="button ya-memory-button">新增</button>
+            </div>
+            <div id="ya-memory-count" class="ya-memory-note"></div>
+            <div id="ya-memory-list" class="ya-memory-scroll" aria-label="记忆列表"></div>
+        </div>
+        <div id="ya-memory-detail" class="ya-memory-body">
+            <div id="ya-memory-context" class="ya-memory-note"></div>
+            <div id="ya-memory-content" class="ya-memory-scroll"></div>
+            <textarea id="ya-memory-editor" class="form-input" aria-label="记忆内容" placeholder="输入记忆内容" maxlength="2147483647"></textarea>
+            <div id="ya-memory-actions" class="ya-memory-row ya-memory-actions">
+                <button id="ya-memory-delete" type="button" class="button ya-memory-button ya-memory-danger">删除</button>
+                <button id="ya-memory-edit" type="button" class="button ya-memory-button">编辑</button>
+                <button id="ya-memory-save" type="button" class="button ya-memory-button">保存</button>
+                <button id="ya-memory-confirm" type="button" class="button ya-memory-button ya-memory-danger">确认删除</button>
+            </div>
+        </div>
+        <div id="ya-memory-feedback" class="ya-memory-note" aria-live="polite"></div>
     </div>
 </body>
 </html>

@@ -222,6 +222,16 @@ public final class YumoAi {
 
     /** 清空这一局的对话历史（面板里也会跟着清干净）。 */
     public static void clearHistory() {
+        try {
+            com.yumo233.yumoai.memory.ChatMemory.clearSummary();
+        } catch (IllegalStateException e) {
+            YumoAiMod.LOGGER.warn("无法清除本地摘要，仍会清空本次对话。", e);
+        }
+        resetConversation();
+    }
+
+    /** 切换存档或对局时保留原有存档的摘要。 */
+    public static void resetConversation() {
         YumoAiSession.clear();
         if (isClient()) {
             YumoAiUi.noteHistoryCleared();

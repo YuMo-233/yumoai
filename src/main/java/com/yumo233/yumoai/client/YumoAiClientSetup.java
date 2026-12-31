@@ -1,6 +1,7 @@
 package com.yumo233.yumoai.client;
 
 import com.yumo233.yumoai.YumoAiMod;
+import com.yumo233.yumoai.memory.ChatMemory;
 import com.yumo233.yumoai.client.photo.PhotoModeClient;
 import com.yumo233.yumoai.client.voice.VoiceController;
 import com.yumo233.yumoai.command.YumoAiCommands;
@@ -203,6 +204,15 @@ public final class YumoAiClientSetup {
     }
 
     private static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        var mc = net.minecraft.client.Minecraft.getInstance();
+        var local = mc.getSingleplayerServer();
+        var remote = mc.getCurrentServer();
+        String endpoint = local != null
+                ? local.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize().toString()
+                : remote != null ? remote.ip : event.getConnection().getRemoteAddress().toString();
+        ChatMemory.connect(FMLPaths.GAMEDIR.get().resolve("yumoai/memory"),
+                event.getPlayer().getUUID().toString(), endpoint);
+        ChatMemory.switchWorld("default");
         YumoAiUi.onLoggingIn(event);
     }
 
@@ -210,6 +220,7 @@ public final class YumoAiClientSetup {
         VoiceController.cancel();
         // 取景状态挂在客户端上，换世界必须清干净：否则 HUD 会一直保持被藏起来的样子
         PhotoModeClient.reset();
+        ChatMemory.disconnect();
         YumoAiUi.onLoggingOut(event);
     }
 }

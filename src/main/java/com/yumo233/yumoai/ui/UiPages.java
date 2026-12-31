@@ -178,7 +178,7 @@ final class UiPages {
                     } else {
                         input.setValue(java.util.Objects.toString(input.getValue(), "") + clean);
                     }
-                    input.focus();
+                    if (!ChatMemoryPanel.isOpen(doc)) input.focus();
                     ChatSessionController.draftInput = input.getValue();
                     ChatSessionController.statusText = "语音识别完成，确认或修改后按 Enter 发送。";
                     ChatTranscriptView.setStatus(doc, ChatSessionController.statusText);

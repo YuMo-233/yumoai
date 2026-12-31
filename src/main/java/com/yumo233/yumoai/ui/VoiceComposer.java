@@ -69,7 +69,7 @@ final class VoiceComposer {
         }
         VoiceController.toggle(this::state, text -> update(text, false), result -> update(result.text(), true), result -> {
             if (current != this || !doc.isActive() || draft == null) return;
-            if (!draft.manual()) field.focus();
+            if (!draft.manual() && !ChatMemoryPanel.isOpen(doc)) field.focus();
             if (draft.candidate().isEmpty()) draft = null;
             UiPages.showVoiceMessage(result.ok() ? "听写完成，可编辑后发送。" : result.error());
         });

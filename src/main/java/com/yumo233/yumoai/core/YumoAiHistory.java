@@ -12,7 +12,7 @@ import com.yumo233.yumoai.YumoAiMod;
  *
  * <p>设计书第八节：重开一局就是新实例（{@link YumoAiSession#clear()}），关游戏自然没了，不落盘。</p>
  *
- * <p>超预算时按「成对丢弃最老的 user + assistant」的方式收缩，直到装得下。</p>
+ * <p>模型请求从完整历史取最近一段给自己用，聊天栏仍然保留全部条目。</p>
  */
 public final class YumoAiHistory {
 
@@ -44,6 +44,7 @@ public final class YumoAiHistory {
          * 这种条目不参与「间隔超 5 分钟」的判定，也不画时间行。</p>
          */
         public final long timeMillis;
+        private final boolean completed;
 
         public Entry(boolean user, String text) {
             this(user, text, null);
@@ -58,11 +59,16 @@ public final class YumoAiHistory {
         }
 
         private Entry(boolean user, String text, List<String> imagePaths, long timeMillis) {
+            this(user, text, imagePaths, timeMillis, false);
+        }
+
+        private Entry(boolean user, String text, List<String> imagePaths, long timeMillis, boolean completed) {
             this.user = user;
             this.text = text == null ? "" : text;
             this.imagePaths = List.copyOf(imagePaths);
             this.imagePath = this.imagePaths.isEmpty() ? null : this.imagePaths.getFirst();
             this.timeMillis = timeMillis;
+            this.completed = completed;
         }
 
         /**
@@ -78,6 +84,26 @@ public final class YumoAiHistory {
     }
 
     private final List<Entry> entries = new ArrayList<>();
+    private long revision;
+    private long summarizedEpoch = Long.MIN_VALUE;
+    private int summarizedThrough;
+
+    record Turn(List<Entry> entries) {
+        Entry user() {
+            return entries.getFirst();
+        }
+
+        boolean completed() {
+            return user().completed || entries.size() > 1;
+        }
+
+        List<MessageParam> toParams() {
+            return YumoAiHistory.toParams(entries);
+        }
+    }
+
+    record Window(List<Turn> early, List<Turn> recent, long revision, int earlyEnd) {
+    }
 
     public void addUser(String text) {
         addUser(text, null);
@@ -105,7 +131,7 @@ public final class YumoAiHistory {
         addUserWithImages(text, imagePaths, System.currentTimeMillis());
     }
 
-    private void addUserWithImages(String text, List<String> imagePaths, long timeMillis) {
+    private synchronized void addUserWithImages(String text, List<String> imagePaths, long timeMillis) {
         if ((text == null || text.isBlank()) && imagePaths.isEmpty()) {
             return;
         }
@@ -121,24 +147,34 @@ public final class YumoAiHistory {
     }
 
     /** 加一条模型消息，并钉死它的时刻（测试 / 回放用，理由同 {@link #addUser(String, String, long)}）。 */
-    public void addAssistant(String text, long timeMillis) {
+    public synchronized void addAssistant(String text, long timeMillis) {
         if (text == null || text.isEmpty()) {
             return;
         }
         entries.add(new Entry(false, text, List.of(), timeMillis));
     }
 
-    /** 清空。 */
-    public void clear() {
-        entries.clear();
+    /** 成功的纯工具轮可以没有回复文字，仍然是完整的一轮。 */
+    synchronized void addCompletedTurn(String userText, List<String> imagePaths, String assistantText) {
+        long now = System.currentTimeMillis();
+        if ((userText != null && !userText.isBlank()) || !imagePaths.isEmpty()) {
+            entries.add(new Entry(true, userText, imagePaths, now, true));
+        }
+        addAssistant(assistantText, now);
     }
 
-    public int size() {
+    /** 清空。 */
+    public synchronized void clear() {
+        entries.clear();
+        resetSummaryCursor();
+    }
+
+    public synchronized int size() {
         return entries.size();
     }
 
     /** 已加载的轮次数（一问一答算一轮）。 */
-    public int turns() {
+    public synchronized int turns() {
         int user = 0;
         for (Entry e : entries) {
             if (e.user) {
@@ -148,17 +184,17 @@ public final class YumoAiHistory {
         return user;
     }
 
-    public boolean isEmpty() {
+    public synchronized boolean isEmpty() {
         return entries.isEmpty();
     }
 
     /** 只读快照，给 UI 重绘用。 */
-    public List<Entry> snapshot() {
+    public synchronized List<Entry> snapshot() {
         return Collections.unmodifiableList(new ArrayList<Entry>(entries));
     }
 
     /** 最近一条 assistant 的文本，没有就空串。 */
-    public String lastAssistant() {
+    public synchronized String lastAssistant() {
         for (int i = entries.size() - 1; i >= 0; i--) {
             Entry e = entries.get(i);
             if (!e.user) {
@@ -169,7 +205,7 @@ public final class YumoAiHistory {
     }
 
     /** 最近一条 user 的文本，没有就空串。给 {@link YumoAiSession} 拼上下文用。 */
-    public String lastUser() {
+    public synchronized String lastUser() {
         for (int i = entries.size() - 1; i >= 0; i--) {
             Entry e = entries.get(i);
             if (e.user) {
@@ -180,19 +216,70 @@ public final class YumoAiHistory {
     }
 
     /** 内容相同的独立副本：给「先试发、失败就不算数」的请求体用。 */
-    public YumoAiHistory copy() {
+    public synchronized YumoAiHistory copy() {
         YumoAiHistory h = new YumoAiHistory();
         h.entries.addAll(this.entries);
         return h;
     }
 
     /** 转成 SDK 的 MessageParam 列表。 */
-    public List<MessageParam> toParams() {
+    public synchronized List<MessageParam> toParams() {
+        return toParams(entries);
+    }
+
+    private static List<MessageParam> toParams(List<Entry> entries) {
         List<MessageParam> out = new ArrayList<>(entries.size());
         for (Entry e : entries) {
             out.add(e.user ? MessageParam.ofUser(e.modelText()) : MessageParam.ofAssistant(e.text));
         }
         return out;
+    }
+
+    /** 从末尾按玩家消息找轮次，只复制可能进请求体或摘要的这一小段。 */
+    synchronized Window window(long epoch, int recentTurns, int earlyTurns) {
+        int end = entries.size();
+        int recentStart = rewindTurns(end, 0, recentTurns);
+        int firstUnsummarized = summarizedEpoch == epoch ? summarizedThrough : 0;
+        int earlyStart = rewindTurns(recentStart, firstUnsummarized, earlyTurns);
+        return new Window(turnsBetween(earlyStart, recentStart), turnsBetween(recentStart, end),
+                revision, recentStart);
+    }
+
+    synchronized void markSummarized(long epoch, Window window) {
+        if (revision == window.revision()) {
+            summarizedEpoch = epoch;
+            summarizedThrough = window.earlyEnd();
+        }
+    }
+
+    private int rewindTurns(int end, int floor, int count) {
+        int start = end;
+        for (int i = end - 1; i >= floor && count > 0; i--) {
+            if (entries.get(i).user) {
+                start = i;
+                count--;
+            }
+        }
+        return start;
+    }
+
+    private List<Turn> turnsBetween(int start, int end) {
+        List<Turn> turns = new ArrayList<>();
+        while (start < end) {
+            int next = start + 1;
+            while (next < end && !entries.get(next).user) {
+                next++;
+            }
+            turns.add(new Turn(List.copyOf(entries.subList(start, next))));
+            start = next;
+        }
+        return turns;
+    }
+
+    private void resetSummaryCursor() {
+        revision++;
+        summarizedEpoch = Long.MIN_VALUE;
+        summarizedThrough = 0;
     }
 
     /**
@@ -202,7 +289,8 @@ public final class YumoAiHistory {
      * @param budget  预算 token
      * @return 丢掉的对数
      */
-    public int trim(TokenCounter counter, long budget) {
+    public synchronized int trim(TokenCounter counter, long budget) {
+        int previousSize = entries.size();
         int dropped = 0;
         while (entries.size() >= 2 && estimate(counter) > budget) {
             entries.remove(0);
@@ -215,6 +303,9 @@ public final class YumoAiHistory {
         while (!entries.isEmpty() && !entries.get(0).user) {
             entries.remove(0);
         }
+        if (entries.size() != previousSize) {
+            resetSummaryCursor();
+        }
         if (dropped > 0) {
             YumoAiMod.LOGGER.info("[yumoai-ai] 历史超预算，丢掉最老的 {} 轮对话", dropped);
         }
@@ -222,7 +313,7 @@ public final class YumoAiHistory {
     }
 
     /** 估算当前历史的 token 数：先问服务端，失败退回 {@code ceil(字符数 / 1.6)}。 */
-    public long estimate(TokenCounter counter) {
+    public synchronized long estimate(TokenCounter counter) {
         if (counter != null) {
             try {
                 long v = counter.count(toParams());

@@ -325,6 +325,8 @@ public final class YumoAiUi {
 
     public static final class ChatScreen extends ApricityScreen {
 
+        private final ChatMemoryPanel memory = new ChatMemoryPanel();
+
         public ChatScreen() {
             super(SCREEN_PATH);
             setPauseGame(false);
@@ -336,14 +338,20 @@ public final class YumoAiUi {
         protected void init() {
             super.init();
             YumoAiUi.bindChatDocument(getLinkedDocument());
+            memory.bind(getLinkedDocument());
         }
 
         @Override
         public void render(net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partialTick) {
+            memory.bind(getLinkedDocument());
+            memory.beforeFrame();
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
-            ChatTranscriptView.afterFrame();
-            ChatTranscriptView.drawCaret(graphics);
+            memory.afterFrame();
+            if (!memory.isOpen()) {
+                ChatTranscriptView.afterFrame();
+                ChatTranscriptView.drawCaret(graphics);
+            }
         }
 
         @Override
@@ -358,7 +366,11 @@ public final class YumoAiUi {
             Document doc = getLinkedDocument();
             if (doc != null && doc.isActive() && character >= 32 && character != 127
                     && doc.getFocusedElement() instanceof com.sighs.apricityui.element.AbstractText field
-                    && field == doc.getElementById("ya-input") && field.canEditText()) {
+                    && field.canEditText()
+                    && (memory.isOpen()
+                            ? field == doc.getElementById(ChatMemoryPanel.SEARCH)
+                                    || field == doc.getElementById(ChatMemoryPanel.EDITOR)
+                            : field == doc.getElementById("ya-input"))) {
                 field.insertText(String.valueOf(character));
                 return true;
             }
@@ -367,6 +379,13 @@ public final class YumoAiUi {
 
         @Override
         public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+            if (memory.isOpen()) {
+                if (keyCode == GLFW.GLFW_KEY_ESCAPE) memory.back();
+                else if (keyCode != GLFW.GLFW_KEY_ENTER && keyCode != GLFW.GLFW_KEY_KP_ENTER) {
+                    return super.keyPressed(keyCode, scanCode, modifiers);
+                }
+                return true;
+            }
             if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
                 if (ChatTranscriptView.page(keyCode == GLFW.GLFW_KEY_PAGE_UP ? -1 : 1)) return true;
             }
