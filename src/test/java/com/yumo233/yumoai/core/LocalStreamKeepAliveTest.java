@@ -349,6 +349,76 @@ class LocalStreamKeepAliveTest {
     }
 
     @Test
+    void strictModeStopsAtConfirmedReceipt() throws Exception {
+        String name = "strict_test_action";
+        YumoAi.registerTool(testTool(name, reply -> reply.ok("真实回执")));
+        YumoAi.setStrictToolResults(true);
+        YumoAiTools.setReceiptPolicy(java.util.Set.of(name), (question, text) -> "无回执");
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                if (messageRequests.incrementAndGet() == 1) {
+                    writeText(out, "我先检查一下。");
+                    writeTool(out, 1, name);
+                } else {
+                    writeText(out, "已确认完成。");
+                }
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), NodeStatus.local(baseUrl(server), KEY), rec));
+            assertNull(rec.error.get());
+            assertEquals("真实回执", rec.done.get());
+            assertEquals(rec.done.get(), rec.lastDelta.get());
+            assertEquals(1, rec.deltas.get());
+            assertEquals(1, messageRequests.get());
+        } finally {
+            YumoAiTools.setReceiptPolicy(java.util.Set.of(), (question, text) -> text);
+            YumoAi.setStrictToolResults(false);
+            YumoAi.unregisterTool(name);
+        }
+    }
+
+    @Test
+    void strictModeChecksUnsupportedClaim() throws Exception {
+        String name = "strict_test_action";
+        YumoAi.registerTool(testTool(name, reply -> reply.ok("真实回执")));
+        YumoAi.setStrictToolResults(true);
+        YumoAiTools.setReceiptPolicy(java.util.Set.of(name), (question, text) -> "无回执");
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                if (messageRequests.incrementAndGet() == 0) {
+                    writeText(out, "我先检查一下。");
+                    writeTool(out, 1, name);
+                } else {
+                    writeText(out, "已确认完成。");
+                }
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), NodeStatus.local(baseUrl(server), KEY), rec));
+            assertNull(rec.error.get());
+            assertEquals("无回执", rec.done.get());
+            assertEquals(rec.done.get(), rec.lastDelta.get());
+            assertEquals(1, rec.deltas.get());
+            assertEquals(1, messageRequests.get());
+        } finally {
+            YumoAiTools.setReceiptPolicy(java.util.Set.of(), (question, text) -> text);
+            YumoAi.setStrictToolResults(false);
+            YumoAi.unregisterTool(name);
+        }
+    }
+
+    @Test
     void strictModePublishesFinalReplyAfterSuccessfulTool() throws Exception {
         String name = "strict_test_action";
         YumoAi.registerTool(testTool(name, reply -> reply.ok("{}")));

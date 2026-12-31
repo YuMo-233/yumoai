@@ -191,7 +191,13 @@ final class EngineProcessController {
             cmd.add("on");
             cmd.add("--no-context-shift");
             cmd.add("-rea");
-            cmd.add("off");
+            cmd.add(YumoAiTools.reasoningEnabled() ? "on" : "off");
+            if (YumoAiTools.reasoningEnabled()) {
+                cmd.add("--reasoning-format");
+                cmd.add("deepseek");
+                cmd.add("--reasoning-budget");
+                cmd.add("512");
+            }
 
             // 日志里不能出现明文密钥。
             String printable = String.join(" ", cmd).replace(apiKey, NodeKey.mask(apiKey));

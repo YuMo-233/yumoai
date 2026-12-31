@@ -158,7 +158,9 @@ final class RequestAssembler {
                     RawContentBlockStartEvent start = event.asContentBlockStart();
                     long index = start.index();
                     RawContentBlockStartEvent.ContentBlock content = start.contentBlock();
-                    if (content.isToolUse()) {
+                    if (content.isThinking()) {
+                        YumoAiMod.LOGGER.info("[yumoai-ai] 收到独立思考块，不显示或保存思考正文");
+                    } else if (content.isToolUse()) {
                         ToolUseBlock use = content.asToolUse();
                         BlockBuilder block = new BlockBuilder(true, use.id(), use.name());
                         block.initialInput = use._input();
@@ -323,7 +325,7 @@ final class RequestAssembler {
         Map<String, Object> extra = new LinkedHashMap<>();
         extra.put("min_p", 0.0d);
         extra.put("presence_penalty", 1.5d);
-        extra.put("chat_template_kwargs", Map.of("enable_thinking", Boolean.FALSE));
+        extra.put("chat_template_kwargs", Map.of("enable_thinking", YumoAiTools.reasoningEnabled()));
         return extra;
     }
 }

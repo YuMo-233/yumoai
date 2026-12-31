@@ -393,7 +393,8 @@ final class ConversationRunner {
                     return round.dead();
                 }
                 if (round.calls().isEmpty()) {
-                    finish(acc.toString(), truncated[0], strictToolResults, listener);
+                    String reply = strictToolResults ? YumoAiTools.validateReply(turn.historyText(), acc.toString()) : acc.toString();
+                    finish(reply, truncated[0], strictToolResults, listener);
                     return null;
                 }
                 if (strictToolResults) {
@@ -461,6 +462,10 @@ final class ConversationRunner {
                                 listener.onError(submitted.text);
                             }
                         });
+                        return null;
+                    }
+                    if (strictToolResults && YumoAiTools.hasReceipt(name)) {
+                        finish(out.text, false, true, listener);
                         return null;
                     }
                     if (planTool && out.ok) {

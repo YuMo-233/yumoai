@@ -60,6 +60,21 @@ public final class YumoAiTools {
     private static final Map<String, ApiTool> TOOLS = new LinkedHashMap<>();
 
     private static volatile boolean strictToolResults;
+    private static volatile java.util.Set<String> receiptTools = java.util.Set.of();
+    private static volatile java.util.function.BiFunction<String, String, String> unverifiedReply = (question, text) -> text;
+
+    /** 仅严格模式使用。写操作只发布工具原始回执，其他答复交宿主核对。 */
+    public static void setReceiptPolicy(java.util.Set<String> names, java.util.function.BiFunction<String, String, String> validate) {
+        receiptTools = java.util.Set.copyOf(names);
+        unverifiedReply = java.util.Objects.requireNonNull(validate);
+    }
+
+    static boolean reasoningEnabled() {
+        return strictToolResults && !receiptTools.isEmpty() && !Boolean.getBoolean("yumoai.disableReasoning");
+    }
+
+    static boolean hasReceipt(String name) { return name != null && receiptTools.contains(name); }
+    static String validateReply(String question, String text) { return unverifiedReply.apply(question, text); }
 
     private static volatile ApiPlanListener planListener;
 
