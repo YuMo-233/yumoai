@@ -15,11 +15,13 @@
         <div class="ya-header">
             <div class="ya-title">Yumo AI</div>
             <div class="ya-header-actions">
+                <button id="ya-trial-open" type="button" class="button button-small button-tertiary ya-memory-button">办事</button>
                 <button id="ya-work-open" type="button" class="button button-small button-tertiary ya-memory-button">计划</button>
                 <button id="ya-memory-open" type="button" class="button button-small button-tertiary">记忆</button>
                 <button id="ya-close" class="button button-small button-tertiary">关闭</button>
             </div>
         </div>
+        <div id="ya-trial-status" aria-live="polite"></div>
         <div id="ya-log" class="ya-log"></div>
         <!-- 计划卡：默认隐藏（样式表里 display:none），收到 submit_plan 时由 Java 填内容并显示。
              整张卡都能点：点开独立的计划详情面板，那里才有「取消计划 / 继续规划 / 执行计划」。 -->

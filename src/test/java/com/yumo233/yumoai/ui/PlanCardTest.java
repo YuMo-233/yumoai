@@ -39,6 +39,14 @@ class PlanCardTest {
     private static final String DETAIL_PAGE = "/yumoai-ai/pages/plan-detail.html";
     private static final String CSS = "/yumoai-ai/pages/chat.css";
 
+    @Test void trialActionsHaveSeparateStatusAndEntry() {
+        String page = resource(SCREEN_PAGE);
+        assertTrue(page.contains("id=\"ya-trial-open\""));
+        assertTrue(page.contains("id=\"ya-trial-status\""));
+        YumoAiUi.setTrialActions(() -> "模型待核验", () -> {});
+        YumoAiUi.setTrialActions(null, null);
+    }
+
     @Test
     void localOrderKeepsOrdinaryChatAndCanBeRemoved() {
         assertNull(YumoAiUi.handleLocalText("就地扎营"));

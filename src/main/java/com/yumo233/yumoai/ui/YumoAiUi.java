@@ -1,10 +1,14 @@
 package com.yumo233.yumoai.ui;
 
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.lwjgl.glfw.GLFW;
 
+import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.api.ApiToolObserver;
@@ -197,6 +201,18 @@ public final class YumoAiUi {
 
     // ================================================================== 面板开关
 
+    private record TrialActions(Supplier<String> status, Runnable open) {}
+
+    private static TrialActions trialActions;
+
+    /**
+     * 注册试玩聊天的办事入口。任一参数为 null 即解除注册。
+     * 在客户端主线程注册。回调也在客户端主线程运行，状态提供方应直接返回简短状态，空白表示隐藏状态行。
+     */
+    public static void setTrialActions(Supplier<String> status, Runnable open) {
+        trialActions = status == null || open == null ? null : new TrialActions(status, open);
+    }
+
     /** 打开聊天面板。 */
     public static void openChat() {
         UiPages.openChat();
@@ -387,6 +403,9 @@ public final class YumoAiUi {
 
         private final ChatMemoryPanel memory = new ChatMemoryPanel();
         private final ChatWorkPanel work = new ChatWorkPanel();
+        private Document trialDocument;
+        private boolean trialVisible;
+        private String displayedTrialStatus;
 
         public ChatScreen() {
             super(SCREEN_PATH);
@@ -406,6 +425,7 @@ public final class YumoAiUi {
         public void render(net.minecraft.client.gui.GuiGraphics graphics, int x, int y, float partialTick) {
             memory.bind(getLinkedDocument());
             work.frame(getLinkedDocument());
+            refreshTrialActions(getLinkedDocument());
             memory.beforeFrame();
             ChatTranscriptView.beforeFrame();
             super.render(graphics, x, y, partialTick);
@@ -414,6 +434,58 @@ public final class YumoAiUi {
                 ChatTranscriptView.afterFrame();
                 ChatTranscriptView.drawCaret(graphics);
             }
+        }
+
+        private void refreshTrialActions(Document doc) {
+            TrialActions actions = trialActions;
+            if (doc == null || !doc.isActive() || (actions == null && !trialVisible)) return;
+            Element button = doc.getElementById("ya-trial-open");
+            Element status = doc.getElementById("ya-trial-status");
+            if (button == null || status == null) return;
+            if (trialDocument != doc) {
+                trialDocument = doc;
+                trialVisible = false;
+                displayedTrialStatus = null;
+                button.addEventListener("click", event -> {
+                    event.preventDefault();
+                    openTrialActions(doc);
+                });
+                button.addEventListener("keydown", event -> {
+                    if (event instanceof KeyEvent key && (key.keyCode == GLFW.GLFW_KEY_ENTER
+                            || key.keyCode == GLFW.GLFW_KEY_KP_ENTER || key.keyCode == GLFW.GLFW_KEY_SPACE)) {
+                        event.preventDefault();
+                        if (!key.repeat) openTrialActions(doc);
+                    }
+                });
+            }
+            boolean visible = actions != null;
+            if (trialVisible != visible) {
+                trialVisible = visible;
+                button.setInlineStyleProperty("display", visible ? "flex" : "none");
+                if (!visible && doc.getFocusedElement() == button) {
+                    doc.getElementById("ya-input").focus();
+                }
+                doc.markHitTestDirtyAll();
+            }
+            String text = visible ? actions.status().get() : null;
+            if (text != null && text.isBlank()) text = null;
+            if (!Objects.equals(displayedTrialStatus, text)) {
+                boolean layoutChanged = displayedTrialStatus == null || text == null;
+                displayedTrialStatus = text;
+                status.setTextContent(text == null ? "" : text);
+                if (layoutChanged) {
+                    status.setInlineStyleProperty("display", text == null ? "none" : "block");
+                    doc.markHitTestDirtyAll();
+                }
+            }
+        }
+
+        private void openTrialActions(Document doc) {
+            TrialActions actions = trialActions;
+            if (actions == null || doc != getLinkedDocument() || !doc.isActive()
+                    || Minecraft.getInstance().screen != this || memory.isOpen() || work.open()) return;
+            PlanPanelController.captureChatDraft();
+            actions.open().run();
         }
 
         @Override

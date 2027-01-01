@@ -217,6 +217,18 @@ body.ya-screen {
 }
 
 #ya-work-open { display: none; }
+#ya-trial-open { display: none; }
+#ya-trial-status {
+    display: none;
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    color: var(--ore-ink);
+    font-size: 13px;
+    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 body.ya-show-work #ya-work-panel { display: flex; }
 .ya-work-row { display: flex; flex-direction: column; flex: 0 0 auto; padding: 4px; gap: 4px; background: var(--ya-panel-bg, var(--ya-chat-bg)); }
 .ya-work-actions { display: flex; gap: 4px; flex-wrap: wrap; }
