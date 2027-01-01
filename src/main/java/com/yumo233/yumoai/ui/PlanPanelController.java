@@ -41,6 +41,12 @@ final class PlanPanelController {
 
     /** 玩家在详情面板点了「执行计划」：把计划交给注册的确认处理方。 */
     public static boolean confirmCurrentPlan() {
+        if (YumoAiUi.checkingRevision()) {
+            ChatSessionController.statusText = "正在核对新说法，暂时不能确认旧计划。";
+            ChatTranscriptView.logKey = "";
+            ChatTranscriptView.renderChatNow();
+            return false;
+        }
         ApiPlan plan = PlanCard.current();
         PlanCard.ConfirmOutcome outcome = PlanCard.confirm();
         switch (outcome) {
@@ -96,6 +102,13 @@ final class PlanPanelController {
             return;
         }
         ChatSessionController.draftInput = "";
+        String handled = YumoAiUi.handleRevision(text);
+        if (handled != null) {
+            ChatSessionController.statusText = handled;
+            ChatTranscriptView.logKey = "";
+            ChatTranscriptView.renderChatNow();
+            return;
+        }
         YumoAi.revisePlan(text, plan.toJson());
     }
 

@@ -169,6 +169,10 @@ public final class YumoAiUi {
         }
     }
 
+    public static boolean pendingPlan(ApiPlan expected) {
+        return expected != null && PlanCard.current() == expected && PlanCard.canDecide();
+    }
+
     public static void discardPendingPlan(ApiPlan expected) {
         if (expected != null && PlanCard.current() == expected && PlanCard.canDecide()) {
             PlanCard.clear();
@@ -263,6 +267,23 @@ public final class YumoAiUi {
     }
 
     private static java.util.function.Function<String, String> immediateTextHandler;
+    private static java.util.function.Function<String, String> revisionHandler;
+    private static java.util.function.BooleanSupplier checkingRevision = () -> false;
+
+    public static void setCheckingRevision(java.util.function.BooleanSupplier checking) {
+        checkingRevision = checking != null ? checking : () -> false;
+    }
+
+    static boolean checkingRevision() { return checkingRevision.getAsBoolean(); }
+
+    /** 游戏可以接管已绑定到实际操作的计划修改。返回 null 时沿用普通会话。 */
+    public static void setRevisionHandler(java.util.function.Function<String, String> handler) {
+        revisionHandler = handler;
+    }
+
+    static String handleRevision(String text) {
+        return revisionHandler == null ? null : revisionHandler.apply(text);
+    }
 
     /** 仅限不依赖普通聊天轮次的文字指令。返回 null 时仍按原来的发送流程处理。 */
     public static void setImmediateTextHandler(java.util.function.Function<String, String> handler) {

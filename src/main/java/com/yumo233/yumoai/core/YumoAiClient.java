@@ -179,6 +179,12 @@ public final class YumoAiClient {
         return ConversationRunner.narrate(instruction, facts, listener);
     }
 
+    /** 只读看图。由调用方负责话题和历史，图片不交给工具模型或后备节点。 */
+    public static Request narrateLocal(String instruction, String facts, java.util.List<PhotoAttachment> photos,
+                                       Listener listener) {
+        return ConversationRunner.narrate(instruction, facts, java.util.List.copyOf(photos), listener);
+    }
+
     /**
      * 让 AI 在<b>现有计划</b>上改一版。
      *

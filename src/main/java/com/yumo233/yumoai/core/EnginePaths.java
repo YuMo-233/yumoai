@@ -40,6 +40,8 @@ public final class EnginePaths {
     /** 引擎可执行文件名（固定，不单独配置）。 */
     public static final String ENGINE_EXE = "llama-server.exe";
 
+    static final String FUNCTION_GEMMA_MODEL = "functiongemma-270m-it.gguf";
+
     /** 缺什么。{@link #NONE} 表示目录、引擎、模型都在。 */
     public enum Missing {
         /** 都齐了。 */
@@ -109,7 +111,7 @@ public final class EnginePaths {
      * 这次要加载的模型文件。
      *
      * <ul>
-     *   <li>留空 → {@code models/} 里按名字排序的第一个 {@code .gguf}，没有返回 {@code null}</li>
+     *   <li>留空时按名字排序选第一个聊天模型，跳过专用 FunctionGemma。没有则返回 {@code null}</li>
      *   <li>绝对路径 → 原样用（{@code D:\models\x.gguf}）</li>
      *   <li>带分隔符的相对路径 → 相对引擎根目录解析（{@code ..} 可以跨出去）</li>
      *   <li>纯文件名 → {@code models/} 下找；大小写对不上时兜底成磁盘上真实的那个</li>
@@ -121,8 +123,11 @@ public final class EnginePaths {
         Path models = resolveModelsDir(home);
         String raw = trimToNull(modelFile);
         if (raw == null) {
-            List<String> all = listModels(models);
-            return all.isEmpty() ? null : models.resolve(all.get(0));
+            return listModels(models).stream()
+                    .filter(name -> !FUNCTION_GEMMA_MODEL.equalsIgnoreCase(name))
+                    .findFirst()
+                    .map(models::resolve)
+                    .orElse(null);
         }
         Path given;
         try {

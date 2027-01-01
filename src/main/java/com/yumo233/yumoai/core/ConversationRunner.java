@@ -136,7 +136,18 @@ final class ConversationRunner {
 
     /** 只在本机生成文字。不挂工具、聊天历史或计划回调，结果由调用方按回执时序发布。 */
     static YumoAiClient.Request narrate(String instruction, String facts, YumoAiClient.Listener listener) {
+        return narrate(instruction, facts, List.of(), listener);
+    }
+
+    static YumoAiClient.Request narrate(String instruction, String facts,
+                                        List<com.yumo233.yumoai.PhotoAttachment> photos, YumoAiClient.Listener listener) {
         var request = new YumoAiClient.Request();
+        if (photos.size() > com.yumo233.yumoai.PhotoAttachment.MAX_PER_MESSAGE
+                || photos.stream().anyMatch(photo -> photo.png() == null || photo.png().length == 0)) {
+            request.markDone();
+            YumoAiClient.onClient(() -> listener.onError("照片缺失或数量过多，未发送。"));
+            return request;
+        }
         var scope = new Scope(YumoAiSession.generation(), ChatMemory.epoch(), true, true);
         long previous = YumoAiClient.activeId;
         if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && !localStartable()) {
@@ -149,8 +160,20 @@ final class ConversationRunner {
                 request.markDone();
                 return;
             }
-            var turn = new PromptComposer.UserTurn(facts, ChatTurn.chat(facts), null, instruction, null);
             var node = NodeStatus.local(YumoAiRuntime.baseUrl(), YumoAiRuntime.nodeKey());
+            PromptComposer.UserTurn turn;
+            if (photos.isEmpty()) {
+                turn = new PromptComposer.UserTurn(facts, ChatTurn.chat(facts), null, instruction, null);
+            } else {
+                if (YumoAiRuntime.mmprojPath() == null) {
+                    request.markDone();
+                    listener.onError("本机未配置视觉模型，无法查看照片。");
+                    return;
+                }
+                var image = PhotoTurnBuilder.photosTurn(facts, photos, null);
+                turn = new PromptComposer.UserTurn(facts, image.chatTurn(), image.photoMessage(),
+                        instruction + "\n" + image.extraSystem(), image.imagePaths(), true);
+            }
             startOnNode(request, SEQ.incrementAndGet(), turn, scope, node, listener);
         }, err -> {
             request.markDone();

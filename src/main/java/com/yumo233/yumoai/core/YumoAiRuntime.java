@@ -155,11 +155,13 @@ public final class YumoAiRuntime {
 
     /** 关掉引擎（连子进程）。{@code /yumoai off} 和退游戏都走这里。 */
     public static void shutdown() {
+        FunctionGemmaClient.shutdown();
         EngineProcessController.shutdown();
     }
 
     /** 关掉再允许重新拉起（换模型 / 改 engine.dir 用）。 */
     public static void restart() {
+        FunctionGemmaClient.shutdown();
         EngineProcessController.restart();
     }
 

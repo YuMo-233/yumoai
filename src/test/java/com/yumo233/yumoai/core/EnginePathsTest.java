@@ -115,6 +115,19 @@ class EnginePathsTest {
     }
 
     @Test
+    void automaticChatModelSelectionSkipsDedicatedFunctionGemma(@TempDir Path root) throws IOException {
+        Path models = root.resolve("models");
+        Path functionGemma = models.resolve("FUNCTIONGEMMA-270M-IT.GGUF");
+        touch(functionGemma);
+        assertNull(EnginePaths.resolveModel(root, ""));
+        assertTrue(Files.isSameFile(functionGemma, EnginePaths.resolveModel(root, EnginePaths.FUNCTION_GEMMA_MODEL)));
+
+        Path qwen = models.resolve("qwen.gguf");
+        touch(qwen);
+        assertEquals(qwen, EnginePaths.resolveModel(root, ""));
+    }
+
+    @Test
     void missingModelReturnsNull(@TempDir Path root) throws IOException {
         Path home = makeEngineHome(root);
         Files.delete(root.resolve("models").resolve("a.gguf"));
