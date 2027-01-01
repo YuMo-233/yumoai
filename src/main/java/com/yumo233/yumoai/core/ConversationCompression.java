@@ -53,7 +53,12 @@ final class ConversationCompression {
             }
         }
         String memory = current.getAsBoolean() ? ChatMemory.context() : "";
-        return new Context(window.recent(), memory);
+        var filter = YumoAiTools.historyFilter();
+        if (filter == null) return new Context(window.recent(), memory);
+        var recent = window.recent().stream().map(turn -> new YumoAiHistory.Turn(
+                turn.entries().stream().map(e -> new YumoAiHistory.Entry(e.user,
+                        filter.apply(e.modelText()))).toList())).toList();
+        return new Context(recent, filter.apply(memory));
     }
 
     static String summarize(String previous, List<YumoAiHistory.Turn> early) {

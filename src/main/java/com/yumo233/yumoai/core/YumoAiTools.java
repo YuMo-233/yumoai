@@ -60,6 +60,14 @@ public final class YumoAiTools {
     private static final Map<String, ApiTool> TOOLS = new LinkedHashMap<>();
 
     private static volatile boolean strictToolResults;
+    private static volatile java.util.function.UnaryOperator<String> historyFilter;
+
+    /** 仅处理模型读取的历史副本和记忆，当前输入和工具回执保持原样。 */
+    public static void setHistoryFilter(java.util.function.UnaryOperator<String> filter) {
+        historyFilter = filter;
+    }
+
+    static java.util.function.UnaryOperator<String> historyFilter() { return historyFilter; }
     private static volatile java.util.Set<String> receiptTools = java.util.Set.of();
     private static volatile java.util.function.BiFunction<String, String, String> unverifiedReply = (question, text) -> text;
 

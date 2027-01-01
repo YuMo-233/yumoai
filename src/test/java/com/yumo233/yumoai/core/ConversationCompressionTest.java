@@ -23,7 +23,24 @@ class ConversationCompressionTest {
 
     @AfterEach
     void disconnect() {
+        YumoAiTools.setHistoryFilter(null);
         ChatMemory.disconnect();
+    }
+
+    @Test void filtersOnlyModelCopiesIncludingOldSummary() {
+        connect("projection");
+        var history = new YumoAiHistory();
+        history.addCompletedTurn("等到50再出发", List.of(), "人口47");
+        ChatMemory.summary("人口47，先往东");
+        YumoAiTools.setHistoryFilter(s -> s.replace("人口47", "旧读数"));
+        var ctx = ConversationCompression.prepare(history, ChatMemory.epoch(), () -> true);
+        assertFalse(ctx.memory().contains("47"));
+        assertTrue(ctx.memory().contains("先往东"));
+        var turn = ctx.recent().getFirst();
+        assertEquals("等到50再出发", turn.user().text);
+        assertEquals("旧读数", turn.entries().getLast().text);
+        assertEquals("人口47", history.snapshot().getLast().text);
+        assertTrue(ChatMemory.summary().contains("47"));
     }
 
     @Test
