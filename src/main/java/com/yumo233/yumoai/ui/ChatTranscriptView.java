@@ -354,6 +354,16 @@ final class ChatTranscriptView {
             setStatus(doc, "先说点什么吧。");
             return;
         }
+        String immediate = DRAFT.empty() ? YumoAiUi.handleImmediateText(text) : null;
+        if (immediate != null) {
+            clearComposer();
+            if (!ChatSessionController.busy) {
+                ChatSessionController.errorText = null;
+                ChatSessionController.statusText = immediate;
+            }
+            renderChatNow();
+            return;
+        }
         if (ChatSessionController.busy) {
             setStatus(doc, "上一句还没答完，等它说完。");
             return;

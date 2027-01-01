@@ -174,6 +174,11 @@ public final class YumoAiClient {
         return ConversationRunner.converse(text, listener);
     }
 
+    /** 根据实际结果生成简报，既不发送给其他节点，也不追加模型的提示词到聊天记录。 */
+    public static Request narrateLocal(String instruction, String facts, Listener listener) {
+        return ConversationRunner.narrate(instruction, facts, listener);
+    }
+
     /**
      * 让 AI 在<b>现有计划</b>上改一版。
      *

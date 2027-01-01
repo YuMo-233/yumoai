@@ -262,6 +262,17 @@ public final class YumoAiUi {
         ChatTranscriptView.onChatScreenGone();
     }
 
+    private static java.util.function.Function<String, String> immediateTextHandler;
+
+    /** 仅限不依赖普通聊天轮次的文字指令。返回 null 时仍按原来的发送流程处理。 */
+    public static void setImmediateTextHandler(java.util.function.Function<String, String> handler) {
+        immediateTextHandler = handler;
+    }
+
+    static String handleImmediateText(String text) {
+        return immediateTextHandler == null || text == null || text.isBlank() ? null : immediateTextHandler.apply(text);
+    }
+
     private static java.util.function.Function<String, String> localTextHandler;
 
     /**

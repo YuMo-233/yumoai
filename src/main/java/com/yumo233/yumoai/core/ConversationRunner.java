@@ -35,9 +35,9 @@ final class ConversationRunner {
     record Dead(String reason) {
     }
 
-    private record Scope(long generation, long epoch, boolean strictToolResults) {
+    private record Scope(long generation, long epoch, boolean strictToolResults, boolean narration) {
         static Scope capture() {
-            return new Scope(YumoAiSession.generation(), ChatMemory.epoch(), YumoAiTools.strictToolResults());
+            return new Scope(YumoAiSession.generation(), ChatMemory.epoch(), YumoAiTools.strictToolResults(), false);
         }
 
         boolean current() {
@@ -134,6 +134,31 @@ final class ConversationRunner {
         return req;
     }
 
+    /** 只在本机生成文字。不挂工具、聊天历史或计划回调，结果由调用方按回执时序发布。 */
+    static YumoAiClient.Request narrate(String instruction, String facts, YumoAiClient.Listener listener) {
+        var request = new YumoAiClient.Request();
+        var scope = new Scope(YumoAiSession.generation(), ChatMemory.epoch(), true, true);
+        long previous = YumoAiClient.activeId;
+        if (YumoAiRuntime.state() != YumoAiRuntime.State.READY && !localStartable()) {
+            request.markDone();
+            YumoAiClient.onClient(() -> listener.onError("本机模型不可用。"));
+            return request;
+        }
+        YumoAiRuntime.ensureStarted(() -> {
+            if (request.isCancelled() || !scope.current() || previous != YumoAiClient.activeId) {
+                request.markDone();
+                return;
+            }
+            var turn = new PromptComposer.UserTurn(facts, ChatTurn.chat(facts), null, instruction, null);
+            var node = NodeStatus.local(YumoAiRuntime.baseUrl(), YumoAiRuntime.nodeKey());
+            startOnNode(request, SEQ.incrementAndGet(), turn, scope, node, listener);
+        }, err -> {
+            request.markDone();
+            if (!request.isCancelled() && scope.current()) listener.onError(err);
+        });
+        return request;
+    }
+
     /** 本机引擎有没有可能起来：模型文件在、可执行文件在、配置允许自动拉起。 */
     private static boolean localStartable() {
         if (!YumoAiHardwareConfig.engineAutoStart()) {
@@ -217,7 +242,7 @@ final class ConversationRunner {
                 req.markDone();
                 // 观测用：这轮回复真的落进历史时才记一条，日志里能直接看出「有没有非空回复」。
                 YumoAiMod.LOGGER.info("[yumoai-ai] 本轮回复 {} 字（截断={}）", full.length(), truncated);
-                YumoAiSession.history().addCompletedTurn(turn.historyText(), turn.imagePaths(), full);
+                if (!scope.narration()) YumoAiSession.history().addCompletedTurn(turn.historyText(), turn.imagePaths(), full);
                 listener.onDone(full, truncated);
             }
 
@@ -340,14 +365,50 @@ final class ConversationRunner {
                 YumoAiClient.onClient(() -> listener.onError("还没有可以发送的内容。"));
                 return null;
             }
-            ConversationCompression.Context context = ConversationCompression.prepare(
-                    YumoAiSession.history(), scope.epoch(), () -> scope.current(id));
+            if (scope.narration()) {
+                var params = RequestAssembler.buildRequest(YumoAiRuntime.modelAlias(), turn.extraSystem(),
+                        List.of(message), List.of()).toBuilder().maxTokens(768L)
+                        .putAdditionalBodyProperty("extra_params", com.anthropic.core.JsonValue.from(java.util.Map.of(
+                                "chat_template_kwargs", java.util.Map.of("enable_thinking", false),
+                                "reasoning_budget", 0, "min_p", 0.0d)))
+                        .putAdditionalBodyProperty("temperature", com.anthropic.core.JsonValue.from(0.1d)).build();
+                var text = new StringBuilder();
+                boolean[] truncated = {false};
+                var response = RequestAssembler.streamRound(id, node, params, listener, text, truncated, false,
+                        StreamPump.queueWatcher(id, node, listener));
+                if (response == null || !scope.current(id)) return null;
+                if (response.dead() != null) return response.dead();
+                if (!response.calls().isEmpty() || text.toString().isBlank()) {
+                    YumoAiClient.onClient(() -> listener.onError("本机模型未给出文字汇报。"));
+                    return null;
+                }
+                finish(text.toString(), truncated[0], false, listener);
+                return null;
+            }
+            String singleTool = turn.requiresVision() ? null : YumoAiTools.singleTurnTool(turn.historyText());
+            boolean standalone = singleTool != null;
+            List<ApiTool> tools = YumoAiTools.snapshot(turn.historyText());
+            if (standalone) {
+                tools = tools.stream().filter(t -> t.name().equals(singleTool)).toList();
+                if (tools.isEmpty()) {
+                    YumoAiClient.onClient(() -> listener.onError("当前玩法已切换，未下令。"));
+                    return null;
+                }
+            }
+            ConversationCompression.Context context = standalone
+                    ? new ConversationCompression.Context(List.of(), "")
+                    : ConversationCompression.prepare(YumoAiSession.history(), scope.epoch(), () -> scope.current(id));
             if (!scope.current(id)) {
                 return null;
             }
-            List<ApiTool> tools = YumoAiTools.snapshot(turn.historyText());
             MessageCreateParams base = RequestAssembler.buildRequest(
                     YumoAiRuntime.modelAlias(), "", List.of(), tools);
+            if (standalone) {
+                var choice = com.anthropic.models.messages.ToolChoiceTool.builder()
+                        .name(singleTool).disableParallelToolUse(true).build();
+                base = base.toBuilder().toolChoice(choice)
+                        .putAdditionalBodyProperty("temperature", com.anthropic.core.JsonValue.from(0.1d)).build();
+            }
             // 直接估算发给 SDK 的工具定义，不让计数依赖 SDK 内部对象的 Jackson 序列化。
             long toolDefinitionTokens = tools.stream().mapToLong(t -> 18L
                     + ConversationCompression.textTokens(t.name())
@@ -403,6 +464,10 @@ final class ConversationRunner {
                 if (round.dead() != null) {
                     return round.dead();
                 }
+                if (standalone && (round.calls().size() != 1 || !singleTool.equals(round.calls().getFirst().name()))) {
+                    finish("本轮模型没有给出唯一可核实的安排，未下令。", false, true, listener);
+                    return null;
+                }
                 if (round.calls().isEmpty()) {
                     String reply = strictToolResults ? YumoAiTools.validateReply(turn.historyText(), acc.toString()) : acc.toString();
                     if (obstruction != null && (reply.isBlank() || !reply.equals(acc.toString()))) reply = obstruction;
@@ -444,12 +509,13 @@ final class ConversationRunner {
                     if (obstruction != null) checks++;
                     YumoAiClient.onClient(() -> listener.onToolCall(name, call.inputJson()));
 
-                    boolean planTool = YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled();
+                    boolean offered = tools.stream().anyMatch(t -> t.name().equals(name));
+                    boolean planTool = offered && YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled();
                     YumoAiTools.Outcome outcome;
                     if (planTool) {
                         outcome = YumoAiTools.submitPlan(call.inputJson());
                     } else {
-                        ApiTool tool = name != null && name.startsWith("memory_")
+                        ApiTool tool = !offered ? null : name.startsWith("memory_")
                                 ? tools.stream().filter(it -> name.equals(it.name())).findFirst().orElse(null)
                                 : YumoAiTools.find(name);
                         if (tool == null) {
@@ -462,7 +528,7 @@ final class ConversationRunner {
 
                     YumoAiTools.Outcome out = outcome;
                     YumoAiClient.onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
-                    if (strictToolResults && out.blocked && !queries.isEmpty()) {
+                    if (strictToolResults && out.blocked && !standalone && !queries.isEmpty()) {
                         if (obstruction == null) obstruction = out.text;
                     } else if (strictToolResults && !out.ok) {
                         finishToolFailure(name, out.text, listener);
@@ -491,7 +557,7 @@ final class ConversationRunner {
                         });
                         return null;
                     }
-                    if (strictToolResults && out.ok && YumoAiTools.hasReceipt(name)) {
+                    if (out.ok && (standalone || strictToolResults && YumoAiTools.hasReceipt(name))) {
                         finish(out.text, false, true, listener);
                         return null;
                     }
@@ -556,7 +622,7 @@ final class ConversationRunner {
         if (reason.isEmpty()) {
             reason = "工具没有提供失败原因";
         }
-        String full = "工具「" + shorten(name) + "」未能确认成功（" + reason + "）。本轮已停止继续调用工具。";
+        String full = "没有确认执行成功。" + reason;
         finish(full, false, true, listener);
     }
 

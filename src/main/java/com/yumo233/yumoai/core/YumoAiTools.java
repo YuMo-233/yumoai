@@ -154,6 +154,18 @@ public final class YumoAiTools {
         TOOLS.remove(name);
     }
 
+    private static volatile java.util.function.Function<String, String> singleTurnTool;
+
+    /** 宿主可指定单轮任务的结构化输出工具。选项、参数和回复均由当前模型生成。 */
+    public static void setSingleTurnTool(java.util.function.Function<String, String> resolver) {
+        singleTurnTool = resolver;
+    }
+
+    static String singleTurnTool(String words) {
+        var resolver = singleTurnTool;
+        return resolver == null ? null : resolver.apply(words);
+    }
+
     /** 清空所有玩法模组注册的工具（内置计划工具不受影响）。 */
     public static synchronized void clear() {
         TOOLS.clear();
