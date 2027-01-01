@@ -4,6 +4,7 @@ import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiPlan;
+import com.yumo233.yumoai.core.YumoAiTools;
 
 import net.minecraft.client.Minecraft;
 
@@ -63,6 +64,7 @@ final class PlanPanelController {
 
     /** 玩家在详情面板点了「取消计划」：作废这份计划，状态改「已取消」并留在卡片上。 */
     public static void cancelCurrentPlan() {
+        ApiPlan plan = PlanCard.current();
         if (!PlanCard.cancel()) {
             ChatSessionController.statusText = "现在没有可取消的计划。";
             ChatTranscriptView.renderChatNow();
@@ -72,6 +74,7 @@ final class PlanPanelController {
         ChatTranscriptView.logKey = "";
         ChatSessionController.statusText = "计划已取消。";
         ChatTranscriptView.renderChatNow();
+        YumoAiTools.notifyPlanCancelled(plan);
     }
 
     /**

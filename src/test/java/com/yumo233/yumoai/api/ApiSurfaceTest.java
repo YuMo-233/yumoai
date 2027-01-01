@@ -2,7 +2,9 @@ package com.yumo233.yumoai.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
@@ -18,9 +20,10 @@ class ApiSurfaceTest {
         assertNotNull(y.getMethod("registerTool", ApiTool.class));
         assertNotNull(y.getMethod("setPlanListener", ApiPlanListener.class));
         assertNotNull(y.getMethod("setPlanConfirmHandler", Consumer.class));
+        assertTrue(Modifier.isStatic(y.getMethod("setPlanCancelHandler", Consumer.class).getModifiers()));
         assertNotNull(y.getMethod("setToolObserver", ApiToolObserver.class));
 
-        String[] names = {"registerTool", "setPlanListener", "setPlanConfirmHandler", "setToolObserver"};
+        String[] names = {"registerTool", "setPlanListener", "setPlanConfirmHandler", "setPlanCancelHandler", "setToolObserver"};
         for (String name : names) {
             assertEquals(1, Arrays.stream(y.getMethods()).filter(m -> m.getName().equals(name)).count(), name);
         }

@@ -109,6 +109,8 @@ public final class YumoAiTools {
     /** 玩家点了「就这么干」之后真正执行计划的处理方。 */
     private static volatile Consumer<ApiPlan> planConfirmHandler;
 
+    private static volatile Consumer<ApiPlan> planCancelHandler;
+
     /** 内置计划工具，无状态，只有挂了监听器时才进快照。 */
     private static final ApiTool PLAN_TOOL = new PlanTool();
 
@@ -258,6 +260,25 @@ public final class YumoAiTools {
      */
     public static void setPlanConfirmHandler(Consumer<ApiPlan> handler) {
         planConfirmHandler = handler;
+    }
+
+    public static void setPlanCancelHandler(Consumer<ApiPlan> handler) {
+        planCancelHandler = handler;
+    }
+
+    /** 把玩家已取消的计划交给客户端线程上的处理方。 */
+    public static void notifyPlanCancelled(ApiPlan plan) {
+        Consumer<ApiPlan> handler = planCancelHandler;
+        if (handler == null) {
+            return;
+        }
+        dispatch(() -> {
+            try {
+                handler.accept(plan);
+            } catch (Throwable t) {
+                LOGGER.warn("计划取消处理方抛异常", t);
+            }
+        });
     }
 
     /**

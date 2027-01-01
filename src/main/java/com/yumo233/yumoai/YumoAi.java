@@ -466,6 +466,15 @@ public final class YumoAi {
         YumoAiTools.setPlanConfirmHandler(handler);
     }
 
+    /**
+     * 设置取消通知：玩家成功取消待确认卡片后，在客户端线程收到原始 {@link ApiPlan} 实例。
+     *
+     * <p>同一次取消只通知一次。传 {@code null} 取消注册。处理方抛出的异常会记入日志。</p>
+     */
+    public static void setPlanCancelHandler(Consumer<ApiPlan> handler) {
+        YumoAiTools.setPlanCancelHandler(handler);
+    }
+
     // ================================================================== 工具过程
 
     /**

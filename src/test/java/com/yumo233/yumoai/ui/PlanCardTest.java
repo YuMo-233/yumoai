@@ -15,12 +15,15 @@ import java.lang.invoke.MethodHandles;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.core.YumoAiTools;
 
@@ -52,6 +55,7 @@ class PlanCardTest {
 
     @AfterEach
     void tearDown() {
+        YumoAi.setPlanCancelHandler(null);
         YumoAiTools.setPlanConfirmHandler(null);
         YumoAiTools.setPlanCardListener(null);
         YumoAiTools.setPlanListener(null);
@@ -273,6 +277,45 @@ class PlanCardTest {
         assertSame(PlanCard.ConfirmOutcome.NO_PLAN, PlanCard.confirm());
         assertEquals(0, calls.get(), "取消过的计划不该还能被执行");
         assertFalse(PlanCard.cancel(), "已经取消的不再重复取消");
+    }
+
+    @Test
+    void playerCancellationNotifiesOnceWithTheOriginalPlanAfterStateChanges() {
+        ApiPlan pending = plan("攒粮", "", "运粮", "送到粮仓");
+        List<ApiPlan> notifiedPlans = new ArrayList<>();
+        List<PlanCard.Status> notifiedStatuses = new ArrayList<>();
+        YumoAi.setPlanCancelHandler(cancelled -> {
+            notifiedPlans.add(cancelled);
+            notifiedStatuses.add(PlanCard.status());
+        });
+        PlanCard.show(pending);
+
+        YumoAiUi.cancelCurrentPlan();
+        YumoAiUi.cancelCurrentPlan();
+
+        assertEquals(1, notifiedPlans.size());
+        assertSame(pending, notifiedPlans.getFirst());
+        assertEquals(List.of(PlanCard.Status.CANCELLED), notifiedStatuses);
+        assertSame(pending, PlanCard.current());
+    }
+
+    @Test
+    void discardedAndConfirmedCardsDoNotNotifyCancellation() {
+        List<ApiPlan> notifiedPlans = new ArrayList<>();
+        YumoAi.setPlanCancelHandler(notifiedPlans::add);
+        ApiPlan discarded = plan("攒粮", "");
+        PlanCard.show(discarded);
+        YumoAiUi.discardPendingPlan(discarded);
+        assertNull(PlanCard.current());
+        YumoAiUi.cancelCurrentPlan();
+
+        PlanCard.show(plan("种田", ""));
+        YumoAi.setPlanConfirmHandler(confirmed -> { });
+        assertSame(PlanCard.ConfirmOutcome.ACCEPTED, PlanCard.confirm());
+        YumoAiUi.cancelCurrentPlan();
+
+        assertEquals(PlanCard.Status.CONFIRMED, PlanCard.status());
+        assertTrue(notifiedPlans.isEmpty());
     }
 
     @Test
