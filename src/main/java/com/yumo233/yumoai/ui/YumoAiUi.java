@@ -399,6 +399,17 @@ public final class YumoAiUi {
         }
     }
 
+    static boolean isTrialActivationKey(int keyCode) {
+        return keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER
+                || keyCode == GLFW.GLFW_KEY_SPACE;
+    }
+
+    static <T> T nextTrialChatFocus(T focused, T entry, T input, boolean backward) {
+        if (focused == entry) return input;
+        if (focused == input) return entry;
+        return backward ? input : entry;
+    }
+
     public static final class ChatScreen extends ApricityScreen {
 
         private final ChatMemoryPanel memory = new ChatMemoryPanel();
@@ -406,6 +417,8 @@ public final class YumoAiUi {
         private Document trialDocument;
         private boolean trialVisible;
         private String displayedTrialStatus;
+        private int trialPressedKey = GLFW.GLFW_KEY_UNKNOWN;
+        private boolean trialKeyArmed;
 
         public ChatScreen() {
             super(SCREEN_PATH);
@@ -419,6 +432,7 @@ public final class YumoAiUi {
             super.init();
             YumoAiUi.bindChatDocument(getLinkedDocument());
             memory.bind(getLinkedDocument());
+            refreshTrialActions(getLinkedDocument());
         }
 
         @Override
@@ -446,17 +460,9 @@ public final class YumoAiUi {
                 trialDocument = doc;
                 trialVisible = false;
                 displayedTrialStatus = null;
-                button.addEventListener("click", event -> {
-                    event.preventDefault();
-                    openTrialActions(doc);
-                });
-                button.addEventListener("keydown", event -> {
-                    if (event instanceof KeyEvent key && (key.keyCode == GLFW.GLFW_KEY_ENTER
-                            || key.keyCode == GLFW.GLFW_KEY_KP_ENTER || key.keyCode == GLFW.GLFW_KEY_SPACE)) {
-                        event.preventDefault();
-                        if (!key.repeat) openTrialActions(doc);
-                    }
-                });
+                trialPressedKey = GLFW.GLFW_KEY_UNKNOWN;
+                trialKeyArmed = false;
+                bindTrialFocus(doc, button);
             }
             boolean visible = actions != null;
             if (trialVisible != visible) {
@@ -480,10 +486,53 @@ public final class YumoAiUi {
             }
         }
 
+        private void bindTrialFocus(Document doc, Element button) {
+            button.addEventListener("blur", event -> {
+                if (doc == trialDocument) trialKeyArmed = false;
+            });
+            button.addEventListener("click", event -> {
+                event.preventDefault();
+                if (doc != trialDocument) return;
+                trialKeyArmed = false;
+                openTrialActions(doc);
+            });
+            doc.addEventListener("keydown", event -> {
+                if (!(event instanceof KeyEvent key) || !canUseTrialEntry(doc)) return;
+                Element focused = doc.getFocusedElement();
+                if (key.keyCode == GLFW.GLFW_KEY_TAB && !key.altKey && !key.controlKey && !key.metaKey) {
+                    Element input = doc.getElementById("ya-input");
+                    if (input == null) return;
+                    event.preventDefault();
+                    // 主聊天页的输入框和固定顶栏是这条新增键盘路径的两个停靠点。
+                    Element next = nextTrialChatFocus(focused, button, input, key.shiftKey);
+                    if (next == button) ChatTranscriptView.focusPending = false;
+                    next.focus();
+                } else if (key.keyCode == trialPressedKey || (focused == button && isTrialActivationKey(key.keyCode))) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!key.repeat && trialPressedKey == GLFW.GLFW_KEY_UNKNOWN) {
+                        trialPressedKey = key.keyCode;
+                        trialKeyArmed = true;
+                    }
+                }
+            }, true);
+            doc.addEventListener("keyup", event -> {
+                if (doc != trialDocument || !(event instanceof KeyEvent key) || key.keyCode != trialPressedKey) return;
+                trialPressedKey = GLFW.GLFW_KEY_UNKNOWN;
+                boolean activate = trialKeyArmed;
+                trialKeyArmed = false;
+                if (activate && canUseTrialEntry(doc) && doc.getFocusedElement() == button) button.click();
+            });
+        }
+
+        private boolean canUseTrialEntry(Document doc) {
+            return trialActions != null && doc == getLinkedDocument() && doc.isActive()
+                    && Minecraft.getInstance().screen == this && !memory.isOpen() && !work.open();
+        }
+
         private void openTrialActions(Document doc) {
             TrialActions actions = trialActions;
-            if (actions == null || doc != getLinkedDocument() || !doc.isActive()
-                    || Minecraft.getInstance().screen != this || memory.isOpen() || work.open()) return;
+            if (actions == null || !canUseTrialEntry(doc)) return;
             PlanPanelController.captureChatDraft();
             actions.open().run();
         }
@@ -525,6 +574,11 @@ public final class YumoAiUi {
                 else if (keyCode != GLFW.GLFW_KEY_ENTER && keyCode != GLFW.GLFW_KEY_KP_ENTER) {
                     return super.keyPressed(keyCode, scanCode, modifiers);
                 }
+                return true;
+            }
+            if (trialVisible && trialDocument != null && isTrialActivationKey(keyCode)
+                    && (keyCode == trialPressedKey || (trialDocument.getFocusedElement() != null
+                            && trialDocument.getFocusedElement() == trialDocument.getElementById("ya-trial-open")))) {
                 return true;
             }
             if (keyCode == GLFW.GLFW_KEY_PAGE_UP || keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {

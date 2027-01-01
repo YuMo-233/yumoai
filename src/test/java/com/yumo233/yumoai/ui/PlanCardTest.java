@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.glfw.GLFW;
 
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.api.ApiPlan;
@@ -45,6 +46,22 @@ class PlanCardTest {
         assertTrue(page.contains("id=\"ya-trial-status\""));
         YumoAiUi.setTrialActions(() -> "模型待核验", () -> {});
         YumoAiUi.setTrialActions(null, null);
+    }
+
+    @Test void trialTabMovesBetweenComposerAndEntry() {
+        Object entry = new Object();
+        Object input = new Object();
+        assertSame(entry, YumoAiUi.nextTrialChatFocus(input, entry, input, false));
+        assertSame(input, YumoAiUi.nextTrialChatFocus(entry, entry, input, true));
+        assertSame(entry, YumoAiUi.nextTrialChatFocus(null, entry, input, false));
+        assertSame(input, YumoAiUi.nextTrialChatFocus(null, entry, input, true));
+    }
+
+    @Test void trialEntryAcceptsBothEnterKeysAndSpace() {
+        assertTrue(YumoAiUi.isTrialActivationKey(GLFW.GLFW_KEY_ENTER));
+        assertTrue(YumoAiUi.isTrialActivationKey(GLFW.GLFW_KEY_KP_ENTER));
+        assertTrue(YumoAiUi.isTrialActivationKey(GLFW.GLFW_KEY_SPACE));
+        assertFalse(YumoAiUi.isTrialActivationKey(GLFW.GLFW_KEY_TAB));
     }
 
     @Test
