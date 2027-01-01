@@ -523,7 +523,7 @@ final class ConversationRunner {
             if (!scope.current(id)) {
                 return null;
             }
-            String msg = StreamPump.isTimeout(e) ? YumoAiClient.NODE_TIMEOUT : StreamPump.ioMessage(node);
+            String msg = StreamPump.isTimeout(e) ? YumoAiClient.NODE_TIMEOUT : StreamPump.ioMessage(node, e);
             if (node.source() == NodeStatus.Source.LOCAL) {
                 YumoAiClient.onClient(() -> listener.onError(msg));
                 return null;

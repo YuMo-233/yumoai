@@ -94,6 +94,32 @@ class LocalStreamKeepAliveTest {
         selector.setHealth(null);
     }
 
+    @Test
+    void separateLocalTurnsDoNotReuseIdleSocketsOrReplayRequests() throws Exception {
+        var connections = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        server = start(messages -> {
+            drain(messages.getRequestBody());
+            connections.add(String.valueOf(messages.getRequestHeaders().getFirst("Connection")));
+            OutputStream out = openSse(messages);
+            writeSse(out, "message_start", MESSAGE_START);
+            writeSse(out, "content_block_start", TEXT_BLOCK_START);
+            writeSse(out, "content_block_delta", textDelta(0, "收到"));
+            writeSse(out, "message_stop", MESSAGE_STOP);
+            out.flush();
+            messages.close();
+        }, healthOk());
+        NodeStatus node = NodeStatus.local(baseUrl(server), KEY);
+        for (int turn = 0; turn < 2; turn++) {
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), node, rec));
+            assertNull(rec.error.get());
+            assertEquals("收到", rec.done.get());
+        }
+        assertEquals(java.util.List.of("close", "close"), connections);
+        assertTrue(StreamPump.ioMessage(node, new java.net.SocketException()).contains("中断"));
+        assertTrue(StreamPump.ioMessage(node, new java.net.ConnectException()).contains("无法连接"));
+    }
+
     // ------------------------------------------------------------------ 慢节点
 
     @Test

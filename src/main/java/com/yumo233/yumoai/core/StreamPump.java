@@ -72,10 +72,13 @@ final class StreamPump {
         try {
             opener.execute(() -> {
                 try {
+                    // 本机引擎可能在两次聊天间关掉空闲连接。每次只打开一条新流，不重放带动作的请求。
+                    var request = node.source() == NodeStatus.Source.LOCAL
+                            ? params.toBuilder().putAdditionalHeader("Connection", "close").build() : params;
                     StreamResponse<RawMessageStreamEvent> stream =
                             AnthropicTransport.client(node.baseUrl(), node.apiKey(),
                                     AnthropicTransport.timeoutSeconds(node))
-                                    .messages().createStreaming(params);
+                                    .messages().createStreaming(request);
                     // 本线程已经放弃等待了（超时 / 被判死）：这条流没人用，开出来就地关掉。
                     if (!opening.complete(stream)) {
                         closeQuietly(stream);
@@ -261,11 +264,14 @@ final class StreamPump {
         return false;
     }
 
-    static String ioMessage(NodeStatus node) {
+    static String ioMessage(NodeStatus node, Throwable error) {
         if (node != null && node.source() != NodeStatus.Source.LOCAL) {
             return "连不上" + node.label() + "（连接被拒绝），它可能已经下线了。换一个节点或等节点表刷新。";
         }
-        return "连不上本地模型引擎（连接被拒绝），它可能已经退出了。可以用 /yumoai status 看看。";
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.ConnectException) return "无法连接本地模型，请检查引擎是否正在运行。";
+        }
+        return "和本地模型的连接中断了。若刚才下了命令，请先核对回执，避免重复执行。";
     }
 
     /**
