@@ -107,7 +107,10 @@ public final class PlanDetailScreen extends ApricityScreen {
     @Override
     public void onClose() {
         super.onClose();
-        if (parent != null) {
+        if (parent instanceof YumoAiUi.ChatScreen) {
+            // 换屏时旧聊天文档已移除。新建页面以重新绑定输入框、草稿和计划卡。
+            UiPages.openChat();
+        } else if (parent != null) {
             Minecraft.getInstance().setScreen(parent);
         }
     }
