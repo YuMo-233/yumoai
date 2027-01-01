@@ -350,12 +350,15 @@ final class ChatTranscriptView {
             return;
         }
         String text = input.getValue();
-        if (DRAFT.empty() && (text == null || text.isBlank())) {
+        List<PhotoAttachment> photos = DRAFT.photos();
+        if (photos.isEmpty() && (text == null || text.isBlank())) {
             setStatus(doc, "先说点什么吧。");
             return;
         }
-        String immediate = DRAFT.empty() ? YumoAiUi.handleImmediateText(text) : null;
+        String immediate = photos.isEmpty() ? YumoAiUi.handleImmediateText(text)
+                : YumoAiUi.handleImmediatePhoto(text, photos);
         if (immediate != null) {
+            if (!photos.isEmpty()) DRAFT.clear();
             clearComposer();
             if (!ChatSessionController.busy) {
                 ChatSessionController.errorText = null;
@@ -368,8 +371,8 @@ final class ChatTranscriptView {
             setStatus(doc, "上一句还没答完，等它说完。");
             return;
         }
-        if (!DRAFT.empty()) {
-            YumoAi.sendPhotos(text, DRAFT.photos(), null, null);
+        if (!photos.isEmpty()) {
+            YumoAi.sendPhotos(text, photos, null, null);
             return;
         }
         String local = YumoAiUi.handleLocalText(text);

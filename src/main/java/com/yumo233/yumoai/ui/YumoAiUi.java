@@ -273,6 +273,18 @@ public final class YumoAiUi {
         return immediateTextHandler == null || text == null || text.isBlank() ? null : immediateTextHandler.apply(text);
     }
 
+    private static java.util.function.BiFunction<String, List<com.yumo233.yumoai.PhotoAttachment>, String> immediatePhotoHandler;
+
+    /** 返回状态文字表示已消费这轮，调用方记录历史。返回 null 继续原有图文发送。 */
+    public static void setImmediatePhotoHandler(
+            java.util.function.BiFunction<String, List<com.yumo233.yumoai.PhotoAttachment>, String> handler) {
+        immediatePhotoHandler = handler;
+    }
+
+    static String handleImmediatePhoto(String text, List<com.yumo233.yumoai.PhotoAttachment> photos) {
+        return immediatePhotoHandler == null ? null : immediatePhotoHandler.apply(text == null ? "" : text, photos);
+    }
+
     private static java.util.function.Function<String, String> localTextHandler;
 
     /**
