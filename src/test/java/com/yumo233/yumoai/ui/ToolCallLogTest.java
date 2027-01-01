@@ -21,6 +21,19 @@ class ToolCallLogTest {
     private final ToolCallLog log = new ToolCallLog();
     private final AtomicInteger anchor = new AtomicInteger(3);
 
+    @Test void queryUsesOneQuietLine() {
+        com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(java.util.Set.of("lookup"));
+        try {
+            log.onToolStart("lookup", "核对粮仓");
+            assertTrue(log.entries().getFirst().html().contains("正在核对粮仓"));
+            log.onToolResult("lookup", true, "账本原文");
+            String html = log.entries().getFirst().html();
+            assertTrue(html.contains("已查 · 核对粮仓"));
+            assertFalse(html.contains("账本原文"));
+            assertFalse(html.contains("ya-tool-head"));
+        } finally { com.yumo233.yumoai.core.YumoAiTools.setRecoveryQueries(java.util.Set.of()); }
+    }
+
     @BeforeEach
     void setUp() {
         log.setAnchorSource(anchor::get);

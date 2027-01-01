@@ -68,6 +68,17 @@ public final class YumoAiTools {
     }
 
     static java.util.function.UnaryOperator<String> historyFilter() { return historyFilter; }
+    private static volatile java.util.Set<String> recoveryQueries = java.util.Set.of();
+
+    /** 明确受阻后，严格模式只允许宿主指定的查询工具。 */
+    public static void setRecoveryQueries(java.util.Set<String> names) {
+        recoveryQueries = java.util.Set.copyOf(names);
+    }
+
+    static java.util.Set<String> recoveryQueries() { return recoveryQueries; }
+
+    public static boolean isQuery(String name) { return name != null && recoveryQueries.contains(name); }
+
     private static volatile java.util.Set<String> receiptTools = java.util.Set.of();
     private static volatile java.util.function.BiFunction<String, String, String> unverifiedReply = (question, text) -> text;
 
@@ -273,12 +284,18 @@ public final class YumoAiTools {
         public final boolean ok;
         public final String text;
         final ApiPlan confirmationPlan;
+        final boolean blocked;
 
         public Outcome(boolean ok, String text) {
             this(ok, text, null);
         }
 
         private Outcome(boolean ok, String text, ApiPlan confirmationPlan) {
+            this(ok, text, confirmationPlan, false);
+        }
+
+        private Outcome(boolean ok, String text, ApiPlan confirmationPlan, boolean blocked) {
+            this.blocked = blocked;
             this.ok = ok;
             this.text = text == null ? "" : text;
             this.confirmationPlan = confirmationPlan;
@@ -313,6 +330,11 @@ public final class YumoAiTools {
             @Override
             public void ok(String resultJson) {
                 future.complete(toolSuccess(resultJson == null ? "{}" : resultJson));
+            }
+
+            @Override
+            public void blocked(String reason) {
+                future.complete(new Outcome(false, reason, null, true));
             }
 
             @Override

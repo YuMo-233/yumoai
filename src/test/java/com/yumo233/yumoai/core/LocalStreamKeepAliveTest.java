@@ -418,6 +418,50 @@ class LocalStreamKeepAliveTest {
         }
     }
 
+    @Test void strictModeRecoversByReadingOnly() throws Exception {
+        recoverByReading(false);
+    }
+
+    @Test void strictModeKeepsVerifiedRecoveryInsteadOfRewritingIt() throws Exception {
+        recoverByReading(true);
+    }
+
+    private void recoverByReading(boolean receipt) throws Exception {
+        if (receipt) YumoAiTools.setReceiptPolicy(java.util.Set.of("inspect_city"), (question, text) -> text);
+        var writes = new AtomicInteger();
+        var reads = new AtomicInteger();
+        YumoAi.registerTool(testTool("deploy", reply -> { writes.incrementAndGet(); reply.blocked("缺三兵，未派队"); }));
+        YumoAi.registerTool(testTool("inspect_city", reply -> { reads.incrementAndGet(); reply.ok("征兵可得8人"); }));
+        YumoAi.setStrictToolResults(true);
+        YumoAiTools.setRecoveryQueries(java.util.Set.of("inspect_city"));
+        try {
+            server = start(messages -> {
+                drain(messages.getRequestBody());
+                OutputStream out = openSse(messages);
+                writeSse(out, "message_start", MESSAGE_START);
+                switch (messageRequests.incrementAndGet()) {
+                    case 1 -> { writeTool(out, 0, "deploy"); writeTool(out, 1, "deploy"); }
+                    case 2 -> writeTool(out, 0, "inspect_city");
+                    default -> writeText(out, "可以先征兵，未派队。");
+                }
+                writeSse(out, "message_stop", MESSAGE_STOP);
+                messages.close();
+            }, healthOk());
+            Recorder rec = new Recorder();
+            assertNull(YumoAiClient.attempt(-1L, turn(), NodeStatus.local(baseUrl(server), KEY), rec));
+            assertEquals(receipt ? "征兵可得8人" : "可以先征兵，未派队。", rec.done.get());
+            assertEquals(1, writes.get());
+            assertEquals(1, reads.get());
+            assertEquals(receipt ? 2 : 3, messageRequests.get());
+        } finally {
+            YumoAiTools.setReceiptPolicy(java.util.Set.of(), (question, text) -> text);
+            YumoAiTools.setRecoveryQueries(java.util.Set.of());
+            YumoAi.setStrictToolResults(false);
+            YumoAi.unregisterTool("deploy");
+            YumoAi.unregisterTool("inspect_city");
+        }
+    }
+
     @Test
     void strictModePublishesFinalReplyAfterSuccessfulTool() throws Exception {
         String name = "strict_test_action";

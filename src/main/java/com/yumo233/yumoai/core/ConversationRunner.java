@@ -364,12 +364,23 @@ final class ConversationRunner {
             // lambda / 循环里要用，所以放进数组（不能是可变局部变量）。
             boolean[] truncated = { false };
             int toolRounds = 0;
+            var queries = YumoAiTools.recoveryQueries();
+            var seen = new java.util.HashSet<String>();
+            String obstruction = null;
+            int checks = 0;
 
             while (true) {
                 if (!scope.current(id)) {
                     return null;
                 }
                 String system = PromptComposer.systemPrompt(turn);
+                if (obstruction != null) {
+                    system += "\n本轮操作受阻，未执行。只允许查证。不要再试原操作。选另一项相关查询核实可行方案，"
+                            + "再回答原因、具体下一步和代价。不得声称下令或替玩家作决定。";
+                    var allowed = checks >= 2 || toolRounds >= YumoAiTools.MAX_TOOL_ROUNDS
+                            ? List.<ApiTool>of() : tools.stream().filter(t -> queries.contains(t.name())).toList();
+                    base = RequestAssembler.buildRequest(YumoAiRuntime.modelAlias(), "", List.of(), allowed);
+                }
                 long systemTokens = ConversationCompression.textTokens(system);
                 long memoryBudget = window.fit(context.memory(), systemTokens);
                 if (memoryBudget < 0) {
@@ -394,6 +405,7 @@ final class ConversationRunner {
                 }
                 if (round.calls().isEmpty()) {
                     String reply = strictToolResults ? YumoAiTools.validateReply(turn.historyText(), acc.toString()) : acc.toString();
+                    if (obstruction != null && (reply.isBlank() || !reply.equals(acc.toString()))) reply = obstruction;
                     finish(reply, truncated[0], strictToolResults, listener);
                     return null;
                 }
@@ -403,6 +415,10 @@ final class ConversationRunner {
                     truncated[0] = false;
                 }
                 if (toolRounds >= YumoAiTools.MAX_TOOL_ROUNDS) {
+                    if (obstruction != null) {
+                        finish(obstruction, false, true, listener);
+                        return null;
+                    }
                     YumoAiMod.LOGGER.warn("[yumoai-ai] 工具往返超过 {} 轮，停下", YumoAiTools.MAX_TOOL_ROUNDS);
                     YumoAiClient.onClient(() -> listener.onError("AI 一直在调工具，先停下来了"));
                     return null;
@@ -417,6 +433,15 @@ final class ConversationRunner {
                         return null;
                     }
                     String name = call.name();
+                    String key = name + "\n" + call.inputJson();
+                    if (obstruction != null && (checks >= 2 || name == null || !queries.contains(name) || seen.contains(key))) {
+                        results.add(ContentBlockParam.ofToolResult(ToolResultBlockParam.builder().toolUseId(call.id())
+                                .content("已跳过重复或非查询操作。根据已有证据回答。").isError(true).build()));
+                        checks++;
+                        continue;
+                    }
+                    seen.add(key);
+                    if (obstruction != null) checks++;
                     YumoAiClient.onClient(() -> listener.onToolCall(name, call.inputJson()));
 
                     boolean planTool = YumoAiTools.PLAN_TOOL_NAME.equals(name) && YumoAiTools.planEnabled();
@@ -437,7 +462,9 @@ final class ConversationRunner {
 
                     YumoAiTools.Outcome out = outcome;
                     YumoAiClient.onClient(() -> listener.onToolDone(name, out.ok, shorten(out.text)));
-                    if (strictToolResults && !out.ok) {
+                    if (strictToolResults && out.blocked && !queries.isEmpty()) {
+                        if (obstruction == null) obstruction = out.text;
+                    } else if (strictToolResults && !out.ok) {
                         finishToolFailure(name, out.text, listener);
                         return null;
                     }
@@ -464,7 +491,7 @@ final class ConversationRunner {
                         });
                         return null;
                     }
-                    if (strictToolResults && YumoAiTools.hasReceipt(name)) {
+                    if (strictToolResults && out.ok && YumoAiTools.hasReceipt(name)) {
                         finish(out.text, false, true, listener);
                         return null;
                     }

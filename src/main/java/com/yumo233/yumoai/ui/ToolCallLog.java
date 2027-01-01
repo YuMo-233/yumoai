@@ -68,6 +68,7 @@ public final class ToolCallLog implements ApiToolObserver {
         public final String toolName;
         /** 给人看的标签；工具没给就用工具名。 */
         public final String label;
+        private final boolean query;
 
         private String state = STATE_RUNNING;
         private String brief = "";
@@ -78,6 +79,7 @@ public final class ToolCallLog implements ApiToolObserver {
             this.anchor = anchor;
             this.toolName = toolName;
             this.label = label;
+            this.query = com.yumo233.yumoai.core.YumoAiTools.isQuery(toolName);
         }
 
         public boolean running() {
@@ -112,6 +114,10 @@ public final class ToolCallLog implements ApiToolObserver {
 
         /** 这一块要画的 HTML，类名带状态方便上色。 */
         public String html() {
+            if (query) {
+                String progress = running() ? "正在" + label + "…" : failed() ? label + " · 受阻" : "已查 · " + label;
+                return "<div class=\"ya-query-line\" title=\"" + esc(title()) + "\">" + esc(progress) + "</div>";
+            }
             String cls = STATE_FAIL.equals(state) ? "ya-tool ya-tool-fail"
                     : running() ? "ya-tool ya-tool-running" : "ya-tool ya-tool-ok";
             String name = toolName.isEmpty() ? "工具" : toolName;

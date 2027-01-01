@@ -28,4 +28,7 @@ public interface ApiToolReply {
      * @param humanMessage 给模型看的失败原因，例如「附近没有可选的方块」
      */
     void fail(String humanMessage);
+
+    /** 确定没有执行，可继续查证。超时、部分执行或结果未知必须用 fail。 */
+    default void blocked(String reason) { fail(reason); }
 }
